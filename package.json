@@ -1,0 +1,12 @@
+{
+  "name": "musound",
+  "private": true,
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "dev:api": "pnpm --filter @musound/api dev",
+    "dev:web": "pnpm --filter @musound/web dev",
+    "build": "pnpm --filter @musound/shared build && pnpm --filter @musound/api build && pnpm --filter @musound/web build",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck"
+  }
+}

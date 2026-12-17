@@ -1,0 +1,64 @@
+:root {
+  color-scheme: light dark;
+
+  --bg-grouped: #f2f2f7;
+  --bg-cell: #ffffff;
+  --fill-subtle: rgba(120, 120, 128, 0.12);
+  --separator: rgba(60, 60, 67, 0.14);
+
+  --label: #000000;
+  --label-2: rgba(60, 60, 67, 0.73);
+
+  --accent: #fa2d48;
+  --accent-text: #c8102e;
+
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-border: rgba(60, 60, 67, 0.12);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-grouped: #000000;
+    --bg-cell: #1c1c1e;
+    --fill-subtle: rgba(120, 120, 128, 0.24);
+    --separator: rgba(235, 235, 245, 0.16);
+
+    --label: #ffffff;
+    --label-2: rgba(235, 235, 245, 0.6);
+
+    --accent: #ff375f;
+    --accent-text: #ff5c77;
+
+    --glass-bg: rgba(28, 28, 30, 0.72);
+    --glass-border: rgba(235, 235, 245, 0.14);
+    --glass-shadow: 0 10px 36px rgba(0, 0, 0, 0.45);
+  }
+}
+
+.apple-glass {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .apple-glass {
+    background: var(--bg-cell);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

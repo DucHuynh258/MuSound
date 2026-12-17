@@ -1,0 +1,11 @@
+{
+  "name": "MuSound",
+  "short_name": "MuSound",
+  "description": "Ứng dụng nghe nhạc cá nhân phong cách tối giản Apple HIG",
+  "lang": "vi",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F2F2F7",
+  "theme_color": "#FA2D48",
+  "orientation": "any"
+}
