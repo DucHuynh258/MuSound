@@ -8,6 +8,7 @@ import {
   syncMediaSessionPlayback,
 } from "../lib/mediaSession";
 import { resolveAudioErrorFallback } from "../lib/playbackFallback";
+import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
 import { useTracksStore } from "../store/tracksStore";
 import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
@@ -15,6 +16,7 @@ import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
 export function AudioController() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedTrackIdRef = useRef<string | null>(null);
+  const recordedTrackIdRef = useRef<string | null>(null);
   const lastSeekSeqRef = useRef<number>(0);
 
   const currentTrack = usePlayerStore((state) => state.currentTrack);
@@ -48,6 +50,7 @@ export function AudioController() {
       audio.removeAttribute("src");
       audio.load();
       loadedTrackIdRef.current = null;
+      recordedTrackIdRef.current = null;
       return;
     }
 
@@ -104,8 +107,11 @@ export function AudioController() {
   }, [currentTrack]);
 
   useEffect(() => {
-    if (currentTrack && (currentTrack.isCached || currentTrack.cacheStatus === "cached")) {
-      useTracksStore.getState().upsertTrack(currentTrack);
+    if (currentTrack) {
+      useLibraryStore.getState().syncTrack(currentTrack);
+      if (currentTrack.isCached || currentTrack.cacheStatus === "cached") {
+        useTracksStore.getState().upsertTrack(currentTrack);
+      }
     }
   }, [currentTrack]);
 
@@ -163,8 +169,15 @@ export function AudioController() {
           );
         }}
         onPlay={() => {
-          if (usePlayerStore.getState().playbackMode === "audio") {
+          const state = usePlayerStore.getState();
+          if (state.playbackMode === "audio") {
             setIsPlaying(true);
+            if (state.currentTrack && recordedTrackIdRef.current !== state.currentTrack.id) {
+              recordedTrackIdRef.current = state.currentTrack.id;
+              void useLibraryStore
+                .getState()
+                .recordPlay(state.currentTrack, { syncServer: false });
+            }
           }
         }}
         onPause={() => {

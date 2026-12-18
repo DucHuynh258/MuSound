@@ -19,6 +19,7 @@ import { tracks } from "../db/schema.js";
 import { deriveTitleFromFilename, toPublicTrack } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
 import { type CacheManager, createCacheManager } from "../services/cacheManager.js";
+import { recordPlayHistory, shouldRecordStreamHistory } from "../services/history.js";
 import { type MusicProvider, StreamUnavailableError } from "../services/music.js";
 import {
   DEFAULT_SIGNED_URL_EXPIRES_SEC,
@@ -373,6 +374,10 @@ export function createTracksRouter(
           return;
         }
 
+        if (shouldRecordStreamHistory(req.method, req.headers.range)) {
+          await recordPlayHistory(req.user!.id, track.id).catch(() => {});
+        }
+
         res.on("close", () => {
           if (!res.writableEnded) {
             proxyResult.cleanup?.();
@@ -409,6 +414,9 @@ export function createTracksRouter(
       DEFAULT_SIGNED_URL_EXPIRES_SEC
     );
     if (signedUrl) {
+      if (shouldRecordStreamHistory(req.method, req.headers.range)) {
+        await recordPlayHistory(req.user!.id, track.id).catch(() => {});
+      }
       res.redirect(302, signedUrl);
       return;
     }
@@ -445,6 +453,10 @@ export function createTracksRouter(
     if (req.method === "HEAD") {
       res.end();
       return;
+    }
+
+    if (shouldRecordStreamHistory(req.method, req.headers.range)) {
+      await recordPlayHistory(req.user!.id, track.id).catch(() => {});
     }
 
     const streamResult = await storageProvider.openReadStream(

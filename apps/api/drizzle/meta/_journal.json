@@ -15,6 +15,13 @@
       "when": 1797579886711,
       "tag": "0001_bouncy_thunderbolt",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797581843945,
+      "tag": "0002_conscious_rhino",
+      "breakpoints": true
     }
   ]
 }
