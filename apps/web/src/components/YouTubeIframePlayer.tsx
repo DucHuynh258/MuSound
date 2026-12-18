@@ -2,6 +2,7 @@
 
 import { ChevronDown, ChevronUp, Youtube } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
 
 interface YTPlayerInstance {
@@ -108,12 +109,14 @@ export function YouTubeIframePlayer() {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const readyRef = useRef(false);
+  const recordedTrackIdRef = useRef<string | null>(null);
   const lastSeekSeqRef = useRef(0);
   const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     if (!isActive || !videoId) {
       readyRef.current = false;
+      recordedTrackIdRef.current = null;
       playerRef.current?.destroy();
       playerRef.current = null;
       return;
@@ -167,6 +170,13 @@ export function YouTubeIframePlayer() {
 
               if (stateCode === playingCode) {
                 setIsPlaying(true);
+                const activeTrack = usePlayerStore.getState().currentTrack;
+                if (activeTrack && recordedTrackIdRef.current !== activeTrack.id) {
+                  recordedTrackIdRef.current = activeTrack.id;
+                  void useLibraryStore
+                    .getState()
+                    .recordPlay(activeTrack, { syncServer: true });
+                }
               } else if (stateCode === pausedCode) {
                 setIsPlaying(false);
               } else if (stateCode === endedCode) {

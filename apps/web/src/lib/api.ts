@@ -2,10 +2,14 @@ import type {
   ApiErrorResponse,
   AuthResponse,
   CacheTriggerResponse,
+  HistoryListResponse,
+  LikesListResponse,
   LoginInput,
   LogoutResponse,
+  RecordHistoryResponse,
   RegisterInput,
   SearchResponse,
+  ToggleLikeResponse,
   Track,
   TrackListResponse,
   TrackResponse,
@@ -171,6 +175,37 @@ export async function resolveYouTubeUrl(url: string): Promise<Track> {
     body: JSON.stringify({ url: url.trim() }),
   });
   return res.track;
+}
+
+export async function fetchLikes(): Promise<LikesListResponse> {
+  return apiFetch<LikesListResponse>("/api/likes", {
+    method: "GET",
+  });
+}
+
+export async function likeTrack(trackId: string): Promise<ToggleLikeResponse> {
+  return apiFetch<ToggleLikeResponse>(`/api/tracks/${encodeURIComponent(trackId)}/like`, {
+    method: "POST",
+  });
+}
+
+export async function unlikeTrack(trackId: string): Promise<ToggleLikeResponse> {
+  return apiFetch<ToggleLikeResponse>(`/api/tracks/${encodeURIComponent(trackId)}/like`, {
+    method: "DELETE",
+  });
+}
+
+export async function fetchHistory(): Promise<HistoryListResponse> {
+  return apiFetch<HistoryListResponse>("/api/history", {
+    method: "GET",
+  });
+}
+
+export async function recordTrackHistory(trackId: string): Promise<RecordHistoryResponse> {
+  return apiFetch<RecordHistoryResponse>("/api/history", {
+    method: "POST",
+    body: JSON.stringify({ trackId }),
+  });
 }
 
 export interface StreamProbeResult {
