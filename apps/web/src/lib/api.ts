@@ -2,13 +2,21 @@ import type {
   ApiErrorResponse,
   AuthResponse,
   CacheTriggerResponse,
+  CreatePlaylistInput,
+  DeletePlaylistResponse,
   LoginInput,
   LogoutResponse,
+  Playlist,
+  PlaylistDetail,
+  PlaylistDetailResponse,
+  PlaylistResponse,
+  PlaylistsListResponse,
   RegisterInput,
   SearchResponse,
   Track,
   TrackListResponse,
   TrackResponse,
+  UpdatePlaylistInput,
   UploadTrackResponse,
   User,
 } from "@musound/shared";
@@ -171,6 +179,95 @@ export async function resolveYouTubeUrl(url: string): Promise<Track> {
     body: JSON.stringify({ url: url.trim() }),
   });
   return res.track;
+}
+
+export async function fetchPlaylists(): Promise<Playlist[]> {
+  const res = await apiFetch<PlaylistsListResponse>("/api/playlists", {
+    method: "GET",
+  });
+  return res.playlists;
+}
+
+export async function createPlaylist(input: CreatePlaylistInput): Promise<Playlist> {
+  const res = await apiFetch<PlaylistResponse>("/api/playlists", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return res.playlist;
+}
+
+export async function fetchPlaylistDetail(playlistId: string): Promise<PlaylistDetail> {
+  const res = await apiFetch<PlaylistDetailResponse>(
+    `/api/playlists/${encodeURIComponent(playlistId)}`,
+    {
+      method: "GET",
+    }
+  );
+  return res.playlist;
+}
+
+export async function updatePlaylist(
+  playlistId: string,
+  input: UpdatePlaylistInput
+): Promise<Playlist> {
+  const res = await apiFetch<PlaylistResponse>(
+    `/api/playlists/${encodeURIComponent(playlistId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(input),
+    }
+  );
+  return res.playlist;
+}
+
+export async function deletePlaylist(playlistId: string): Promise<DeletePlaylistResponse> {
+  return apiFetch<DeletePlaylistResponse>(
+    `/api/playlists/${encodeURIComponent(playlistId)}`,
+    {
+      method: "DELETE",
+    }
+  );
+}
+
+export async function addTrackToPlaylist(
+  playlistId: string,
+  trackId: string
+): Promise<PlaylistDetail> {
+  const res = await apiFetch<PlaylistDetailResponse>(
+    `/api/playlists/${encodeURIComponent(playlistId)}/tracks`,
+    {
+      method: "POST",
+      body: JSON.stringify({ trackId }),
+    }
+  );
+  return res.playlist;
+}
+
+export async function removeTrackFromPlaylist(
+  playlistId: string,
+  trackId: string
+): Promise<PlaylistDetail> {
+  const res = await apiFetch<PlaylistDetailResponse>(
+    `/api/playlists/${encodeURIComponent(playlistId)}/tracks/${encodeURIComponent(trackId)}`,
+    {
+      method: "DELETE",
+    }
+  );
+  return res.playlist;
+}
+
+export async function reorderPlaylistTracks(
+  playlistId: string,
+  trackIds: string[]
+): Promise<PlaylistDetail> {
+  const res = await apiFetch<PlaylistDetailResponse>(
+    `/api/playlists/${encodeURIComponent(playlistId)}/tracks/reorder`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ trackIds }),
+    }
+  );
+  return res.playlist;
 }
 
 export interface StreamProbeResult {

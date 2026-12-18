@@ -7,6 +7,7 @@ import {
   Library,
   ListMusic,
   LogOut,
+  Plus,
   Search,
   User as UserIcon,
 } from "lucide-react";
@@ -16,12 +17,17 @@ import { useEffect, useState } from "react";
 import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useAuthStore } from "../store/authStore";
 import { usePlayerStore } from "../store/playerStore";
+import { usePlaylistsStore } from "../store/playlistsStore";
 import { useSearchStore } from "../store/searchStore";
 import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
+import { CreatePlaylistForm } from "./CreatePlaylistForm";
 import { MobileMiniPlayer } from "./MobileMiniPlayer";
 import { MobilePlayerSheet } from "./MobilePlayerSheet";
 import { NowPlayingBar } from "./NowPlayingBar";
+import { PlaylistArtwork } from "./PlaylistArtwork";
+import { PlaylistDetailView } from "./PlaylistDetailView";
+import { PlaylistsLibrarySection } from "./PlaylistsLibrarySection";
 import { QueueDrawer } from "./QueueDrawer";
 import { TrackList } from "./TrackList";
 import { TrackUploadCard } from "./TrackUploadCard";
@@ -44,9 +50,15 @@ export function AppShell() {
   const router = useRouter();
   const { user, status, hydrated, hydrate, logout } = useAuthStore();
   const { loadTracks, reset: resetTracks } = useTracksStore();
+  const playlists = usePlaylistsStore((state) => state.playlists);
+  const selectedPlaylistId = usePlaylistsStore((state) => state.selectedPlaylistId);
+  const setSelectedPlaylistId = usePlaylistsStore((state) => state.setSelectedPlaylistId);
+  const loadPlaylists = usePlaylistsStore((state) => state.loadPlaylists);
+  const resetPlaylists = usePlaylistsStore((state) => state.reset);
   const resetPlayer = usePlayerStore((state) => state.reset);
   const resetSearch = useSearchStore((state) => state.reset);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
+  const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   usePlayerShortcuts({
@@ -66,8 +78,9 @@ export function AppShell() {
   useEffect(() => {
     if (hydrated && status === "authenticated" && user) {
       void loadTracks();
+      void loadPlaylists();
     }
-  }, [hydrated, status, user, loadTracks]);
+  }, [hydrated, status, user, loadTracks, loadPlaylists]);
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -75,6 +88,7 @@ export function AppShell() {
       resetPlayer();
       resetSearch();
       resetTracks();
+      resetPlaylists();
       await logout();
       router.replace("/login");
     } finally {
@@ -171,7 +185,10 @@ export function AppShell() {
                 <button
                   key={item.label}
                   type="button"
-                  onClick={() => setActiveTab("library")}
+                  onClick={() => {
+                    setSelectedPlaylistId(null);
+                    setActiveTab("library");
+                  }}
                   className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] font-medium text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)]"
                 >
                   <Icon className="h-4 w-4 shrink-0 text-[var(--label-2)]" aria-hidden="true" />
@@ -179,6 +196,85 @@ export function AppShell() {
                 </button>
               );
             })}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--label-2)]">
+                Playlist
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowSidebarCreatePlaylist((prev) => !prev)}
+                aria-label="Tạo playlist mới"
+                title="Tạo playlist"
+                className="flex h-7 w-7 min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {showSidebarCreatePlaylist ? (
+              <div className="rounded-xl border border-[var(--separator)] bg-[var(--bg-cell)] p-2.5">
+                <CreatePlaylistForm
+                  compact
+                  onCreated={(created) => {
+                    setShowSidebarCreatePlaylist(false);
+                    setSelectedPlaylistId(created.id);
+                    setActiveTab("library");
+                  }}
+                  onCancel={() => setShowSidebarCreatePlaylist(false)}
+                />
+              </div>
+            ) : null}
+
+            {playlists.length === 0 && !showSidebarCreatePlaylist ? (
+              <button
+                type="button"
+                onClick={() => setShowSidebarCreatePlaylist(true)}
+                className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
+              >
+                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Tạo playlist đầu tiên</span>
+              </button>
+            ) : (
+              <ul className="max-h-56 space-y-0.5 overflow-y-auto">
+                {playlists.map((playlist) => {
+                  const isSelected =
+                    activeTab === "library" && selectedPlaylistId === playlist.id;
+                  return (
+                    <li key={playlist.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPlaylistId(playlist.id);
+                          setActiveTab("library");
+                        }}
+                        aria-current={isSelected ? "page" : undefined}
+                        className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
+                        style={{
+                          backgroundColor: isSelected ? "var(--fill-subtle)" : "transparent",
+                          color: isSelected ? "var(--accent-text)" : "var(--label)",
+                          fontWeight: isSelected ? 600 : 500,
+                        }}
+                      >
+                        <PlaylistArtwork
+                          coverUrl={playlist.coverUrl}
+                          name={playlist.name}
+                          sizeClass="h-6 w-6"
+                          iconSizeClass="h-3.5 w-3.5"
+                          roundedClass="rounded-md"
+                        />
+                        <span className="min-w-0 flex-1 truncate">{playlist.name}</span>
+                        <span className="shrink-0 text-[11px] text-[var(--label-2)]">
+                          {playlist.trackCount ?? 0}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </div>
 
@@ -256,15 +352,27 @@ export function AppShell() {
         ) : activeTab === "search" ? (
           <YouTubeSearchView />
         ) : activeTab === "library" ? (
-          <section aria-label="Thư viện" className="space-y-6">
-            <header>
-              <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">Thư viện</h1>
-              <p className="mt-1 text-[14px] text-[var(--label-2)]">
-                Bài hát cá nhân, yêu thích và playlist của {user.displayName}.
-              </p>
-            </header>
-            <TrackList />
-          </section>
+          selectedPlaylistId ? (
+            <PlaylistDetailView
+              playlistId={selectedPlaylistId}
+              onBack={() => setSelectedPlaylistId(null)}
+              onDeleted={() => setSelectedPlaylistId(null)}
+              onGoToSearch={() => setActiveTab("search")}
+            />
+          ) : (
+            <section aria-label="Thư viện" className="space-y-6">
+              <header>
+                <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">
+                  Thư viện
+                </h1>
+                <p className="mt-1 text-[14px] text-[var(--label-2)]">
+                  Bài hát cá nhân, yêu thích và playlist của {user.displayName}.
+                </p>
+              </header>
+              <PlaylistsLibrarySection onSelectPlaylist={(id) => setSelectedPlaylistId(id)} />
+              <TrackList />
+            </section>
+          )
         ) : (
           <div className="space-y-6">
             <header className="flex items-start justify-between gap-4">
@@ -341,7 +449,10 @@ export function AppShell() {
 
         <button
           type="button"
-          onClick={() => setActiveTab("library")}
+          onClick={() => {
+            setSelectedPlaylistId(null);
+            setActiveTab("library");
+          }}
           aria-current={activeTab === "library" ? "page" : undefined}
           className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
           style={{

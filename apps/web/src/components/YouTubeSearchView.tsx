@@ -6,6 +6,7 @@ import { type FormEvent, useState } from "react";
 import { formatDuration } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
 import { useSearchStore } from "../store/searchStore";
+import { PlaylistPickerButton } from "./PlaylistPickerButton";
 
 function CandidateThumbnail({ url, title }: { url: string | null; title: string }) {
   const [failed, setFailed] = useState(false);
@@ -277,35 +278,43 @@ export function YouTubeSearchView() {
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => void handlePlayCandidate(candidate)}
-                    disabled={Boolean(resolvingSourceId)}
-                    aria-label={
-                      isRowPlaying ? `Tạm dừng ${candidate.title}` : `Phát ${candidate.title}`
-                    }
-                    className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3 text-[13px] font-semibold text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:opacity-60 min-[900px]:min-h-[34px] min-[900px]:min-w-[34px]"
-                  >
-                    {isResolving ? (
-                      <>
-                        <Disc3 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        <span className="hidden sm:inline">Đang mở...</span>
-                      </>
-                    ) : isRowPlaying ? (
-                      <>
-                        <Pause
-                          className="h-4 w-4 fill-current text-[var(--accent-text)]"
-                          aria-hidden="true"
-                        />
-                        <span className="hidden sm:inline">Tạm dừng</span>
-                      </>
-                    ) : (
-                      <>
-                        <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                        <span className="hidden sm:inline">Phát</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <PlaylistPickerButton
+                      trackTitle={candidate.title}
+                      resolveTrack={() => resolveUrl(candidate.webpageUrl, candidate.sourceId)}
+                      disabled={Boolean(resolvingSourceId)}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => void handlePlayCandidate(candidate)}
+                      disabled={Boolean(resolvingSourceId)}
+                      aria-label={
+                        isRowPlaying ? `Tạm dừng ${candidate.title}` : `Phát ${candidate.title}`
+                      }
+                      className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3 text-[13px] font-semibold text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:opacity-60 min-[900px]:min-h-[34px] min-[900px]:min-w-[34px]"
+                    >
+                      {isResolving ? (
+                        <>
+                          <Disc3 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          <span className="hidden sm:inline">Đang mở...</span>
+                        </>
+                      ) : isRowPlaying ? (
+                        <>
+                          <Pause
+                            className="h-4 w-4 fill-current text-[var(--accent-text)]"
+                            aria-hidden="true"
+                          />
+                          <span className="hidden sm:inline">Tạm dừng</span>
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-4 w-4 fill-current" aria-hidden="true" />
+                          <span className="hidden sm:inline">Phát</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </li>
               );
             })}

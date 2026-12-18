@@ -5,6 +5,7 @@ import express from "express";
 import { checkDatabaseConnection } from "./db/index.js";
 import { env } from "./lib/env.js";
 import { createAuthRouter } from "./routes/auth.js";
+import { createPlaylistsRouter } from "./routes/playlists.js";
 import { createSearchRouter } from "./routes/search.js";
 import { createTracksRouter } from "./routes/tracks.js";
 import { type CacheManager, createCacheManager } from "./services/cacheManager.js";
@@ -52,6 +53,7 @@ export function createApp(deps: AppDependencies = {}) {
   app.use("/api/auth", createAuthRouter());
   app.use("/api/search", createSearchRouter(musicProvider));
   app.use("/api/tracks", createTracksRouter(storageProvider, musicProvider, cacheManager));
+  app.use("/api/playlists", createPlaylistsRouter(cacheManager));
 
   return app;
 }
