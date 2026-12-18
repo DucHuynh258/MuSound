@@ -4,6 +4,9 @@ import type {
   LoginInput,
   LogoutResponse,
   RegisterInput,
+  Track,
+  TrackListResponse,
+  UploadTrackResponse,
   User,
 } from "@musound/shared";
 
@@ -100,4 +103,42 @@ export async function logoutUser(): Promise<LogoutResponse> {
   return apiFetch<LogoutResponse>("/api/auth/logout", {
     method: "POST",
   });
+}
+
+export async function fetchTracks(): Promise<Track[]> {
+  const res = await apiFetch<TrackListResponse>("/api/tracks", {
+    method: "GET",
+  });
+  return res.tracks;
+}
+
+export interface UploadTrackInput {
+  file: File;
+  title?: string;
+  artist?: string;
+  durationSec?: number;
+}
+
+export async function uploadTrack(input: UploadTrackInput): Promise<Track> {
+  const formData = new FormData();
+  formData.append("file", input.file);
+  if (input.title?.trim()) {
+    formData.append("title", input.title.trim());
+  }
+  if (input.artist?.trim()) {
+    formData.append("artist", input.artist.trim());
+  }
+  if (typeof input.durationSec === "number" && Number.isFinite(input.durationSec)) {
+    formData.append("durationSec", String(Math.max(0, Math.round(input.durationSec))));
+  }
+
+  const res = await apiFetch<UploadTrackResponse>("/api/tracks/upload", {
+    method: "POST",
+    body: formData,
+  });
+  return res.track;
+}
+
+export function getTrackStreamUrl(trackId: string): string {
+  return `${API_BASE_URL}/api/tracks/${encodeURIComponent(trackId)}/stream`;
 }

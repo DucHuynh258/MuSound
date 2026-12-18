@@ -3,6 +3,36 @@ import { z } from "zod";
 export const CACHE_THRESHOLD_SECONDS = 60;
 export const SHORT_TRACK_THRESHOLD_LIMIT_SECONDS = 90;
 
+export const ALLOWED_AUDIO_EXTENSIONS = [".mp3", ".m4a", ".flac", ".wav"] as const;
+export type AllowedAudioExtension = (typeof ALLOWED_AUDIO_EXTENSIONS)[number];
+
+export const MAX_UPLOAD_SIZE_BYTES = 50 * 1024 * 1024;
+
+const EXTENSION_MIME_MAP: Record<AllowedAudioExtension, string> = {
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".flac": "audio/flac",
+  ".wav": "audio/wav",
+};
+
+export function getAudioExtension(filename: string): AllowedAudioExtension | null {
+  const trimmed = filename.trim().toLowerCase();
+  for (const ext of ALLOWED_AUDIO_EXTENSIONS) {
+    if (trimmed.endsWith(ext) && trimmed.length > ext.length) {
+      return ext;
+    }
+  }
+  return null;
+}
+
+export function isAllowedAudioExtension(filename: string): boolean {
+  return getAudioExtension(filename) !== null;
+}
+
+export function getDefaultMimeTypeForExtension(ext: AllowedAudioExtension): string {
+  return EXTENSION_MIME_MAP[ext];
+}
+
 /**
  * Compute how many seconds of playback trigger background caching to StorageProvider.
  * Uses 60s for tracks >= 90s, and 50% of duration for shorter tracks.
@@ -71,9 +101,28 @@ export const trackSchema = z.object({
   thumbnailUrl: z.string().nullable(),
   cacheStatus: cacheStatusSchema,
   isCached: z.boolean(),
+  mimeType: z.string().nullable().optional(),
+  fileSizeBytes: z.number().int().nonnegative().nullable().optional(),
   createdAt: z.string(),
 });
 export type Track = z.infer<typeof trackSchema>;
+
+export const uploadTrackMetadataSchema = z.object({
+  title: z.string().trim().max(200, "Tên bài hát tối đa 200 ký tự").optional(),
+  artist: z.string().trim().max(200, "Tên nghệ sĩ tối đa 200 ký tự").optional(),
+  durationSec: z.coerce.number().int().nonnegative().max(86400).optional(),
+});
+export type UploadTrackMetadata = z.infer<typeof uploadTrackMetadataSchema>;
+
+export const uploadTrackResponseSchema = z.object({
+  track: trackSchema,
+});
+export type UploadTrackResponse = z.infer<typeof uploadTrackResponseSchema>;
+
+export const trackListResponseSchema = z.object({
+  tracks: z.array(trackSchema),
+});
+export type TrackListResponse = z.infer<typeof trackListResponseSchema>;
 
 export const playlistSchema = z.object({
   id: z.string().uuid(),

@@ -7,15 +7,19 @@ import {
   Library,
   ListMusic,
   LogOut,
-  Play,
   Search,
-  SkipForward,
   User as UserIcon,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAuthStore } from "../store/authStore";
+import { usePlayerStore } from "../store/playerStore";
+import { useTracksStore } from "../store/tracksStore";
+import { AudioController } from "./AudioController";
+import { NowPlayingBar } from "./NowPlayingBar";
+import { TrackList } from "./TrackList";
+import { TrackUploadCard } from "./TrackUploadCard";
 
 type ActiveTab = "home" | "search" | "library" | "account";
 
@@ -33,6 +37,8 @@ const libraryNav = [
 export function AppShell() {
   const router = useRouter();
   const { user, status, hydrated, hydrate, logout } = useAuthStore();
+  const { loadTracks, reset: resetTracks } = useTracksStore();
+  const resetPlayer = usePlayerStore((state) => state.reset);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -46,9 +52,17 @@ export function AppShell() {
     }
   }, [hydrated, status, router]);
 
+  useEffect(() => {
+    if (hydrated && status === "authenticated" && user) {
+      void loadTracks();
+    }
+  }, [hydrated, status, user, loadTracks]);
+
   async function handleLogout() {
     setLoggingOut(true);
     try {
+      resetPlayer();
+      resetTracks();
       await logout();
       router.replace("/login");
     } finally {
@@ -186,7 +200,7 @@ export function AppShell() {
       </aside>
 
       {/* Main Content Layer (Opaque surfaces only — NEVER .apple-glass) */}
-      <main className="flex-1 bg-[var(--bg-grouped)] px-4 pb-36 pt-6 min-[900px]:px-8 min-[900px]:pb-28 min-[900px]:pt-8">
+      <main className="flex-1 bg-[var(--bg-grouped)] px-4 pb-44 pt-6 min-[900px]:px-8 min-[900px]:pb-32 min-[900px]:pt-8">
         {activeTab === "account" ? (
           <section aria-label="Tài khoản cá nhân" className="mx-auto max-w-xl space-y-5">
             <header>
@@ -240,7 +254,7 @@ export function AppShell() {
                 Tính năng tìm kiếm YouTube sẽ được kết nối ở bước tiếp theo.
               </p>
               <p className="mt-1.5 text-[14px] text-[var(--label-2)]">
-                Bạn có thể quay lại Trang chủ để xem trạng thái tài khoản và thư viện.
+                Bạn có thể quay lại Trang chủ để tải nhạc cá nhân lên và phát trực tiếp.
               </p>
             </div>
           </section>
@@ -249,18 +263,10 @@ export function AppShell() {
             <header>
               <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">Thư viện</h1>
               <p className="mt-1 text-[14px] text-[var(--label-2)]">
-                Bài hát yêu thích, lịch sử nghe và playlist cá nhân của {user.displayName}.
+                Bài hát cá nhân, yêu thích và playlist của {user.displayName}.
               </p>
             </header>
-            <div className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-6">
-              <p className="text-[15px] font-medium text-[var(--label)]">
-                Thư viện của bạn đang trống
-              </p>
-              <p className="mt-1.5 text-[14px] text-[var(--label-2)]">
-                Khi có bài hát được yêu thích, tải lên hoặc lưu vào playlist, chúng sẽ hiển thị tại
-                đây.
-              </p>
-            </div>
+            <TrackList />
           </section>
         ) : (
           <div className="space-y-6">
@@ -291,58 +297,14 @@ export function AppShell() {
               </button>
             </header>
 
-            <section
-              aria-label="Không gian nghe nhạc"
-              className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-6"
-            >
-              <h2 className="text-[17px] font-semibold text-[var(--label)]">
-                Phiên tài khoản đã sẵn sàng
-              </h2>
-              <p className="mt-2 text-[14px] leading-relaxed text-[var(--label-2)]">
-                Bạn đang đăng nhập bằng tài khoản{" "}
-                <span className="font-medium text-[var(--label)]">{user.email}</span>. Phiên đăng
-                nhập được bảo vệ bằng HTTP-only cookie và tự động giữ nguyên khi tải lại trang.
-              </p>
-            </section>
+            <TrackUploadCard />
+            <TrackList />
           </div>
         )}
       </main>
 
-      {/* Floating Now Playing Bar (Liquid Glass) */}
-      <div className="pointer-events-none fixed inset-x-0 bottom-16 z-20 px-3 min-[900px]:bottom-4 min-[900px]:left-64 min-[900px]:px-6">
-        <div className="apple-glass pointer-events-auto mx-auto flex h-14 max-w-4xl items-center justify-between gap-4 rounded-2xl px-4">
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--fill-subtle)]">
-              <Disc3 className="h-5 w-5 text-[var(--label-2)]" aria-hidden="true" />
-            </div>
-            <div className="min-w-0">
-              <p className="truncate text-[14px] font-semibold text-[var(--label)]">
-                Chưa phát bài hát nào
-              </p>
-              <p className="truncate text-[12px] text-[var(--label-2)]">
-                Chọn một bài hát hoặc dán link YouTube để bắt đầu
-              </p>
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              aria-label="Phát nhạc"
-              className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] min-[900px]:h-9 min-[900px]:w-9"
-            >
-              <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label="Bài tiếp theo"
-              className="flex h-11 w-11 items-center justify-center rounded-full text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] min-[900px]:h-9 min-[900px]:w-9"
-            >
-              <SkipForward className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </div>
+      <AudioController />
+      <NowPlayingBar />
 
       {/* Tab Bar Mobile (< 900px) — Floating functional layer (Liquid Glass) */}
       <nav
