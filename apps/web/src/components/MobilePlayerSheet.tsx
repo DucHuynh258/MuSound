@@ -4,6 +4,7 @@ import { AlertCircle, ChevronDown, Pause, Play, SkipBack, SkipForward } from "lu
 import { useState } from "react";
 import { formatDuration } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
+import { LikeButton } from "./LikeButton";
 import {
   MuteToggleButton,
   RepeatCycleButton,
@@ -141,15 +142,18 @@ export function MobilePlayerSheet() {
 
           {/* Track info + Scrubber + Transport + Volume */}
           <div className="space-y-5 pb-2">
-            <div>
-              <h2 className="truncate text-[20px] font-bold tracking-tight text-[var(--label)]">
-                {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
-              </h2>
-              <p className="mt-0.5 truncate text-[15px] text-[var(--label-2)]">
-                {currentTrack
-                  ? currentTrack.artist
-                  : "Chọn một bài hát từ thư viện để bắt đầu"}
-              </p>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <h2 className="truncate text-[20px] font-bold tracking-tight text-[var(--label)]">
+                  {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
+                </h2>
+                <p className="mt-0.5 truncate text-[15px] text-[var(--label-2)]">
+                  {currentTrack
+                    ? currentTrack.artist
+                    : "Chọn một bài hát từ thư viện để bắt đầu"}
+                </p>
+              </div>
+              <LikeButton track={currentTrack} variant="mobile-sheet" />
             </div>
 
             {playbackError ? (

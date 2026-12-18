@@ -16,19 +16,21 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useAuthStore } from "../store/authStore";
+import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { useSearchStore } from "../store/searchStore";
 import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
+import { type LibrarySectionFilter, LibraryView } from "./LibraryView";
 import { MobileMiniPlayer } from "./MobileMiniPlayer";
 import { MobilePlayerSheet } from "./MobilePlayerSheet";
 import { NowPlayingBar } from "./NowPlayingBar";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { PlaylistDetailView } from "./PlaylistDetailView";
-import { PlaylistsLibrarySection } from "./PlaylistsLibrarySection";
 import { QueueDrawer } from "./QueueDrawer";
+import { RecentHistorySection } from "./RecentHistorySection";
 import { TrackList } from "./TrackList";
 import { TrackUploadCard } from "./TrackUploadCard";
 import { YouTubeSearchView } from "./YouTubeSearchView";
@@ -40,10 +42,15 @@ const primaryNav = [
   { id: "search" as const, label: "Tìm kiếm", icon: Search },
 ];
 
-const libraryNav = [
-  { id: "library" as const, label: "Yêu thích", icon: Heart },
-  { id: "library" as const, label: "Nghe gần đây", icon: Disc3 },
-  { id: "library" as const, label: "Playlist của tôi", icon: ListMusic },
+const libraryNav: {
+  id: "library";
+  section: LibrarySectionFilter;
+  label: string;
+  icon: typeof Heart;
+}[] = [
+  { id: "library", section: "likes", label: "Yêu thích", icon: Heart },
+  { id: "library", section: "history", label: "Nghe gần đây", icon: Disc3 },
+  { id: "library", section: "playlists", label: "Playlist của tôi", icon: ListMusic },
 ];
 
 export function AppShell() {
@@ -55,9 +62,11 @@ export function AppShell() {
   const setSelectedPlaylistId = usePlaylistsStore((state) => state.setSelectedPlaylistId);
   const loadPlaylists = usePlaylistsStore((state) => state.loadPlaylists);
   const resetPlaylists = usePlaylistsStore((state) => state.reset);
+  const { loadLikes, loadHistory, reset: resetLibrary } = useLibraryStore();
   const resetPlayer = usePlayerStore((state) => state.reset);
   const resetSearch = useSearchStore((state) => state.reset);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
+  const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
   const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -79,8 +88,10 @@ export function AppShell() {
     if (hydrated && status === "authenticated" && user) {
       void loadTracks();
       void loadPlaylists();
+      void loadLikes();
+      void loadHistory();
     }
-  }, [hydrated, status, user, loadTracks, loadPlaylists]);
+  }, [hydrated, status, user, loadTracks, loadPlaylists, loadLikes, loadHistory]);
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -89,6 +100,7 @@ export function AppShell() {
       resetSearch();
       resetTracks();
       resetPlaylists();
+      resetLibrary();
       await logout();
       router.replace("/login");
     } finally {
@@ -181,6 +193,8 @@ export function AppShell() {
             </p>
             {libraryNav.map((item) => {
               const Icon = item.icon;
+              const isActive =
+                activeTab === "library" && !selectedPlaylistId && librarySection === item.section;
               return (
                 <button
                   key={item.label}
@@ -188,10 +202,21 @@ export function AppShell() {
                   onClick={() => {
                     setSelectedPlaylistId(null);
                     setActiveTab("library");
+                    setLibrarySection(item.section);
                   }}
-                  className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] font-medium text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)]"
+                  aria-current={isActive ? "page" : undefined}
+                  className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
+                  style={{
+                    backgroundColor: isActive ? "var(--fill-subtle)" : "transparent",
+                    color: isActive ? "var(--accent-text)" : "var(--label)",
+                    fontWeight: isActive ? 600 : 500,
+                  }}
                 >
-                  <Icon className="h-4 w-4 shrink-0 text-[var(--label-2)]" aria-hidden="true" />
+                  <Icon
+                    className="h-4 w-4 shrink-0"
+                    style={{ color: isActive ? "var(--accent-text)" : "var(--label-2)" }}
+                    aria-hidden="true"
+                  />
                   <span>{item.label}</span>
                 </button>
               );
@@ -360,18 +385,13 @@ export function AppShell() {
               onGoToSearch={() => setActiveTab("search")}
             />
           ) : (
-            <section aria-label="Thư viện" className="space-y-6">
-              <header>
-                <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">
-                  Thư viện
-                </h1>
-                <p className="mt-1 text-[14px] text-[var(--label-2)]">
-                  Bài hát cá nhân, yêu thích và playlist của {user.displayName}.
-                </p>
-              </header>
-              <PlaylistsLibrarySection onSelectPlaylist={(id) => setSelectedPlaylistId(id)} />
-              <TrackList />
-            </section>
+            <LibraryView
+              displayName={user.displayName}
+              section={librarySection}
+              onSectionChange={setLibrarySection}
+              onSelectPlaylist={(id) => setSelectedPlaylistId(id)}
+              onExploreSearch={() => setActiveTab("search")}
+            />
           )
         ) : (
           <div className="space-y-6">
@@ -402,6 +422,10 @@ export function AppShell() {
               </button>
             </header>
 
+            <RecentHistorySection
+              maxItems={8}
+              onExploreSearch={() => setActiveTab("search")}
+            />
             <TrackUploadCard />
             <TrackList />
           </div>
@@ -452,6 +476,7 @@ export function AppShell() {
           onClick={() => {
             setSelectedPlaylistId(null);
             setActiveTab("library");
+            setLibrarySection("all");
           }}
           aria-current={activeTab === "library" ? "page" : undefined}
           className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"

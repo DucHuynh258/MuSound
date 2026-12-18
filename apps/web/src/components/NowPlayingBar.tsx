@@ -3,6 +3,7 @@
 import { AlertCircle, ListMusic, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { formatDuration } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
+import { LikeButton } from "./LikeButton";
 import {
   MuteToggleButton,
   RepeatCycleButton,
@@ -58,6 +59,7 @@ export function NowPlayingBar() {
                   : "Chọn một bài hát để bắt đầu"}
               </p>
             </div>
+            <LikeButton track={currentTrack} variant="desktop-bar" />
           </div>
 
           {/* Transport + Seek scrubber */}

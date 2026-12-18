@@ -1,5 +1,5 @@
 import type { CacheStatus, TrackSourceType } from "@musound/shared";
-import { integer, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { index, integer, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -63,3 +63,38 @@ export const playlistTracks = pgTable(
 
 export type PlaylistTrackRow = typeof playlistTracks.$inferSelect;
 export type NewPlaylistTrackRow = typeof playlistTracks.$inferInsert;
+
+export const likes = pgTable(
+  "likes",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    trackId: uuid("track_id")
+      .notNull()
+      .references(() => tracks.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.userId, table.trackId] })]
+);
+
+export type LikeRow = typeof likes.$inferSelect;
+export type NewLikeRow = typeof likes.$inferInsert;
+
+export const playHistory = pgTable(
+  "play_history",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    trackId: uuid("track_id")
+      .notNull()
+      .references(() => tracks.id, { onDelete: "cascade" }),
+    playedAt: timestamp("played_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index("play_history_user_played_at_idx").on(table.userId, table.playedAt.desc())]
+);
+
+export type PlayHistoryRow = typeof playHistory.$inferSelect;
+export type NewPlayHistoryRow = typeof playHistory.$inferInsert;

@@ -319,6 +319,49 @@ export const deletePlaylistResponseSchema = z.object({
 });
 export type DeletePlaylistResponse = z.infer<typeof deletePlaylistResponseSchema>;
 
+export const likedTrackIdsResponseSchema = z.object({
+  likedTrackIds: z.array(z.string().uuid()),
+});
+export type LikedTrackIdsResponse = z.infer<typeof likedTrackIdsResponseSchema>;
+
+export const likesListResponseSchema = z.object({
+  tracks: z.array(trackSchema),
+  likedTrackIds: z.array(z.string().uuid()),
+});
+export type LikesListResponse = z.infer<typeof likesListResponseSchema>;
+
+export const toggleLikeResponseSchema = z.object({
+  liked: z.boolean(),
+  trackId: z.string().uuid(),
+  track: trackSchema,
+  cacheTriggered: z.boolean().optional(),
+});
+export type ToggleLikeResponse = z.infer<typeof toggleLikeResponseSchema>;
+
+export const playHistoryEntrySchema = z.object({
+  track: trackSchema,
+  playedAt: z.string(),
+});
+export type PlayHistoryEntry = z.infer<typeof playHistoryEntrySchema>;
+
+export const historyListResponseSchema = z.object({
+  tracks: z.array(trackSchema),
+  entries: z.array(playHistoryEntrySchema),
+});
+export type HistoryListResponse = z.infer<typeof historyListResponseSchema>;
+
+export const recordHistoryInputSchema = z.object({
+  trackId: z.string().uuid("Mã bài hát không hợp lệ"),
+});
+export type RecordHistoryInput = z.infer<typeof recordHistoryInputSchema>;
+
+export const recordHistoryResponseSchema = z.object({
+  recorded: z.boolean(),
+  trackId: z.string().uuid(),
+  playedAt: z.string(),
+});
+export type RecordHistoryResponse = z.infer<typeof recordHistoryResponseSchema>;
+
 export const healthResponseSchema = z.object({
   status: z.literal("ok"),
   service: z.literal("musound-api"),
