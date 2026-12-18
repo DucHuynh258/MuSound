@@ -3,11 +3,18 @@ import {
   ALLOWED_AUDIO_EXTENSIONS,
   CACHE_THRESHOLD_SECONDS,
   MAX_UPLOAD_SIZE_BYTES,
+  STREAM_UNAVAILABLE,
   computeCacheThresholdSec,
+  extractYouTubeVideoId,
   healthResponseSchema,
   isAllowedAudioExtension,
   registerInputSchema,
+  resolveYouTubeInputSchema,
+  searchCandidateSchema,
+  searchResponseSchema,
+  streamUnavailableErrorSchema,
   trackListResponseSchema,
+  trackResponseSchema,
   uploadTrackMetadataSchema,
   uploadTrackResponseSchema,
 } from "./index.js";
@@ -92,6 +99,44 @@ describe("shared Zod schemas", () => {
     };
 
     expect(uploadTrackResponseSchema.parse({ track: sampleTrack }).track.id).toBe(sampleTrack.id);
+    expect(trackResponseSchema.parse({ track: sampleTrack }).track.id).toBe(sampleTrack.id);
     expect(trackListResponseSchema.parse({ tracks: [sampleTrack] }).tracks).toHaveLength(1);
+  });
+
+  it("validates YouTube search candidates, resolve URLs, and STREAM_UNAVAILABLE schema", () => {
+    expect(STREAM_UNAVAILABLE).toBe("STREAM_UNAVAILABLE");
+
+    const candidate = searchCandidateSchema.parse({
+      sourceId: "dQw4w9WgXcQ",
+      title: "Nơi Này Có Anh",
+      artist: "Sơn Tùng M-TP",
+      durationSec: 278,
+      thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+      webpageUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    });
+    const searchRes = searchResponseSchema.parse({
+      query: "nơi này có anh",
+      cached: false,
+      candidates: [candidate],
+    });
+    expect(searchRes.candidates).toHaveLength(1);
+
+    expect(extractYouTubeVideoId("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
+    expect(extractYouTubeVideoId("https://youtu.be/dQw4w9WgXcQ?t=12")).toBe("dQw4w9WgXcQ");
+    expect(extractYouTubeVideoId("https://music.youtube.com/watch?v=abc_123-XYZ")).toBe("abc_123-XYZ");
+    expect(extractYouTubeVideoId("https://www.youtube.com/shorts/shortId99")).toBe("shortId99");
+    expect(extractYouTubeVideoId("https://example.com/watch?v=dQw4w9WgXcQ")).toBeNull();
+    expect(extractYouTubeVideoId("sơn tùng m-tp")).toBeNull();
+
+    expect(
+      resolveYouTubeInputSchema.parse({ url: "https://youtu.be/dQw4w9WgXcQ" }).url
+    ).toBe("https://youtu.be/dQw4w9WgXcQ");
+    expect(() => resolveYouTubeInputSchema.parse({ url: "https://vimeo.com/123" })).toThrow();
+
+    const unavailable = streamUnavailableErrorSchema.parse({
+      code: STREAM_UNAVAILABLE,
+      message: "Không thể trích xuất luồng phát trực tiếp",
+    });
+    expect(unavailable.code).toBe("STREAM_UNAVAILABLE");
   });
 });

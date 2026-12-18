@@ -1,8 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
   MAX_UPLOAD_SIZE_BYTES,
+  STREAM_UNAVAILABLE,
+  extractYouTubeVideoId,
   getAudioExtension,
   getDefaultMimeTypeForExtension,
+  resolveYouTubeInputSchema,
+  trackResponseSchema,
   uploadTrackMetadataSchema,
 } from "@musound/shared";
 import { and, desc, eq, or } from "drizzle-orm";
@@ -13,6 +17,7 @@ import { db } from "../db/index.js";
 import { tracks } from "../db/schema.js";
 import { deriveTitleFromFilename, toPublicTrack } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
+import { type MusicProvider, StreamUnavailableError } from "../services/music.js";
 import {
   DEFAULT_SIGNED_URL_EXPIRES_SEC,
   type StorageProvider,
@@ -75,7 +80,10 @@ function handleSingleUpload(req: Request, res: Response, next: NextFunction): vo
   });
 }
 
-export function createTracksRouter(storageProvider: StorageProvider): Router {
+export function createTracksRouter(
+  storageProvider: StorageProvider,
+  musicProvider: MusicProvider
+): Router {
   const router = Router();
 
   router.get("/", requireAuth, async (req, res) => {
@@ -99,6 +107,103 @@ export function createTracksRouter(storageProvider: StorageProvider): Router {
     res.status(200).json({
       tracks: rows.map(toPublicTrack),
     });
+  });
+
+  router.post("/resolve-youtube", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const parsed = resolveYouTubeInputSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const flattened = parsed.error.flatten();
+      const firstErr =
+        Object.values(flattened.fieldErrors).flat().find(Boolean) ??
+        "Đường dẫn YouTube không hợp lệ";
+      res.status(400).json({
+        error: firstErr,
+        code: "VALIDATION_ERROR",
+        fieldErrors: flattened.fieldErrors,
+      });
+      return;
+    }
+
+    const extractedId = extractYouTubeVideoId(parsed.data.url);
+    if (extractedId) {
+      const [existing] = await db
+        .select()
+        .from(tracks)
+        .where(eq(tracks.sourceId, extractedId))
+        .limit(1);
+      if (existing) {
+        res.status(200).json(trackResponseSchema.parse({ track: toPublicTrack(existing) }));
+        return;
+      }
+    }
+
+    let candidate;
+    try {
+      candidate = await musicProvider.resolveUrl(parsed.data.url);
+    } catch (error) {
+      if (error instanceof StreamUnavailableError) {
+        res.status(503).json({
+          code: STREAM_UNAVAILABLE,
+          message: error.message,
+          error: error.message,
+        });
+        return;
+      }
+      throw error;
+    }
+
+    const [existingByResolvedId] = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.sourceId, candidate.sourceId))
+      .limit(1);
+    if (existingByResolvedId) {
+      res
+        .status(200)
+        .json(trackResponseSchema.parse({ track: toPublicTrack(existingByResolvedId) }));
+      return;
+    }
+
+    const [upserted] = await db
+      .insert(tracks)
+      .values({
+        sourceType: "youtube",
+        sourceId: candidate.sourceId,
+        title: candidate.title,
+        artist: candidate.artist,
+        durationSec: candidate.durationSec,
+        thumbnailUrl: candidate.thumbnailUrl,
+        storageKey: null,
+        mimeType: null,
+        fileSizeBytes: null,
+        cacheStatus: "none",
+        uploadedBy: null,
+      })
+      .onConflictDoUpdate({
+        target: tracks.sourceId,
+        set: {
+          title: candidate.title,
+          artist: candidate.artist,
+          durationSec: candidate.durationSec,
+          thumbnailUrl: candidate.thumbnailUrl,
+        },
+      })
+      .returning();
+
+    if (!upserted) {
+      res.status(500).json({
+        error: "Không thể lưu thông tin bài hát YouTube lúc này",
+        code: "INTERNAL_ERROR",
+      });
+      return;
+    }
+
+    res.status(201).json(trackResponseSchema.parse({ track: toPublicTrack(upserted) }));
   });
 
   router.post("/upload", requireAuth, handleSingleUpload, async (req, res) => {
@@ -225,6 +330,68 @@ export function createTracksRouter(storageProvider: StorageProvider): Router {
     }
 
     if (!track.storageKey || track.cacheStatus !== "cached") {
+      if (track.sourceType === "youtube" && !track.storageKey) {
+        if (!track.sourceId) {
+          res.status(404).json({
+            error: "Thiếu mã nguồn YouTube của bài hát",
+            code: "TRACK_SOURCE_MISSING",
+          });
+          return;
+        }
+
+        let proxyResult;
+        try {
+          proxyResult = await musicProvider.openStreamProxy(track.sourceId);
+        } catch (error) {
+          if (error instanceof StreamUnavailableError) {
+            res.status(503).json({
+              code: STREAM_UNAVAILABLE,
+              message: error.message,
+              error: error.message,
+            });
+            return;
+          }
+          throw error;
+        }
+
+        res.status(200);
+        res.setHeader("Content-Type", proxyResult.contentType || "audio/mp4");
+        res.setHeader("Cache-Control", "no-store");
+        if (proxyResult.contentLength !== undefined) {
+          res.setHeader("Content-Length", String(proxyResult.contentLength));
+        }
+
+        if (req.method === "HEAD") {
+          proxyResult.cleanup?.();
+          proxyResult.stream.destroy();
+          res.end();
+          return;
+        }
+
+        res.on("close", () => {
+          if (!res.writableEnded) {
+            proxyResult.cleanup?.();
+            proxyResult.stream.destroy();
+          }
+        });
+
+        proxyResult.stream.on("error", () => {
+          proxyResult.cleanup?.();
+          if (!res.headersSent) {
+            res.status(503).json({
+              code: STREAM_UNAVAILABLE,
+              message: "Luồng phát YouTube bị gián đoạn",
+              error: "Luồng phát YouTube bị gián đoạn",
+            });
+          } else {
+            res.end();
+          }
+        });
+
+        proxyResult.stream.pipe(res);
+        return;
+      }
+
       res.status(404).json({
         error: "Bài hát chưa sẵn sàng để phát trực tiếp",
         code: "TRACK_NOT_CACHED",

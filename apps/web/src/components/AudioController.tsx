@@ -1,8 +1,10 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { getTrackStreamUrl } from "../lib/api";
+import { getTrackStreamUrl, probeTrackStream } from "../lib/api";
+import { resolveAudioErrorFallback } from "../lib/playbackFallback";
 import { usePlayerStore } from "../store/playerStore";
+import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
 
 export function AudioController() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -11,10 +13,12 @@ export function AudioController() {
 
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
+  const playbackMode = usePlayerStore((state) => state.playbackMode);
   const seekRequest = usePlayerStore((state) => state.seekRequest);
   const syncProgress = usePlayerStore((state) => state.syncProgress);
   const setIsPlaying = usePlayerStore((state) => state.setIsPlaying);
   const setPlaybackError = usePlayerStore((state) => state.setPlaybackError);
+  const activateIframeFallback = usePlayerStore((state) => state.activateIframeFallback);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -22,7 +26,7 @@ export function AudioController() {
       return;
     }
 
-    if (!currentTrack) {
+    if (!currentTrack || playbackMode === "youtube_iframe") {
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
@@ -46,11 +50,11 @@ export function AudioController() {
     } else {
       audio.pause();
     }
-  }, [currentTrack, isPlaying, setIsPlaying]);
+  }, [currentTrack, isPlaying, playbackMode, setIsPlaying]);
 
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio || !seekRequest) {
+    if (!audio || !seekRequest || playbackMode === "youtube_iframe") {
       return;
     }
     if (seekRequest.seq === lastSeekSeqRef.current) {
@@ -58,34 +62,63 @@ export function AudioController() {
     }
     lastSeekSeqRef.current = seekRequest.seq;
     audio.currentTime = seekRequest.time;
-  }, [seekRequest]);
+  }, [seekRequest, playbackMode]);
 
   return (
-    <audio
-      ref={audioRef}
-      preload="metadata"
-      onLoadedMetadata={(event) => {
-        const audio = event.currentTarget;
-        syncProgress(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : undefined);
-      }}
-      onDurationChange={(event) => {
-        const audio = event.currentTarget;
-        if (Number.isFinite(audio.duration) && audio.duration > 0) {
-          syncProgress(audio.currentTime, audio.duration);
-        }
-      }}
-      onTimeUpdate={(event) => {
-        const audio = event.currentTarget;
-        syncProgress(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : undefined);
-      }}
-      onPlay={() => setIsPlaying(true)}
-      onPause={() => setIsPlaying(false)}
-      onEnded={() => setIsPlaying(false)}
-      onError={() => {
-        if (usePlayerStore.getState().currentTrack) {
-          setPlaybackError("Không thể phát tệp âm thanh này. Vui lòng thử lại.");
-        }
-      }}
-    />
+    <>
+      <audio
+        ref={audioRef}
+        preload="metadata"
+        onLoadedMetadata={(event) => {
+          if (usePlayerStore.getState().playbackMode === "youtube_iframe") {
+            return;
+          }
+          const audio = event.currentTarget;
+          syncProgress(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : undefined);
+        }}
+        onDurationChange={(event) => {
+          if (usePlayerStore.getState().playbackMode === "youtube_iframe") {
+            return;
+          }
+          const audio = event.currentTarget;
+          if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            syncProgress(audio.currentTime, audio.duration);
+          }
+        }}
+        onTimeUpdate={(event) => {
+          if (usePlayerStore.getState().playbackMode === "youtube_iframe") {
+            return;
+          }
+          const audio = event.currentTarget;
+          syncProgress(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : undefined);
+        }}
+        onPlay={() => {
+          if (usePlayerStore.getState().playbackMode === "audio") {
+            setIsPlaying(true);
+          }
+        }}
+        onPause={() => {
+          if (usePlayerStore.getState().playbackMode === "audio") {
+            setIsPlaying(false);
+          }
+        }}
+        onEnded={() => {
+          if (usePlayerStore.getState().playbackMode === "audio") {
+            setIsPlaying(false);
+          }
+        }}
+        onError={() => {
+          const state = usePlayerStore.getState();
+          if (state.currentTrack && state.playbackMode === "audio") {
+            void resolveAudioErrorFallback(state.currentTrack, {
+              probeStream: probeTrackStream,
+              activateIframeFallback,
+              setPlaybackError,
+            });
+          }
+        }}
+      />
+      <YouTubeIframePlayer />
+    </>
   );
 }

@@ -119,10 +119,109 @@ export const uploadTrackResponseSchema = z.object({
 });
 export type UploadTrackResponse = z.infer<typeof uploadTrackResponseSchema>;
 
+export const trackResponseSchema = z.object({
+  track: trackSchema,
+});
+export type TrackResponse = z.infer<typeof trackResponseSchema>;
+
 export const trackListResponseSchema = z.object({
   tracks: z.array(trackSchema),
 });
 export type TrackListResponse = z.infer<typeof trackListResponseSchema>;
+
+export const STREAM_UNAVAILABLE = "STREAM_UNAVAILABLE" as const;
+
+export const streamUnavailableErrorSchema = z.object({
+  code: z.literal(STREAM_UNAVAILABLE),
+  message: z.string(),
+  error: z.string().optional(),
+});
+export type StreamUnavailableErrorPayload = z.infer<typeof streamUnavailableErrorSchema>;
+
+export const searchCandidateSchema = z.object({
+  sourceId: z.string().min(1),
+  title: z.string().min(1),
+  artist: z.string().min(1),
+  durationSec: z.number().int().nonnegative(),
+  thumbnailUrl: z.string().nullable(),
+  webpageUrl: z.string().url(),
+});
+export type SearchCandidate = z.infer<typeof searchCandidateSchema>;
+
+export const searchResponseSchema = z.object({
+  query: z.string(),
+  cached: z.boolean().optional(),
+  candidates: z.array(searchCandidateSchema),
+});
+export type SearchResponse = z.infer<typeof searchResponseSchema>;
+
+const YOUTUBE_VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const YOUTUBE_HOSTS = new Set([
+  "youtube.com",
+  "www.youtube.com",
+  "m.youtube.com",
+  "music.youtube.com",
+  "youtu.be",
+  "www.youtu.be",
+  "youtube-nocookie.com",
+  "www.youtube-nocookie.com",
+]);
+
+/**
+ * Extracts a normalized YouTube video ID from common YouTube / YouTube Music URLs,
+ * or returns null when the input is not a single-video YouTube URL.
+ */
+export function extractYouTubeVideoId(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!YOUTUBE_HOSTS.has(host)) {
+    return null;
+  }
+
+  if (host === "youtu.be" || host === "www.youtu.be") {
+    const segment = parsed.pathname.split("/").filter(Boolean)[0] ?? "";
+    return YOUTUBE_VIDEO_ID_PATTERN.test(segment) ? segment : null;
+  }
+
+  const segments = parsed.pathname.split("/").filter(Boolean);
+  if (parsed.pathname === "/watch" || segments[0] === "watch") {
+    const videoId = parsed.searchParams.get("v")?.trim() ?? "";
+    return YOUTUBE_VIDEO_ID_PATTERN.test(videoId) ? videoId : null;
+  }
+
+  if (segments.length >= 2 && ["shorts", "embed", "live", "v"].includes(segments[0] ?? "")) {
+    const videoId = segments[1] ?? "";
+    return YOUTUBE_VIDEO_ID_PATTERN.test(videoId) ? videoId : null;
+  }
+
+  return null;
+}
+
+export const resolveYouTubeInputSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(1, "Vui lòng dán đường dẫn YouTube")
+    .refine((val) => extractYouTubeVideoId(val) !== null, {
+      message: "Đường dẫn YouTube không hợp lệ. Hãy dán link bài hát từ YouTube hoặc YouTube Music.",
+    }),
+});
+export type ResolveYouTubeInput = z.infer<typeof resolveYouTubeInputSchema>;
 
 export const playlistSchema = z.object({
   id: z.string().uuid(),

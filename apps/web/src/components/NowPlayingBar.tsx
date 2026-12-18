@@ -10,6 +10,7 @@ export function NowPlayingBar() {
   const currentTime = usePlayerStore((state) => state.currentTime);
   const duration = usePlayerStore((state) => state.duration);
   const playbackError = usePlayerStore((state) => state.playbackError);
+  const playbackMode = usePlayerStore((state) => state.playbackMode);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const seekTo = usePlayerStore((state) => state.seekTo);
 
@@ -38,7 +39,7 @@ export function NowPlayingBar() {
               </p>
               <p className="truncate text-[12px] text-[var(--label-2)]">
                 {currentTrack
-                  ? `${currentTrack.artist} · ${isPlaying ? "Đang phát" : "Tạm dừng"}`
+                  ? `${currentTrack.artist} · ${isPlaying ? "Đang phát" : "Tạm dừng"}${playbackMode === "youtube_iframe" ? " · Dự phòng YouTube" : ""}`
                   : "Tải lên hoặc chọn một bài hát để bắt đầu"}
               </p>
             </div>
