@@ -1,7 +1,8 @@
 "use client";
 
 import { AlertCircle, ChevronDown, Pause, Play, SkipBack, SkipForward } from "lucide-react";
-import { useState } from "react";
+import { type CSSProperties, useState } from "react";
+import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { formatDuration } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
 import { LikeButton } from "./LikeButton";
@@ -40,6 +41,7 @@ export function MobilePlayerSheet() {
   const toggleMute = usePlayerStore((state) => state.toggleMute);
 
   const [activeTab, setActiveTab] = useState<SheetTab>("now-playing");
+  const ambientTint = useTrackAmbientTint(currentTrack, "glow");
 
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
   const sliderMax = effectiveDuration > 0 ? effectiveDuration : 1;
@@ -130,7 +132,18 @@ export function MobilePlayerSheet() {
           className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-6 py-2"
         >
           {/* Large Artwork */}
-          <div className="flex flex-1 items-center justify-center py-4">
+          <div
+            className="flex flex-1 items-center justify-center rounded-3xl py-4"
+            style={
+              ambientTint
+                ? ({
+                    "--ambient-tint": ambientTint,
+                    backgroundImage:
+                      "radial-gradient(circle at 50% 50%, var(--ambient-tint), transparent 68%)",
+                  } as CSSProperties)
+                : undefined
+            }
+          >
             <TrackArtwork
               track={currentTrack}
               isPlaying={isPlaying}

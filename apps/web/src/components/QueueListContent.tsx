@@ -28,6 +28,7 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
     variant === "mobile"
       ? "h-11 w-11 min-h-[44px] min-w-[44px]"
       : "h-8 w-8 min-h-[28px] min-w-[28px]";
+  const actionBtnMinH = variant === "mobile" ? "min-h-[44px]" : "min-h-[32px]";
 
   if (queue.length === 0) {
     return (
@@ -58,7 +59,7 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
                 clearQueue();
                 setConfirmingClear(false);
               }}
-              className="min-h-[32px] rounded-lg px-2.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90"
+              className={`${actionBtnMinH} rounded-lg px-2.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90`}
               style={{ backgroundColor: "var(--accent-fill)" }}
             >
               Xóa tất cả
@@ -66,7 +67,7 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
             <button
               type="button"
               onClick={() => setConfirmingClear(false)}
-              className="min-h-[32px] rounded-lg bg-[var(--fill-subtle)] px-2.5 text-[12px] font-medium text-[var(--label)] transition-opacity hover:opacity-80"
+              className={`${actionBtnMinH} rounded-lg bg-[var(--fill-subtle)] px-2.5 text-[12px] font-medium text-[var(--label)] transition-opacity hover:opacity-80`}
             >
               Hủy
             </button>
@@ -75,7 +76,7 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
           <button
             type="button"
             onClick={() => setConfirmingClear(true)}
-            className="min-h-[32px] rounded-lg px-2.5 text-[12px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--fill-subtle)]"
+            className={`${actionBtnMinH} rounded-lg px-2.5 text-[12px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--fill-subtle)]`}
           >
             Xóa hàng đợi
           </button>
@@ -115,7 +116,9 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
                   onPlayTrackFromQueue?.();
                 }}
                 aria-label={`Phát ${track.title} trong hàng đợi`}
-                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                className={`flex min-w-0 flex-1 items-center gap-2.5 text-left ${
+                  variant === "mobile" ? "min-h-[44px]" : ""
+                }`}
               >
                 <TrackArtwork
                   track={track}
@@ -133,7 +136,7 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
                       {track.title}
                     </p>
                     {isCurrent ? (
-                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--fill-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-text)]">
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--fill-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]">
                         <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
                         <span>{isRowPlaying ? "Đang phát" : "Đang chọn"}</span>
                       </span>

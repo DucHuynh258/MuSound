@@ -61,16 +61,18 @@ export function TrackList() {
 
   return (
     <section
-      aria-label="Bài hát của bạn"
+      aria-label="Kho nhạc đã tải lên và đã lưu đệm"
       className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
     >
       <div className="flex items-center justify-between border-b border-[var(--separator)] px-5 py-4">
         <div>
-          <h2 className="text-[17px] font-semibold text-[var(--label)]">Bài hát cá nhân</h2>
+          <h2 className="text-[17px] font-semibold text-[var(--label)]">
+            Kho nhạc đã tải lên &amp; đã lưu đệm
+          </h2>
           <p className="mt-0.5 text-[13px] text-[var(--label-2)]">
             {tracks.length > 0
               ? `${tracks.length} bài hát sẵn sàng phát trực tiếp`
-              : "Các tệp âm thanh bạn đã tải lên sẽ hiển thị tại đây"}
+              : "Nhạc bạn đã tải lên và bài hát YouTube đã lưu đệm sẽ hiển thị tại đây"}
           </p>
         </div>
 
@@ -103,7 +105,7 @@ export function TrackList() {
             <button
               type="button"
               onClick={() => void loadTracks()}
-              className="min-h-[36px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4"
+              className="min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
             >
               Thử lại
             </button>
@@ -116,9 +118,10 @@ export function TrackList() {
         </div>
       ) : tracks.length === 0 ? (
         <div className="px-5 py-8 text-center">
-          <p className="text-[15px] font-medium text-[var(--label)]">Chưa có bài hát cá nhân nào</p>
+          <p className="text-[15px] font-medium text-[var(--label)]">Chưa có bài hát nào trong kho lưu trữ</p>
           <p className="mt-1 text-[14px] text-[var(--label-2)]">
-            Chọn một tệp .mp3, .m4a, .flac hoặc .wav ở phía trên để tải lên và phát ngay.
+            Tải lên tệp .mp3, .m4a, .flac hoặc .wav ở phía trên, hoặc phát bài hát trên YouTube để
+            tự động lưu đệm.
           </p>
         </div>
       ) : (

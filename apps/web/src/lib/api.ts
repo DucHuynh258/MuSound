@@ -315,7 +315,7 @@ export interface StreamProbeResult {
 export async function probeTrackStream(trackId: string): Promise<StreamProbeResult> {
   const controller = new AbortController();
   try {
-    const response = await fetch(getTrackStreamUrl(trackId), {
+    const response = await fetch(`${getTrackStreamUrl(trackId)}?probe=1`, {
       method: "GET",
       credentials: "include",
       signal: controller.signal,

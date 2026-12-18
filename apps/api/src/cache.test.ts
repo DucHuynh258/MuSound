@@ -95,7 +95,7 @@ class FakeCacheMusicProvider implements MusicProvider {
   failDownloadForIds = new Set<string>();
   deferredDownloads = new Map<string, Deferred<void>>();
   downloadStarted = new Map<string, Deferred<void>>();
-  downloadPayloads = new Map<string, { data: Buffer; mimeType: string }>();
+  downloadPayloads = new Map<string, { data: Buffer; mimeType: string; fileExt?: string }>();
 
   async search() {
     return [];
@@ -153,6 +153,15 @@ class FakeCacheMusicProvider implements MusicProvider {
     };
 
     await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+    if (payload.fileExt) {
+      const actualPath = `${targetPath}.${payload.fileExt}`;
+      await fsp.writeFile(actualPath, payload.data);
+      return {
+        mimeType: payload.mimeType,
+        fileSizeBytes: payload.data.length,
+        filePath: actualPath,
+      };
+    }
     await fsp.writeFile(targetPath, payload.data);
 
     return {
@@ -409,5 +418,57 @@ describe("Background CacheManager & POST /api/tracks/:id/cache HTTP seam", () =>
     expect(retriedRow?.cacheStatus).toBe("cached");
     expect(retriedRow?.storageKey).toBe(`tracks/youtube/${sourceId}.m4a`);
     expect(fakeMusic.downloadCalls).toEqual([sourceId, sourceId]);
+  });
+
+  it("preserves .webm and .opus mimeType and storageKey extension when downloading non-.m4a audio", async () => {
+    const fakeStorage = new InMemoryStorageProvider();
+    const fakeMusic = new FakeCacheMusicProvider();
+    const cacheManager = createCacheManager({
+      storageProvider: fakeStorage,
+      musicProvider: fakeMusic,
+    });
+    const app = createApp({
+      storageProvider: fakeStorage,
+      musicProvider: fakeMusic,
+      cacheManager,
+    });
+
+    const { agent } = await registerAuthenticatedAgent(app, "webm-opus");
+    const webmTrack = await insertYouTubeTrack();
+    const opusTrack = await insertYouTubeTrack();
+
+    const webmBytes = Buffer.from("WEBM-OPUS-AUDIO-DATA", "utf8");
+    fakeMusic.downloadPayloads.set(webmTrack.sourceId!, {
+      data: webmBytes,
+      mimeType: "audio/webm",
+    });
+
+    const opusBytes = Buffer.from("OGG-OPUS-AUDIO-DATA", "utf8");
+    fakeMusic.downloadPayloads.set(opusTrack.sourceId!, {
+      data: opusBytes,
+      mimeType: "audio/ogg",
+      fileExt: "opus",
+    });
+
+    const [res1, res2] = await Promise.all([
+      agent.post(`/api/tracks/${webmTrack.id}/cache`),
+      agent.post(`/api/tracks/${opusTrack.id}/cache`),
+    ]);
+    expect(res1.status).toBe(202);
+    expect(res2.status).toBe(202);
+
+    await cacheManager.waitForIdle();
+
+    const [updatedWebm] = await db!.select().from(tracks).where(eq(tracks.id, webmTrack.id));
+    expect(updatedWebm?.cacheStatus).toBe("cached");
+    expect(updatedWebm?.mimeType).toBe("audio/webm");
+    expect(updatedWebm?.storageKey).toBe(`tracks/youtube/${webmTrack.sourceId}.webm`);
+    expect(await fakeStorage.exists(updatedWebm!.storageKey!)).toBe(true);
+
+    const [updatedOpus] = await db!.select().from(tracks).where(eq(tracks.id, opusTrack.id));
+    expect(updatedOpus?.cacheStatus).toBe("cached");
+    expect(updatedOpus?.mimeType).toBe("audio/ogg");
+    expect(updatedOpus?.storageKey).toBe(`tracks/youtube/${opusTrack.sourceId}.ogg`);
+    expect(await fakeStorage.exists(updatedOpus!.storageKey!)).toBe(true);
   });
 });

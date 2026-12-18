@@ -128,7 +128,7 @@ export function PlaylistDetailView({
     if (tracks.length === 0) {
       return;
     }
-    if (isShuffled) {
+    if (!isShuffled) {
       toggleShuffle();
     }
     playNow(tracks[0]!, tracks);
@@ -138,7 +138,7 @@ export function PlaylistDetailView({
     if (tracks.length === 0) {
       return;
     }
-    if (isShuffled) {
+    if (!isShuffled) {
       toggleShuffle();
     }
     const shuffled = shuffleTracksCopy(tracks);
@@ -460,7 +460,7 @@ export function PlaylistDetailView({
             <button
               type="button"
               onClick={() => void loadPlaylistDetail(playlistId)}
-              className="min-h-[36px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4"
+              className="min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
             >
               Thử lại
             </button>
@@ -684,7 +684,7 @@ export function PlaylistDetailView({
                       onClick={() => playNext(track)}
                       aria-label={`Phát tiếp theo ${track.title}`}
                       title="Phát tiếp theo"
-                      className="hidden h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] sm:flex"
+                      className="hidden items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:flex min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                     >
                       <ListPlus className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -694,7 +694,7 @@ export function PlaylistDetailView({
                       onClick={() => enqueue(track)}
                       aria-label={`Thêm ${track.title} vào hàng đợi`}
                       title="Thêm vào hàng đợi"
-                      className="hidden h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] sm:flex"
+                      className="hidden items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:flex min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                     >
                       <ListEnd className="h-4 w-4" aria-hidden="true" />
                     </button>
