@@ -1,7 +1,31 @@
 "use client";
 
-import type { Track } from "@musound/shared";
+import { type CacheTriggerResponse, type Track, computeCacheThresholdSec } from "@musound/shared";
 import { create } from "zustand";
+import { fetchTrack, triggerTrackCache } from "../lib/api";
+
+const MAX_NATURAL_PROGRESS_STEP_SEC = 5;
+const CACHE_REFRESH_DELAYS_MS = [4_000, 10_000, 20_000] as const;
+
+export interface PlayerCacheClient {
+  triggerTrackCache?: (trackId: string) => Promise<CacheTriggerResponse>;
+  fetchTrack?: (trackId: string) => Promise<Track>;
+  onTrackRefreshed?: (track: Track) => void;
+}
+
+let customCacheClient: PlayerCacheClient | null = null;
+const pendingRefreshTimers = new Set<ReturnType<typeof setTimeout>>();
+
+export function setPlayerCacheClient(client: PlayerCacheClient | null): void {
+  customCacheClient = client;
+}
+
+function clearPendingRefreshTimers(): void {
+  for (const timer of pendingRefreshTimers) {
+    clearTimeout(timer);
+  }
+  pendingRefreshTimers.clear();
+}
 
 export type PlaybackMode = "audio" | "youtube_iframe";
 export type RepeatMode = "off" | "all" | "one";
@@ -24,6 +48,9 @@ interface PlayerState {
   playbackError: string | null;
   playbackMode: PlaybackMode;
   fallbackReason: string | null;
+  activeListenedSeconds: number;
+  lastProgressTime: number | null;
+  cacheTriggeredTrackIds: string[];
 
   queue: Track[];
   queueIndex: number;
@@ -66,6 +93,7 @@ interface PlayerState {
   setIsPlaying: (playing: boolean) => void;
   setPlaybackError: (message: string | null) => void;
   activateIframeFallback: (reason?: string) => void;
+  updateTrack: (track: Track) => void;
   reset: () => void;
 }
 
@@ -78,6 +106,9 @@ const initialState = {
   playbackError: null as string | null,
   playbackMode: "audio" as PlaybackMode,
   fallbackReason: null as string | null,
+  activeListenedSeconds: 0,
+  lastProgressTime: null as number | null,
+  cacheTriggeredTrackIds: [] as string[],
   queue: [] as Track[],
   queueIndex: -1,
   isShuffled: false,
@@ -98,7 +129,60 @@ function trackActivationState(track: Track) {
     playbackError: null as string | null,
     playbackMode: "audio" as PlaybackMode,
     fallbackReason: null as string | null,
+    activeListenedSeconds: 0,
+    lastProgressTime: 0 as number | null,
   };
+}
+
+function scheduleTrackRefresh(trackId: string, attemptIndex = 0): void {
+  if (attemptIndex >= CACHE_REFRESH_DELAYS_MS.length) {
+    return;
+  }
+
+  const timer = setTimeout(() => {
+    pendingRefreshTimers.delete(timer);
+    const fetchFn = customCacheClient?.fetchTrack ?? fetchTrack;
+
+    void fetchFn(trackId)
+      .then((refreshed) => {
+        usePlayerStore.getState().updateTrack(refreshed);
+        customCacheClient?.onTrackRefreshed?.(refreshed);
+
+        if (!refreshed.isCached && refreshed.cacheStatus === "caching") {
+          scheduleTrackRefresh(trackId, attemptIndex + 1);
+        }
+      })
+      .catch(() => {
+        // Ignore transient polling failures
+      });
+  }, CACHE_REFRESH_DELAYS_MS[attemptIndex]);
+
+  pendingRefreshTimers.add(timer);
+}
+
+function dispatchBackgroundCacheTrigger(trackId: string): void {
+  const triggerFn = customCacheClient?.triggerTrackCache ?? triggerTrackCache;
+
+  void triggerFn(trackId)
+    .then((result) => {
+      if (result?.track) {
+        usePlayerStore.getState().updateTrack(result.track);
+        customCacheClient?.onTrackRefreshed?.(result.track);
+      }
+
+      if (
+        result?.accepted &&
+        result.track &&
+        !result.track.isCached &&
+        result.track.cacheStatus !== "cached" &&
+        result.track.cacheStatus !== "failed"
+      ) {
+        scheduleTrackRefresh(trackId, 0);
+      }
+    })
+    .catch(() => {
+      // Background caching must never interrupt active playback
+    });
 }
 
 function pickShuffledIndex(length: number, currentIndex: number): number {
@@ -218,6 +302,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         duration: 0,
         seekRequest: null,
         playbackError: null,
+        activeListenedSeconds: 0,
+        lastProgressTime: null,
       });
       return;
     }
@@ -288,6 +374,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       playbackError: null,
       playbackMode: "audio",
       fallbackReason: null,
+      activeListenedSeconds: 0,
+      lastProgressTime: null,
     });
   },
 
@@ -311,6 +399,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const nextSeq = (seekRequest?.seq ?? 0) + 1;
       set({
         currentTime: 0,
+        lastProgressTime: 0,
         seekRequest: { time: 0, seq: nextSeq },
         isPlaying: true,
         playbackError: null,
@@ -344,6 +433,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           queueIndex: 0,
           currentTrack: targetTrack,
           currentTime: 0,
+          lastProgressTime: 0,
           seekRequest: { time: 0, seq: nextSeq },
           isPlaying: true,
           playbackError: null,
@@ -371,6 +461,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       const nextSeq = (seekRequest?.seq ?? 0) + 1;
       set({
         currentTime: 0,
+        lastProgressTime: 0,
         seekRequest: { time: 0, seq: nextSeq },
         isPlaying: true,
         playbackError: null,
@@ -408,6 +499,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const nextSeq = (seekRequest?.seq ?? 0) + 1;
     set({
       currentTime: 0,
+      lastProgressTime: 0,
       seekRequest: { time: 0, seq: nextSeq },
       isPlaying: true,
       playbackError: null,
@@ -459,19 +551,65 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     const nextSeq = (seekRequest?.seq ?? 0) + 1;
     set({
       currentTime: clamped,
+      lastProgressTime: clamped,
       seekRequest: { time: clamped, seq: nextSeq },
     });
   },
 
   syncProgress: (currentTime, duration) => {
     const safeTime = Number.isFinite(currentTime) && currentTime >= 0 ? currentTime : 0;
-    set((state) => ({
-      currentTime: safeTime,
-      duration:
+    let trackIdToCache: string | null = null;
+
+    set((state) => {
+      const nextDuration =
         typeof duration === "number" && Number.isFinite(duration) && duration > 0
           ? duration
-          : state.duration,
-    }));
+          : state.duration;
+
+      let nextListened = state.activeListenedSeconds;
+      if (state.isPlaying && state.currentTrack && state.lastProgressTime !== null) {
+        const delta = safeTime - state.lastProgressTime;
+        if (delta > 0 && delta <= MAX_NATURAL_PROGRESS_STEP_SEC) {
+          nextListened += delta;
+        }
+      }
+
+      const track = state.currentTrack;
+      const effectiveDuration =
+        track && track.durationSec > 0 ? track.durationSec : nextDuration;
+      const thresholdSec = computeCacheThresholdSec(effectiveDuration);
+      const alreadyTriggered = track
+        ? state.cacheTriggeredTrackIds.includes(track.id)
+        : false;
+
+      let nextTriggeredIds = state.cacheTriggeredTrackIds;
+      if (
+        track &&
+        state.isPlaying &&
+        track.sourceType === "youtube" &&
+        !track.isCached &&
+        track.cacheStatus !== "cached" &&
+        effectiveDuration > 0 &&
+        thresholdSec > 0 &&
+        nextListened >= thresholdSec &&
+        !alreadyTriggered
+      ) {
+        trackIdToCache = track.id;
+        nextTriggeredIds = [...state.cacheTriggeredTrackIds, track.id];
+      }
+
+      return {
+        currentTime: safeTime,
+        duration: nextDuration,
+        activeListenedSeconds: nextListened,
+        lastProgressTime: safeTime,
+        cacheTriggeredTrackIds: nextTriggeredIds,
+      };
+    });
+
+    if (trackIdToCache) {
+      dispatchBackgroundCacheTrigger(trackIdToCache);
+    }
   },
 
   setIsPlaying: (playing) => set({ isPlaying: playing }),
@@ -495,5 +633,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     });
   },
 
-  reset: () => set({ ...initialState }),
+  updateTrack: (track) =>
+    set((state) => ({
+      currentTrack: state.currentTrack?.id === track.id ? track : state.currentTrack,
+      queue: state.queue.map((item) => (item.id === track.id ? track : item)),
+    })),
+
+  reset: () => {
+    clearPendingRefreshTimers();
+    set({ ...initialState });
+  },
 }));

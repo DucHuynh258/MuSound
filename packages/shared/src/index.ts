@@ -124,6 +124,12 @@ export const trackResponseSchema = z.object({
 });
 export type TrackResponse = z.infer<typeof trackResponseSchema>;
 
+export const cacheTriggerResponseSchema = z.object({
+  accepted: z.boolean(),
+  track: trackSchema,
+});
+export type CacheTriggerResponse = z.infer<typeof cacheTriggerResponseSchema>;
+
 export const trackListResponseSchema = z.object({
   tracks: z.array(trackSchema),
 });

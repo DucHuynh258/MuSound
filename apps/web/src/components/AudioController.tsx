@@ -9,6 +9,7 @@ import {
 } from "../lib/mediaSession";
 import { resolveAudioErrorFallback } from "../lib/playbackFallback";
 import { usePlayerStore } from "../store/playerStore";
+import { useTracksStore } from "../store/tracksStore";
 import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
 
 export function AudioController() {
@@ -100,6 +101,12 @@ export function AudioController() {
 
   useEffect(() => {
     syncMediaSessionMetadata(currentTrack);
+  }, [currentTrack]);
+
+  useEffect(() => {
+    if (currentTrack && (currentTrack.isCached || currentTrack.cacheStatus === "cached")) {
+      useTracksStore.getState().upsertTrack(currentTrack);
+    }
   }, [currentTrack]);
 
   useEffect(() => {

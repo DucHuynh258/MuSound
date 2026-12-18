@@ -7,18 +7,24 @@ import { env } from "./lib/env.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createSearchRouter } from "./routes/search.js";
 import { createTracksRouter } from "./routes/tracks.js";
+import { type CacheManager, createCacheManager } from "./services/cacheManager.js";
 import { type MusicProvider, createMusicProvider } from "./services/music.js";
 import { type StorageProvider, createStorageProvider } from "./services/storage.js";
 
 export interface AppDependencies {
   storageProvider?: StorageProvider;
   musicProvider?: MusicProvider;
+  cacheManager?: CacheManager;
 }
 
 export function createApp(deps: AppDependencies = {}) {
   const app = express();
   const storageProvider = deps.storageProvider ?? createStorageProvider(env);
   const musicProvider = deps.musicProvider ?? createMusicProvider(env);
+  const cacheManager =
+    deps.cacheManager ?? createCacheManager({ storageProvider, musicProvider });
+
+  app.locals.cacheManager = cacheManager;
 
   app.use(
     cors({
@@ -45,7 +51,7 @@ export function createApp(deps: AppDependencies = {}) {
 
   app.use("/api/auth", createAuthRouter());
   app.use("/api/search", createSearchRouter(musicProvider));
-  app.use("/api/tracks", createTracksRouter(storageProvider, musicProvider));
+  app.use("/api/tracks", createTracksRouter(storageProvider, musicProvider, cacheManager));
 
   return app;
 }
