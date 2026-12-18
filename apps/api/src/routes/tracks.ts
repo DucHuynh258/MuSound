@@ -1,0 +1,304 @@
+import { randomUUID } from "node:crypto";
+import {
+  MAX_UPLOAD_SIZE_BYTES,
+  getAudioExtension,
+  getDefaultMimeTypeForExtension,
+  uploadTrackMetadataSchema,
+} from "@musound/shared";
+import { and, desc, eq, or } from "drizzle-orm";
+import { type NextFunction, type Request, type Response, Router } from "express";
+import multer from "multer";
+import { z } from "zod";
+import { db } from "../db/index.js";
+import { tracks } from "../db/schema.js";
+import { deriveTitleFromFilename, toPublicTrack } from "../lib/tracks.js";
+import { requireAuth } from "../middleware/auth.js";
+import {
+  DEFAULT_SIGNED_URL_EXPIRES_SEC,
+  type StorageProvider,
+  parseByteRange,
+} from "../services/storage.js";
+
+class InvalidAudioFormatError extends Error {
+  constructor() {
+    super("Định dạng không được hỗ trợ. Chỉ chấp nhận .mp3, .m4a, .flac, .wav");
+    this.name = "InvalidAudioFormatError";
+  }
+}
+
+const trackIdParamSchema = z.string().uuid();
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: MAX_UPLOAD_SIZE_BYTES,
+    files: 1,
+  },
+  fileFilter(_req, file, callback) {
+    const ext = getAudioExtension(file.originalname);
+    if (!ext) {
+      callback(new InvalidAudioFormatError());
+      return;
+    }
+    callback(null, true);
+  },
+});
+
+function handleSingleUpload(req: Request, res: Response, next: NextFunction): void {
+  upload.single("file")(req, res, (err: unknown) => {
+    if (!err) {
+      next();
+      return;
+    }
+    if (err instanceof InvalidAudioFormatError) {
+      res.status(400).json({
+        error: err.message,
+        code: "INVALID_AUDIO_FORMAT",
+      });
+      return;
+    }
+    if (err instanceof multer.MulterError) {
+      if (err.code === "LIMIT_FILE_SIZE") {
+        res.status(413).json({
+          error: "Tệp âm thanh vượt quá giới hạn tối đa 50 MB",
+          code: "FILE_TOO_LARGE",
+        });
+        return;
+      }
+      res.status(400).json({
+        error: "Không thể xử lý tệp tải lên",
+        code: "UPLOAD_ERROR",
+      });
+      return;
+    }
+    next(err);
+  });
+}
+
+export function createTracksRouter(storageProvider: StorageProvider): Router {
+  const router = Router();
+
+  router.get("/", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const userId = req.user!.id;
+    const rows = await db
+      .select()
+      .from(tracks)
+      .where(
+        or(
+          eq(tracks.uploadedBy, userId),
+          and(eq(tracks.sourceType, "youtube"), eq(tracks.cacheStatus, "cached"))
+        )
+      )
+      .orderBy(desc(tracks.createdAt));
+
+    res.status(200).json({
+      tracks: rows.map(toPublicTrack),
+    });
+  });
+
+  router.post("/upload", requireAuth, handleSingleUpload, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({
+        error: "Vui lòng chọn tệp âm thanh (.mp3, .m4a, .flac, .wav)",
+        code: "FILE_REQUIRED",
+      });
+      return;
+    }
+
+    const ext = getAudioExtension(file.originalname);
+    if (!ext) {
+      res.status(400).json({
+        error: "Định dạng không được hỗ trợ. Chỉ chấp nhận .mp3, .m4a, .flac, .wav",
+        code: "INVALID_AUDIO_FORMAT",
+      });
+      return;
+    }
+
+    const parsedMeta = uploadTrackMetadataSchema.safeParse(req.body ?? {});
+    if (!parsedMeta.success) {
+      const flattened = parsedMeta.error.flatten();
+      const firstErr =
+        Object.values(flattened.fieldErrors).flat().find(Boolean) ??
+        "Thông tin bài hát không hợp lệ";
+      res.status(400).json({
+        error: firstErr,
+        code: "VALIDATION_ERROR",
+        fieldErrors: flattened.fieldErrors,
+      });
+      return;
+    }
+
+    const title = parsedMeta.data.title?.trim() || deriveTitleFromFilename(file.originalname);
+    const artist = parsedMeta.data.artist?.trim() || "Nghệ sĩ chưa rõ";
+    const durationSec = parsedMeta.data.durationSec ?? 0;
+
+    const rawMime = file.mimetype?.trim().toLowerCase();
+    const mimeType =
+      rawMime && rawMime !== "application/octet-stream"
+        ? rawMime
+        : getDefaultMimeTypeForExtension(ext);
+
+    const userId = req.user!.id;
+    const storageKey = `uploads/${userId}/${randomUUID()}${ext}`;
+
+    await storageProvider.putObject({
+      key: storageKey,
+      body: file.buffer,
+      contentType: mimeType,
+      contentLength: file.size,
+    });
+
+    try {
+      const [created] = await db
+        .insert(tracks)
+        .values({
+          sourceType: "upload",
+          sourceId: null,
+          title,
+          artist,
+          durationSec,
+          thumbnailUrl: null,
+          storageKey,
+          mimeType,
+          fileSizeBytes: file.size,
+          cacheStatus: "cached",
+          uploadedBy: userId,
+        })
+        .returning();
+
+      if (!created) {
+        await storageProvider.deleteObject(storageKey).catch(() => {});
+        res.status(500).json({
+          error: "Không thể lưu thông tin bài hát lúc này",
+          code: "INTERNAL_ERROR",
+        });
+        return;
+      }
+
+      res.status(201).json({ track: toPublicTrack(created) });
+    } catch (error) {
+      await storageProvider.deleteObject(storageKey).catch(() => {});
+      throw error;
+    }
+  });
+
+  router.get("/:id/stream", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const parsedId = trackIdParamSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      res.status(400).json({ error: "Mã bài hát không hợp lệ", code: "INVALID_TRACK_ID" });
+      return;
+    }
+
+    const [track] = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.id, parsedId.data))
+      .limit(1);
+
+    if (!track) {
+      res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
+      return;
+    }
+
+    if (track.sourceType === "upload" && track.uploadedBy !== req.user!.id) {
+      res.status(403).json({
+        error: "Bạn không có quyền truy cập bài hát này",
+        code: "FORBIDDEN",
+      });
+      return;
+    }
+
+    if (!track.storageKey || track.cacheStatus !== "cached") {
+      res.status(404).json({
+        error: "Bài hát chưa sẵn sàng để phát trực tiếp",
+        code: "TRACK_NOT_CACHED",
+      });
+      return;
+    }
+
+    const signedUrl = await storageProvider.getSignedReadUrl(
+      track.storageKey,
+      DEFAULT_SIGNED_URL_EXPIRES_SEC
+    );
+    if (signedUrl) {
+      res.redirect(302, signedUrl);
+      return;
+    }
+
+    const stat = await storageProvider.statObject(track.storageKey);
+    if (!stat) {
+      res.status(404).json({
+        error: "Không tìm thấy tệp âm thanh trong kho lưu trữ",
+        code: "STORAGE_OBJECT_MISSING",
+      });
+      return;
+    }
+
+    const parsedRange = parseByteRange(req.headers.range, stat.size);
+    if (parsedRange === "invalid") {
+      res.status(416).set("Content-Range", `bytes */${stat.size}`).end();
+      return;
+    }
+
+    const contentType = track.mimeType || stat.contentType || "audio/mpeg";
+    res.setHeader("Accept-Ranges", "bytes");
+    res.setHeader("Content-Type", contentType);
+    res.setHeader("Cache-Control", "private, max-age=3600");
+
+    if (parsedRange) {
+      res.status(206);
+      res.setHeader("Content-Range", `bytes ${parsedRange.start}-${parsedRange.end}/${stat.size}`);
+      res.setHeader("Content-Length", String(parsedRange.end - parsedRange.start + 1));
+    } else {
+      res.status(200);
+      res.setHeader("Content-Length", String(stat.size));
+    }
+
+    if (req.method === "HEAD") {
+      res.end();
+      return;
+    }
+
+    const streamResult = await storageProvider.openReadStream(
+      track.storageKey,
+      parsedRange ?? undefined
+    );
+
+    res.on("close", () => {
+      if (!res.writableEnded) {
+        streamResult.stream.destroy();
+      }
+    });
+
+    streamResult.stream.on("error", () => {
+      if (!res.headersSent) {
+        res.status(500).json({
+          error: "Không thể đọc luồng âm thanh",
+          code: "STREAM_READ_ERROR",
+        });
+      } else {
+        res.end();
+      }
+    });
+
+    streamResult.stream.pipe(res);
+  });
+
+  return router;
+}

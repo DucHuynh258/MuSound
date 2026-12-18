@@ -5,9 +5,16 @@ import express from "express";
 import { checkDatabaseConnection } from "./db/index.js";
 import { env } from "./lib/env.js";
 import { createAuthRouter } from "./routes/auth.js";
+import { createTracksRouter } from "./routes/tracks.js";
+import { type StorageProvider, createStorageProvider } from "./services/storage.js";
 
-export function createApp() {
+export interface AppDependencies {
+  storageProvider?: StorageProvider;
+}
+
+export function createApp(deps: AppDependencies = {}) {
   const app = express();
+  const storageProvider = deps.storageProvider ?? createStorageProvider(env);
 
   app.use(
     cors({
@@ -23,7 +30,7 @@ export function createApp() {
     const payload = healthResponseSchema.parse({
       status: "ok",
       service: "musound-api",
-      storageProvider: env.STORAGE_PROVIDER,
+      storageProvider: storageProvider.mode,
       databaseConfigured: Boolean(env.DATABASE_URL),
       databaseConnected: dbCheck.connected,
       ...(dbCheck.postgresVersion ? { postgresVersion: dbCheck.postgresVersion } : {}),
@@ -33,6 +40,7 @@ export function createApp() {
   });
 
   app.use("/api/auth", createAuthRouter());
+  app.use("/api/tracks", createTracksRouter(storageProvider));
 
   return app;
 }
