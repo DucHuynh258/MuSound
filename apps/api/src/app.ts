@@ -4,6 +4,7 @@ import cors from "cors";
 import express from "express";
 import { checkDatabaseConnection } from "./db/index.js";
 import { env } from "./lib/env.js";
+import { createAuthRouter } from "./routes/auth.js";
 
 export function createApp() {
   const app = express();
@@ -30,6 +31,8 @@ export function createApp() {
     });
     res.json(payload);
   });
+
+  app.use("/api/auth", createAuthRouter());
 
   return app;
 }

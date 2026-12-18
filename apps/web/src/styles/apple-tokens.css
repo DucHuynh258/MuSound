@@ -10,7 +10,12 @@
   --label-2: rgba(60, 60, 67, 0.73);
 
   --accent: #fa2d48;
+  --accent-fill: #c8102e;
   --accent-text: #c8102e;
+
+  --danger-bg: #fdecef;
+  --danger-border: rgba(200, 16, 46, 0.28);
+  --danger-text: #b41026;
 
   --glass-bg: rgba(255, 255, 255, 0.72);
   --glass-border: rgba(60, 60, 67, 0.12);
@@ -28,7 +33,12 @@
     --label-2: rgba(235, 235, 245, 0.6);
 
     --accent: #ff375f;
+    --accent-fill: #d61a40;
     --accent-text: #ff5c77;
+
+    --danger-bg: #3a141a;
+    --danger-border: rgba(255, 138, 154, 0.3);
+    --danger-text: #ff8a9a;
 
     --glass-bg: rgba(28, 28, 30, 0.72);
     --glass-border: rgba(235, 235, 245, 0.14);
