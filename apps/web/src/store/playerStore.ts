@@ -3,6 +3,7 @@
 import type { Track } from "@musound/shared";
 import { create } from "zustand";
 
+export type PlaybackMode = "audio" | "youtube_iframe";
 export type RepeatMode = "off" | "all" | "one";
 
 export interface SeekRequest {
@@ -21,6 +22,8 @@ interface PlayerState {
   duration: number;
   seekRequest: SeekRequest | null;
   playbackError: string | null;
+  playbackMode: PlaybackMode;
+  fallbackReason: string | null;
 
   queue: Track[];
   queueIndex: number;
@@ -62,6 +65,7 @@ interface PlayerState {
   syncProgress: (currentTime: number, duration?: number) => void;
   setIsPlaying: (playing: boolean) => void;
   setPlaybackError: (message: string | null) => void;
+  activateIframeFallback: (reason?: string) => void;
   reset: () => void;
 }
 
@@ -72,6 +76,8 @@ const initialState = {
   duration: 0,
   seekRequest: null as SeekRequest | null,
   playbackError: null as string | null,
+  playbackMode: "audio" as PlaybackMode,
+  fallbackReason: null as string | null,
   queue: [] as Track[],
   queueIndex: -1,
   isShuffled: false,
@@ -90,6 +96,8 @@ function trackActivationState(track: Track) {
     duration: track.durationSec > 0 ? track.durationSec : 0,
     seekRequest: null as SeekRequest | null,
     playbackError: null as string | null,
+    playbackMode: "audio" as PlaybackMode,
+    fallbackReason: null as string | null,
   };
 }
 
@@ -119,7 +127,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   playTrack: (track) => {
     const { currentTrack, queue } = get();
     if (currentTrack?.id === track.id) {
-      set({ isPlaying: true, playbackError: null });
+      set({
+        isPlaying: true,
+        playbackError: null,
+        playbackMode: "audio",
+        fallbackReason: null,
+      });
       return;
     }
 
@@ -273,6 +286,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       duration: 0,
       seekRequest: null,
       playbackError: null,
+      playbackMode: "audio",
+      fallbackReason: null,
     });
   },
 
@@ -466,6 +481,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       playbackError: message,
       isPlaying: message ? false : state.isPlaying,
     })),
+
+  activateIframeFallback: (reason) => {
+    const current = get().currentTrack;
+    if (!current || current.sourceType !== "youtube" || !current.sourceId) {
+      return;
+    }
+    set({
+      playbackMode: "youtube_iframe",
+      fallbackReason: reason?.trim() || "Đang phát qua trình phát dự phòng YouTube",
+      playbackError: null,
+      isPlaying: true,
+    });
+  },
 
   reset: () => set({ ...initialState }),
 }));

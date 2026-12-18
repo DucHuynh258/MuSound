@@ -1,0 +1,316 @@
+import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
+import {
+  STREAM_UNAVAILABLE,
+  searchResponseSchema,
+  streamUnavailableErrorSchema,
+  trackResponseSchema,
+} from "@musound/shared";
+import { inArray } from "drizzle-orm";
+import request from "supertest";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { createApp } from "./app.js";
+import { db, pool } from "./db/index.js";
+import { tracks, users } from "./db/schema.js";
+import {
+  type DownloadedAudioResult,
+  type DirectStreamInfo,
+  type MusicProvider,
+  type MusicStreamResult,
+  StreamUnavailableError,
+} from "./services/music.js";
+import type {
+  PutObjectInput,
+  StorageProvider,
+  StorageStreamResult,
+  StoredObjectStat,
+} from "./services/storage.js";
+
+class InMemoryStorageProvider implements StorageProvider {
+  readonly mode = "local" as const;
+  readonly objects = new Map<string, { data: Buffer; contentType: string }>();
+
+  async putObject(input: PutObjectInput): Promise<void> {
+    const data = Buffer.isBuffer(input.body) ? Buffer.from(input.body) : Buffer.alloc(0);
+    this.objects.set(input.key, { data, contentType: input.contentType });
+  }
+
+  async exists(key: string): Promise<boolean> {
+    return this.objects.has(key);
+  }
+
+  async deleteObject(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
+
+  async getSignedReadUrl(): Promise<string | null> {
+    return null;
+  }
+
+  async statObject(key: string): Promise<StoredObjectStat | null> {
+    const obj = this.objects.get(key);
+    return obj ? { size: obj.data.length, contentType: obj.contentType } : null;
+  }
+
+  async openReadStream(key: string): Promise<StorageStreamResult> {
+    const obj = this.objects.get(key);
+    if (!obj) {
+      throw new Error(`Missing object: ${key}`);
+    }
+    return {
+      stream: Readable.from(obj.data),
+      contentLength: obj.data.length,
+      totalSize: obj.data.length,
+      start: 0,
+      end: Math.max(obj.data.length - 1, 0),
+      isRange: false,
+      contentType: obj.contentType,
+    };
+  }
+}
+
+class FakeMusicProvider implements MusicProvider {
+  searchCalls: string[] = [];
+  resolveCalls: string[] = [];
+  streamCalls: string[] = [];
+  failStreamForIds = new Set<string>();
+  streamPayloads = new Map<string, { data: Buffer; contentType: string }>();
+
+  async search(query: string) {
+    this.searchCalls.push(query);
+    return [
+      {
+        sourceId: "dQw4w9WgXcQ",
+        title: `Kết quả cho ${query}`,
+        artist: "Sơn Tùng M-TP",
+        durationSec: 242,
+        thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        webpageUrl: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      },
+    ];
+  }
+
+  async resolveUrl(url: string) {
+    this.resolveCalls.push(url);
+    const idMatch = url.match(/(?:v=|youtu\.be\/)([A-Za-z0-9_-]+)/);
+    const sourceId = idMatch?.[1] ?? "yt-default-id";
+    return {
+      sourceId,
+      title: "Nơi Này Có Anh",
+      artist: "Sơn Tùng M-TP",
+      durationSec: 278,
+      thumbnailUrl: `https://i.ytimg.com/vi/${sourceId}/hqdefault.jpg`,
+      webpageUrl: `https://www.youtube.com/watch?v=${sourceId}`,
+    };
+  }
+
+  async getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
+    return {
+      url: `https://cdn.example.test/${sourceId}.m4a`,
+      contentType: "audio/mp4",
+    };
+  }
+
+  async openStreamProxy(sourceId: string): Promise<MusicStreamResult> {
+    this.streamCalls.push(sourceId);
+    if (this.failStreamForIds.has(sourceId)) {
+      throw new StreamUnavailableError("Luồng YouTube tạm thời không khả dụng");
+    }
+    const payload = this.streamPayloads.get(sourceId) ?? {
+      data: Buffer.from(`STREAM-BYTES-${sourceId}`, "utf8"),
+      contentType: "audio/mp4",
+    };
+    return {
+      stream: Readable.from(payload.data),
+      contentType: payload.contentType,
+      contentLength: payload.data.length,
+    };
+  }
+
+  async downloadLightweightAudio(): Promise<DownloadedAudioResult> {
+    return { mimeType: "audio/mp4", fileSizeBytes: 1024 };
+  }
+}
+
+describe("YouTube Search, Resolve & StreamProxy HTTP seam", () => {
+  const createdEmails: string[] = [];
+  const createdTrackIds: string[] = [];
+
+  async function registerAuthenticatedAgent(app: ReturnType<typeof createApp>, label = "yt") {
+    const email = `yt-test-${label}-${randomUUID()}@example.com`;
+    createdEmails.push(email);
+    const agent = request.agent(app);
+    const res = await agent.post("/api/auth/register").send({
+      email,
+      password: "secret-password",
+      displayName: `Listener ${label}`,
+    });
+    expect(res.status).toBe(201);
+    return { agent, userId: res.body.user.id as string };
+  }
+
+  afterEach(async () => {
+    if (db && createdTrackIds.length > 0) {
+      await db.delete(tracks).where(inArray(tracks.id, createdTrackIds));
+      createdTrackIds.length = 0;
+    }
+    if (db && createdEmails.length > 0) {
+      await db.delete(users).where(inArray(users.email, createdEmails));
+      createdEmails.length = 0;
+    }
+  });
+
+  afterAll(async () => {
+    if (pool) {
+      await pool.end();
+    }
+  });
+
+  it("requires authentication on search and resolve-youtube endpoints", async () => {
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: new FakeMusicProvider(),
+    });
+
+    const searchRes = await request(app).get("/api/search?q=sơn+tùng");
+    expect(searchRes.status).toBe(401);
+
+    const resolveRes = await request(app)
+      .post("/api/tracks/resolve-youtube")
+      .send({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" });
+    expect(resolveRes.status).toBe(401);
+  });
+
+  it("GET /api/search validates q, returns normalized candidates, and caches results in LRU cache", async () => {
+    const fakeMusic = new FakeMusicProvider();
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: fakeMusic,
+    });
+    const { agent } = await registerAuthenticatedAgent(app, "search");
+
+    const invalid = await agent.get("/api/search?q=%20%20");
+    expect(invalid.status).toBe(400);
+
+    const first = await agent.get("/api/search").query({ q: "Nơi Này Có Anh" });
+    expect(first.status).toBe(200);
+    const parsedFirst = searchResponseSchema.parse(first.body);
+    expect(parsedFirst.candidates).toHaveLength(1);
+    expect(parsedFirst.candidates[0]?.sourceId).toBe("dQw4w9WgXcQ");
+    expect(parsedFirst.cached).toBe(false);
+    expect(fakeMusic.searchCalls).toHaveLength(1);
+
+    // Repeat query with different casing/whitespace hits the 20-min LRU cache
+    const second = await agent.get("/api/search").query({ q: "  nơi này có anh  " });
+    expect(second.status).toBe(200);
+    const parsedSecond = searchResponseSchema.parse(second.body);
+    expect(parsedSecond.candidates).toEqual(parsedFirst.candidates);
+    expect(parsedSecond.cached).toBe(true);
+    expect(fakeMusic.searchCalls).toHaveLength(1);
+  });
+
+  it("POST /api/tracks/resolve-youtube validates URL, inserts YouTube track, and deduplicates by source_id", async () => {
+    const fakeMusic = new FakeMusicProvider();
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: fakeMusic,
+    });
+    const { agent: alice } = await registerAuthenticatedAgent(app, "alice");
+    const { agent: bob } = await registerAuthenticatedAgent(app, "bob");
+
+    const badUrl = await alice
+      .post("/api/tracks/resolve-youtube")
+      .send({ url: "https://vimeo.com/123456" });
+    expect(badUrl.status).toBe(400);
+
+    const uniqueVideoId = `yt${randomUUID().replace(/-/g, "").slice(0, 10)}`;
+    const firstResolve = await alice
+      .post("/api/tracks/resolve-youtube")
+      .send({ url: `https://www.youtube.com/watch?v=${uniqueVideoId}` });
+    expect([200, 201]).toContain(firstResolve.status);
+
+    const parsedFirst = trackResponseSchema.parse(firstResolve.body);
+    createdTrackIds.push(parsedFirst.track.id);
+    expect(parsedFirst.track.sourceType).toBe("youtube");
+    expect(parsedFirst.track.sourceId).toBe(uniqueVideoId);
+    expect(parsedFirst.track.cacheStatus).toBe("none");
+    expect(parsedFirst.track.isCached).toBe(false);
+
+    // Resolving the same video ID via short youtu.be link reuses the existing track row
+    const secondResolve = await bob
+      .post("/api/tracks/resolve-youtube")
+      .send({ url: `https://youtu.be/${uniqueVideoId}?t=30` });
+    expect(secondResolve.status).toBe(200);
+    const parsedSecond = trackResponseSchema.parse(secondResolve.body);
+    expect(parsedSecond.track.id).toBe(parsedFirst.track.id);
+    expect(parsedSecond.track.sourceId).toBe(uniqueVideoId);
+  });
+
+  it("GET /api/tracks/:id/stream proxies uncached YouTube audio and returns 503 STREAM_UNAVAILABLE on extraction error", async () => {
+    const fakeStorage = new InMemoryStorageProvider();
+    const fakeMusic = new FakeMusicProvider();
+    const app = createApp({ storageProvider: fakeStorage, musicProvider: fakeMusic });
+    const { agent } = await registerAuthenticatedAgent(app, "stream");
+
+    const videoId = `stream${randomUUID().replace(/-/g, "").slice(0, 8)}`;
+    const audioPayload = Buffer.from("FAKE-M4A-AUDIO-STREAM-CHUNK-12345", "utf8");
+    fakeMusic.streamPayloads.set(videoId, { data: audioPayload, contentType: "audio/mp4" });
+
+    const resolved = await agent
+      .post("/api/tracks/resolve-youtube")
+      .send({ url: `https://www.youtube.com/watch?v=${videoId}` });
+    expect([200, 201]).toContain(resolved.status);
+    const trackId = resolved.body.track.id as string;
+    createdTrackIds.push(trackId);
+
+    const streamRes = await agent.get(`/api/tracks/${trackId}/stream`);
+    expect(streamRes.status).toBe(200);
+    expect(streamRes.headers["content-type"]).toContain("audio/mp4");
+    expect(Buffer.from(streamRes.body).toString("utf8")).toBe(audioPayload.toString("utf8"));
+    expect(fakeMusic.streamCalls).toEqual([videoId]);
+
+    // When extraction fails, backend returns 503 STREAM_UNAVAILABLE for IFrame fallback
+    fakeMusic.failStreamForIds.add(videoId);
+    const failedRes = await agent.get(`/api/tracks/${trackId}/stream`);
+    expect(failedRes.status).toBe(503);
+    const errPayload = streamUnavailableErrorSchema.parse(failedRes.body);
+    expect(errPayload.code).toBe(STREAM_UNAVAILABLE);
+    expect(errPayload.message.length).toBeGreaterThan(0);
+  });
+
+  it("GET /api/tracks/:id/stream prefers StorageProvider when YouTube track is already cached", async () => {
+    const fakeStorage = new InMemoryStorageProvider();
+    const fakeMusic = new FakeMusicProvider();
+    const app = createApp({ storageProvider: fakeStorage, musicProvider: fakeMusic });
+    const { agent } = await registerAuthenticatedAgent(app, "cached-yt");
+
+    const videoId = `cached${randomUUID().replace(/-/g, "").slice(0, 8)}`;
+    const storageKey = `youtube/${videoId}.m4a`;
+    const cachedBytes = Buffer.from("CACHED-YT-STORAGE-BYTES", "utf8");
+    await fakeStorage.putObject({
+      key: storageKey,
+      body: cachedBytes,
+      contentType: "audio/mp4",
+    });
+
+    const [inserted] = await db!
+      .insert(tracks)
+      .values({
+        sourceType: "youtube",
+        sourceId: videoId,
+        title: "Cached YouTube Song",
+        artist: "Artist",
+        durationSec: 200,
+        storageKey,
+        mimeType: "audio/mp4",
+        cacheStatus: "cached",
+      })
+      .returning();
+    createdTrackIds.push(inserted!.id);
+
+    const streamRes = await agent.get(`/api/tracks/${inserted!.id}/stream`);
+    expect(streamRes.status).toBe(200);
+    expect(Buffer.from(streamRes.body).toString("utf8")).toBe(cachedBytes.toString("utf8"));
+    expect(fakeMusic.streamCalls).toHaveLength(0);
+  });
+});

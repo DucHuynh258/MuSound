@@ -16,13 +16,13 @@ export function NowPlayingBar() {
   const currentTime = usePlayerStore((state) => state.currentTime);
   const duration = usePlayerStore((state) => state.duration);
   const playbackError = usePlayerStore((state) => state.playbackError);
+  const playbackMode = usePlayerStore((state) => state.playbackMode);
   const queue = usePlayerStore((state) => state.queue);
   const isShuffled = usePlayerStore((state) => state.isShuffled);
   const repeatMode = usePlayerStore((state) => state.repeatMode);
   const volume = usePlayerStore((state) => state.volume);
   const isMuted = usePlayerStore((state) => state.isMuted);
   const isQueueOpen = usePlayerStore((state) => state.isQueueOpen);
-
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const prevTrack = usePlayerStore((state) => state.prevTrack);
   const nextTrack = usePlayerStore((state) => state.nextTrack);
@@ -54,7 +54,7 @@ export function NowPlayingBar() {
               </p>
               <p className="truncate text-[12px] text-[var(--label-2)]">
                 {currentTrack
-                  ? `${currentTrack.artist} · ${isPlaying ? "Đang phát" : "Tạm dừng"}`
+                  ? `${currentTrack.artist} · ${isPlaying ? "Đang phát" : "Tạm dừng"}${playbackMode === "youtube_iframe" ? " · Dự phòng YouTube" : ""}`
                   : "Chọn một bài hát để bắt đầu"}
               </p>
             </div>

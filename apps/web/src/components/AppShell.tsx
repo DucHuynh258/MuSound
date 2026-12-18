@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useAuthStore } from "../store/authStore";
 import { usePlayerStore } from "../store/playerStore";
+import { useSearchStore } from "../store/searchStore";
 import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
 import { MobileMiniPlayer } from "./MobileMiniPlayer";
@@ -24,6 +25,7 @@ import { NowPlayingBar } from "./NowPlayingBar";
 import { QueueDrawer } from "./QueueDrawer";
 import { TrackList } from "./TrackList";
 import { TrackUploadCard } from "./TrackUploadCard";
+import { YouTubeSearchView } from "./YouTubeSearchView";
 
 type ActiveTab = "home" | "search" | "library" | "account";
 
@@ -43,6 +45,7 @@ export function AppShell() {
   const { user, status, hydrated, hydrate, logout } = useAuthStore();
   const { loadTracks, reset: resetTracks } = useTracksStore();
   const resetPlayer = usePlayerStore((state) => state.reset);
+  const resetSearch = useSearchStore((state) => state.reset);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [loggingOut, setLoggingOut] = useState(false);
 
@@ -70,6 +73,7 @@ export function AppShell() {
     setLoggingOut(true);
     try {
       resetPlayer();
+      resetSearch();
       resetTracks();
       await logout();
       router.replace("/login");
@@ -250,22 +254,7 @@ export function AppShell() {
             </div>
           </section>
         ) : activeTab === "search" ? (
-          <section aria-label="Tìm kiếm" className="space-y-6">
-            <header>
-              <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">Tìm kiếm</h1>
-              <p className="mt-1 text-[14px] text-[var(--label-2)]">
-                Tìm bài hát trên YouTube hoặc dán link trực tiếp để phát ngay.
-              </p>
-            </header>
-            <div className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-6">
-              <p className="text-[15px] font-medium text-[var(--label)]">
-                Tính năng tìm kiếm YouTube sẽ được kết nối ở bước tiếp theo.
-              </p>
-              <p className="mt-1.5 text-[14px] text-[var(--label-2)]">
-                Bạn có thể quay lại Trang chủ để tải nhạc cá nhân lên và phát trực tiếp.
-              </p>
-            </div>
-          </section>
+          <YouTubeSearchView />
         ) : activeTab === "library" ? (
           <section aria-label="Thư viện" className="space-y-6">
             <header>

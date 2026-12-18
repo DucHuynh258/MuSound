@@ -4,8 +4,10 @@ import type {
   LoginInput,
   LogoutResponse,
   RegisterInput,
+  SearchResponse,
   Track,
   TrackListResponse,
+  TrackResponse,
   UploadTrackResponse,
   User,
 } from "@musound/shared";
@@ -141,4 +143,65 @@ export async function uploadTrack(input: UploadTrackInput): Promise<Track> {
 
 export function getTrackStreamUrl(trackId: string): string {
   return `${API_BASE_URL}/api/tracks/${encodeURIComponent(trackId)}/stream`;
+}
+
+export async function searchYouTube(query: string): Promise<SearchResponse> {
+  return apiFetch<SearchResponse>(`/api/search?q=${encodeURIComponent(query.trim())}`, {
+    method: "GET",
+  });
+}
+
+export async function resolveYouTubeUrl(url: string): Promise<Track> {
+  const res = await apiFetch<TrackResponse>("/api/tracks/resolve-youtube", {
+    method: "POST",
+    body: JSON.stringify({ url: url.trim() }),
+  });
+  return res.track;
+}
+
+export interface StreamProbeResult {
+  available: boolean;
+  status: number;
+  code?: string;
+  message?: string;
+}
+
+export async function probeTrackStream(trackId: string): Promise<StreamProbeResult> {
+  const controller = new AbortController();
+  try {
+    const response = await fetch(getTrackStreamUrl(trackId), {
+      method: "GET",
+      credentials: "include",
+      signal: controller.signal,
+    });
+
+    if (response.ok) {
+      controller.abort();
+      return { available: true, status: response.status };
+    }
+
+    let payload: { code?: string; message?: string; error?: string } = {};
+    const contentType = response.headers.get("content-type") ?? "";
+    if (contentType.includes("application/json")) {
+      try {
+        payload = (await response.json()) as { code?: string; message?: string; error?: string };
+      } catch {
+        payload = {};
+      }
+    }
+
+    return {
+      available: false,
+      status: response.status,
+      code: payload.code,
+      message: payload.message || payload.error,
+    };
+  } catch {
+    return {
+      available: false,
+      status: 0,
+      code: "NETWORK_ERROR",
+      message: "Không thể kết nối đến máy chủ phát nhạc",
+    };
+  }
 }
