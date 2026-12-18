@@ -13,11 +13,15 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
+import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useAuthStore } from "../store/authStore";
 import { usePlayerStore } from "../store/playerStore";
 import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
+import { MobileMiniPlayer } from "./MobileMiniPlayer";
+import { MobilePlayerSheet } from "./MobilePlayerSheet";
 import { NowPlayingBar } from "./NowPlayingBar";
+import { QueueDrawer } from "./QueueDrawer";
 import { TrackList } from "./TrackList";
 import { TrackUploadCard } from "./TrackUploadCard";
 
@@ -41,6 +45,10 @@ export function AppShell() {
   const resetPlayer = usePlayerStore((state) => state.reset);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [loggingOut, setLoggingOut] = useState(false);
+
+  usePlayerShortcuts({
+    onRequestSearchTab: () => setActiveTab("search"),
+  });
 
   useEffect(() => {
     void hydrate();
@@ -305,6 +313,9 @@ export function AppShell() {
 
       <AudioController />
       <NowPlayingBar />
+      <QueueDrawer />
+      <MobileMiniPlayer />
+      <MobilePlayerSheet />
 
       {/* Tab Bar Mobile (< 900px) — Floating functional layer (Liquid Glass) */}
       <nav
