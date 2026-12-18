@@ -1,21 +1,24 @@
 "use client";
 
 import { useLibraryStore } from "../store/libraryStore";
+import { PlaylistsLibrarySection } from "./PlaylistsLibrarySection";
 import { RecentHistorySection } from "./RecentHistorySection";
 import { TrackCollectionCard } from "./TrackCollectionCard";
 import { TrackList } from "./TrackList";
 
-export type LibrarySectionFilter = "all" | "likes" | "history" | "uploads";
+export type LibrarySectionFilter = "all" | "playlists" | "likes" | "history" | "uploads";
 
 interface LibraryViewProps {
   displayName: string;
   section: LibrarySectionFilter;
   onSectionChange: (section: LibrarySectionFilter) => void;
+  onSelectPlaylist: (playlistId: string) => void;
   onExploreSearch: () => void;
 }
 
 const SECTION_OPTIONS: { id: LibrarySectionFilter; label: string }[] = [
   { id: "all", label: "Tất cả" },
+  { id: "playlists", label: "Playlist" },
   { id: "likes", label: "Yêu thích" },
   { id: "history", label: "Nghe gần đây" },
   { id: "uploads", label: "Đã tải lên" },
@@ -25,6 +28,7 @@ export function LibraryView({
   displayName,
   section,
   onSectionChange,
+  onSelectPlaylist,
   onExploreSearch,
 }: LibraryViewProps) {
   const likedTracks = useLibraryStore((state) => state.likedTracks);
@@ -32,6 +36,7 @@ export function LibraryView({
   const likesError = useLibraryStore((state) => state.likesError);
   const loadLikes = useLibraryStore((state) => state.loadLikes);
 
+  const showPlaylists = section === "all" || section === "playlists";
   const showLikes = section === "all" || section === "likes";
   const showHistory = section === "all" || section === "history";
   const showUploads = section === "all" || section === "uploads";
@@ -42,7 +47,7 @@ export function LibraryView({
         <div>
           <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">Thư viện</h1>
           <p className="mt-1 text-[14px] text-[var(--label-2)]">
-            Bài hát yêu thích, nghe gần đây và nhạc cá nhân của {displayName}.
+            Playlist, bài hát yêu thích, nghe gần đây và nhạc cá nhân của {displayName}.
           </p>
         </div>
 
@@ -50,7 +55,7 @@ export function LibraryView({
         <div
           role="tablist"
           aria-label="Lọc mục thư viện"
-          className="grid grid-cols-4 rounded-xl bg-[var(--fill-subtle)] p-1 sm:inline-grid"
+          className="flex flex-wrap gap-1 rounded-xl bg-[var(--fill-subtle)] p-1 sm:inline-flex"
         >
           {SECTION_OPTIONS.map((option) => {
             const isSelected = section === option.id;
@@ -74,6 +79,8 @@ export function LibraryView({
           })}
         </div>
       </header>
+
+      {showPlaylists ? <PlaylistsLibrarySection onSelectPlaylist={onSelectPlaylist} /> : null}
 
       {showLikes ? (
         <TrackCollectionCard

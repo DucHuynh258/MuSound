@@ -31,6 +31,39 @@ export const tracks = pgTable("tracks", {
 export type TrackRow = typeof tracks.$inferSelect;
 export type NewTrackRow = typeof tracks.$inferInsert;
 
+export const playlists = pgTable("playlists", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  description: text("description"),
+  coverUrl: text("cover_url"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type PlaylistRow = typeof playlists.$inferSelect;
+export type NewPlaylistRow = typeof playlists.$inferInsert;
+
+export const playlistTracks = pgTable(
+  "playlist_tracks",
+  {
+    playlistId: uuid("playlist_id")
+      .notNull()
+      .references(() => playlists.id, { onDelete: "cascade" }),
+    trackId: uuid("track_id")
+      .notNull()
+      .references(() => tracks.id, { onDelete: "cascade" }),
+    position: integer("position").notNull(),
+    addedAt: timestamp("added_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.playlistId, table.trackId] })]
+);
+
+export type PlaylistTrackRow = typeof playlistTracks.$inferSelect;
+export type NewPlaylistTrackRow = typeof playlistTracks.$inferInsert;
+
 export const likes = pgTable(
   "likes",
   {

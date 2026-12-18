@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatDuration, formatFileSize } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
 import { LikeButton } from "./LikeButton";
+import { PlaylistPickerButton } from "./PlaylistPickerButton";
 import { TrackArtwork } from "./TrackArtwork";
 
 interface TrackCollectionCardProps {
@@ -235,6 +236,7 @@ export function TrackCollectionCard({
 
                 <div className="flex shrink-0 items-center gap-1">
                   <LikeButton track={track} variant="row" />
+                  <PlaylistPickerButton trackTitle={track.title} trackId={track.id} />
 
                   <button
                     type="button"

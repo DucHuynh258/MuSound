@@ -7,6 +7,7 @@ import {
   Library,
   ListMusic,
   LogOut,
+  Plus,
   Search,
   User as UserIcon,
 } from "lucide-react";
@@ -17,13 +18,17 @@ import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useAuthStore } from "../store/authStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
+import { usePlaylistsStore } from "../store/playlistsStore";
 import { useSearchStore } from "../store/searchStore";
 import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
+import { CreatePlaylistForm } from "./CreatePlaylistForm";
 import { type LibrarySectionFilter, LibraryView } from "./LibraryView";
 import { MobileMiniPlayer } from "./MobileMiniPlayer";
 import { MobilePlayerSheet } from "./MobilePlayerSheet";
 import { NowPlayingBar } from "./NowPlayingBar";
+import { PlaylistArtwork } from "./PlaylistArtwork";
+import { PlaylistDetailView } from "./PlaylistDetailView";
 import { QueueDrawer } from "./QueueDrawer";
 import { RecentHistorySection } from "./RecentHistorySection";
 import { TrackList } from "./TrackList";
@@ -45,18 +50,24 @@ const libraryNav: {
 }[] = [
   { id: "library", section: "likes", label: "Yêu thích", icon: Heart },
   { id: "library", section: "history", label: "Nghe gần đây", icon: Disc3 },
-  { id: "library", section: "all", label: "Playlist của tôi", icon: ListMusic },
+  { id: "library", section: "playlists", label: "Playlist của tôi", icon: ListMusic },
 ];
 
 export function AppShell() {
   const router = useRouter();
   const { user, status, hydrated, hydrate, logout } = useAuthStore();
   const { loadTracks, reset: resetTracks } = useTracksStore();
+  const playlists = usePlaylistsStore((state) => state.playlists);
+  const selectedPlaylistId = usePlaylistsStore((state) => state.selectedPlaylistId);
+  const setSelectedPlaylistId = usePlaylistsStore((state) => state.setSelectedPlaylistId);
+  const loadPlaylists = usePlaylistsStore((state) => state.loadPlaylists);
+  const resetPlaylists = usePlaylistsStore((state) => state.reset);
   const { loadLikes, loadHistory, reset: resetLibrary } = useLibraryStore();
   const resetPlayer = usePlayerStore((state) => state.reset);
   const resetSearch = useSearchStore((state) => state.reset);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
+  const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   usePlayerShortcuts({
@@ -76,10 +87,11 @@ export function AppShell() {
   useEffect(() => {
     if (hydrated && status === "authenticated" && user) {
       void loadTracks();
+      void loadPlaylists();
       void loadLikes();
       void loadHistory();
     }
-  }, [hydrated, status, user, loadTracks, loadLikes, loadHistory]);
+  }, [hydrated, status, user, loadTracks, loadPlaylists, loadLikes, loadHistory]);
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -87,6 +99,7 @@ export function AppShell() {
       resetPlayer();
       resetSearch();
       resetTracks();
+      resetPlaylists();
       resetLibrary();
       await logout();
       router.replace("/login");
@@ -180,12 +193,14 @@ export function AppShell() {
             </p>
             {libraryNav.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === "library" && librarySection === item.section;
+              const isActive =
+                activeTab === "library" && !selectedPlaylistId && librarySection === item.section;
               return (
                 <button
                   key={item.label}
                   type="button"
                   onClick={() => {
+                    setSelectedPlaylistId(null);
                     setActiveTab("library");
                     setLibrarySection(item.section);
                   }}
@@ -206,6 +221,85 @@ export function AppShell() {
                 </button>
               );
             })}
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between px-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--label-2)]">
+                Playlist
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowSidebarCreatePlaylist((prev) => !prev)}
+                aria-label="Tạo playlist mới"
+                title="Tạo playlist"
+                className="flex h-7 w-7 min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            {showSidebarCreatePlaylist ? (
+              <div className="rounded-xl border border-[var(--separator)] bg-[var(--bg-cell)] p-2.5">
+                <CreatePlaylistForm
+                  compact
+                  onCreated={(created) => {
+                    setShowSidebarCreatePlaylist(false);
+                    setSelectedPlaylistId(created.id);
+                    setActiveTab("library");
+                  }}
+                  onCancel={() => setShowSidebarCreatePlaylist(false)}
+                />
+              </div>
+            ) : null}
+
+            {playlists.length === 0 && !showSidebarCreatePlaylist ? (
+              <button
+                type="button"
+                onClick={() => setShowSidebarCreatePlaylist(true)}
+                className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
+              >
+                <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Tạo playlist đầu tiên</span>
+              </button>
+            ) : (
+              <ul className="max-h-56 space-y-0.5 overflow-y-auto">
+                {playlists.map((playlist) => {
+                  const isSelected =
+                    activeTab === "library" && selectedPlaylistId === playlist.id;
+                  return (
+                    <li key={playlist.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedPlaylistId(playlist.id);
+                          setActiveTab("library");
+                        }}
+                        aria-current={isSelected ? "page" : undefined}
+                        className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
+                        style={{
+                          backgroundColor: isSelected ? "var(--fill-subtle)" : "transparent",
+                          color: isSelected ? "var(--accent-text)" : "var(--label)",
+                          fontWeight: isSelected ? 600 : 500,
+                        }}
+                      >
+                        <PlaylistArtwork
+                          coverUrl={playlist.coverUrl}
+                          name={playlist.name}
+                          sizeClass="h-6 w-6"
+                          iconSizeClass="h-3.5 w-3.5"
+                          roundedClass="rounded-md"
+                        />
+                        <span className="min-w-0 flex-1 truncate">{playlist.name}</span>
+                        <span className="shrink-0 text-[11px] text-[var(--label-2)]">
+                          {playlist.trackCount ?? 0}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
         </div>
 
@@ -283,12 +377,22 @@ export function AppShell() {
         ) : activeTab === "search" ? (
           <YouTubeSearchView />
         ) : activeTab === "library" ? (
-          <LibraryView
-            displayName={user.displayName}
-            section={librarySection}
-            onSectionChange={setLibrarySection}
-            onExploreSearch={() => setActiveTab("search")}
-          />
+          selectedPlaylistId ? (
+            <PlaylistDetailView
+              playlistId={selectedPlaylistId}
+              onBack={() => setSelectedPlaylistId(null)}
+              onDeleted={() => setSelectedPlaylistId(null)}
+              onGoToSearch={() => setActiveTab("search")}
+            />
+          ) : (
+            <LibraryView
+              displayName={user.displayName}
+              section={librarySection}
+              onSectionChange={setLibrarySection}
+              onSelectPlaylist={(id) => setSelectedPlaylistId(id)}
+              onExploreSearch={() => setActiveTab("search")}
+            />
+          )
         ) : (
           <div className="space-y-6">
             <header className="flex items-start justify-between gap-4">
@@ -370,6 +474,7 @@ export function AppShell() {
         <button
           type="button"
           onClick={() => {
+            setSelectedPlaylistId(null);
             setActiveTab("library");
             setLibrarySection("all");
           }}

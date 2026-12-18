@@ -16,6 +16,7 @@ import { formatDuration, formatFileSize } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
 import { useTracksStore } from "../store/tracksStore";
 import { LikeButton } from "./LikeButton";
+import { PlaylistPickerButton } from "./PlaylistPickerButton";
 
 export function TrackList() {
   const { tracks, loading, error, loadTracks } = useTracksStore();
@@ -175,6 +176,7 @@ export function TrackList() {
 
                 <div className="flex shrink-0 items-center gap-1">
                   <LikeButton track={track} variant="row" />
+                  <PlaylistPickerButton trackTitle={track.title} trackId={track.id} />
 
                   <button
                     type="button"

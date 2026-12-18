@@ -241,6 +241,84 @@ export const playlistSchema = z.object({
 });
 export type Playlist = z.infer<typeof playlistSchema>;
 
+export const createPlaylistInputSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Vui lòng nhập tên playlist")
+    .max(120, "Tên playlist tối đa 120 ký tự"),
+  description: z
+    .string()
+    .trim()
+    .max(500, "Mô tả tối đa 500 ký tự")
+    .nullable()
+    .optional(),
+});
+export type CreatePlaylistInput = z.infer<typeof createPlaylistInputSchema>;
+
+export const updatePlaylistInputSchema = z
+  .object({
+    name: z
+      .string()
+      .trim()
+      .min(1, "Tên playlist không được để trống")
+      .max(120, "Tên playlist tối đa 120 ký tự")
+      .optional(),
+    description: z
+      .string()
+      .trim()
+      .max(500, "Mô tả tối đa 500 ký tự")
+      .nullable()
+      .optional(),
+  })
+  .refine((val) => val.name !== undefined || val.description !== undefined, {
+    message: "Vui lòng cung cấp tên hoặc mô tả cần cập nhật",
+  });
+export type UpdatePlaylistInput = z.infer<typeof updatePlaylistInputSchema>;
+
+export const addPlaylistTrackInputSchema = z.object({
+  trackId: z.string().uuid("Mã bài hát không hợp lệ"),
+});
+export type AddPlaylistTrackInput = z.infer<typeof addPlaylistTrackInputSchema>;
+
+export const reorderPlaylistTracksInputSchema = z.object({
+  trackIds: z.array(z.string().uuid("Mã bài hát không hợp lệ")),
+});
+export type ReorderPlaylistTracksInput = z.infer<typeof reorderPlaylistTracksInputSchema>;
+
+export const playlistTrackSchema = trackSchema.extend({
+  position: z.number().int().nonnegative(),
+  addedAt: z.string(),
+});
+export type PlaylistTrack = z.infer<typeof playlistTrackSchema>;
+
+export const playlistDetailSchema = playlistSchema.extend({
+  trackCount: z.number().int().nonnegative(),
+  tracks: z.array(playlistTrackSchema),
+});
+export type PlaylistDetail = z.infer<typeof playlistDetailSchema>;
+
+export const playlistResponseSchema = z.object({
+  playlist: playlistSchema,
+});
+export type PlaylistResponse = z.infer<typeof playlistResponseSchema>;
+
+export const playlistsListResponseSchema = z.object({
+  playlists: z.array(playlistSchema),
+});
+export type PlaylistsListResponse = z.infer<typeof playlistsListResponseSchema>;
+
+export const playlistDetailResponseSchema = z.object({
+  playlist: playlistDetailSchema,
+});
+export type PlaylistDetailResponse = z.infer<typeof playlistDetailResponseSchema>;
+
+export const deletePlaylistResponseSchema = z.object({
+  ok: z.literal(true),
+  id: z.string().uuid(),
+});
+export type DeletePlaylistResponse = z.infer<typeof deletePlaylistResponseSchema>;
+
 export const likedTrackIdsResponseSchema = z.object({
   likedTrackIds: z.array(z.string().uuid()),
 });
