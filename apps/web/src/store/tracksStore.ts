@@ -13,6 +13,7 @@ interface TracksState {
   uploadError: string | null;
   loadTracks: () => Promise<void>;
   uploadTrack: (input: UploadTrackInput) => Promise<Track>;
+  upsertTrack: (track: Track) => void;
   clearUploadError: () => void;
   reset: () => void;
 }
@@ -69,6 +70,23 @@ export const useTracksStore = create<TracksState>((set) => ({
       set({ uploading: false, uploadError: message });
       throw error;
     }
+  },
+
+  upsertTrack: (track) => {
+    set((state) => {
+      const exists = state.tracks.some((item) => item.id === track.id);
+      if (exists) {
+        return {
+          tracks: state.tracks.map((item) => (item.id === track.id ? track : item)),
+        };
+      }
+      if (track.isCached || track.sourceType === "upload") {
+        return {
+          tracks: [track, ...state.tracks],
+        };
+      }
+      return state;
+    });
   },
 
   clearUploadError: () => set({ uploadError: null }),

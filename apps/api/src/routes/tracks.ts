@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   MAX_UPLOAD_SIZE_BYTES,
   STREAM_UNAVAILABLE,
+  cacheTriggerResponseSchema,
   extractYouTubeVideoId,
   getAudioExtension,
   getDefaultMimeTypeForExtension,
@@ -17,6 +18,7 @@ import { db } from "../db/index.js";
 import { tracks } from "../db/schema.js";
 import { deriveTitleFromFilename, toPublicTrack } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
+import { type CacheManager, createCacheManager } from "../services/cacheManager.js";
 import { type MusicProvider, StreamUnavailableError } from "../services/music.js";
 import {
   DEFAULT_SIGNED_URL_EXPIRES_SEC,
@@ -82,9 +84,12 @@ function handleSingleUpload(req: Request, res: Response, next: NextFunction): vo
 
 export function createTracksRouter(
   storageProvider: StorageProvider,
-  musicProvider: MusicProvider
+  musicProvider: MusicProvider,
+  cacheManager?: CacheManager
 ): Router {
   const router = Router();
+  const resolvedCacheManager =
+    cacheManager ?? createCacheManager({ storageProvider, musicProvider });
 
   router.get("/", requireAuth, async (req, res) => {
     if (!db) {
@@ -465,6 +470,97 @@ export function createTracksRouter(
     });
 
     streamResult.stream.pipe(res);
+  });
+
+  router.get("/:id", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const parsedId = trackIdParamSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      res.status(400).json({ error: "Mã bài hát không hợp lệ", code: "INVALID_TRACK_ID" });
+      return;
+    }
+
+    const [track] = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.id, parsedId.data))
+      .limit(1);
+
+    if (!track) {
+      res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
+      return;
+    }
+
+    if (track.sourceType === "upload" && track.uploadedBy !== req.user!.id) {
+      res.status(403).json({
+        error: "Bạn không có quyền truy cập bài hát này",
+        code: "FORBIDDEN",
+      });
+      return;
+    }
+
+    res.status(200).json(trackResponseSchema.parse({ track: toPublicTrack(track) }));
+  });
+
+  router.post("/:id/cache", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const parsedId = trackIdParamSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      res.status(400).json({ error: "Mã bài hát không hợp lệ", code: "INVALID_TRACK_ID" });
+      return;
+    }
+
+    const [track] = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.id, parsedId.data))
+      .limit(1);
+
+    if (!track) {
+      res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
+      return;
+    }
+
+    if (track.sourceType === "upload" && track.uploadedBy !== req.user!.id) {
+      res.status(403).json({
+        error: "Bạn không có quyền truy cập bài hát này",
+        code: "FORBIDDEN",
+      });
+      return;
+    }
+
+    const publicTrack = toPublicTrack(track);
+    if (track.sourceType !== "youtube" || !track.sourceId || publicTrack.isCached) {
+      res.status(202).json(
+        cacheTriggerResponseSchema.parse({
+          accepted: false,
+          track: publicTrack,
+        })
+      );
+      return;
+    }
+
+    void resolvedCacheManager.triggerBackgroundCache(track.id);
+
+    res.status(202).json(
+      cacheTriggerResponseSchema.parse({
+        accepted: true,
+        track: {
+          ...publicTrack,
+          cacheStatus: resolvedCacheManager.isCaching(track.id)
+            ? "caching"
+            : publicTrack.cacheStatus,
+        },
+      })
+    );
   });
 
   return router;

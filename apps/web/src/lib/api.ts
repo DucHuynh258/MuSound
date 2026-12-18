@@ -1,6 +1,7 @@
 import type {
   ApiErrorResponse,
   AuthResponse,
+  CacheTriggerResponse,
   LoginInput,
   LogoutResponse,
   RegisterInput,
@@ -112,6 +113,19 @@ export async function fetchTracks(): Promise<Track[]> {
     method: "GET",
   });
   return res.tracks;
+}
+
+export async function fetchTrack(trackId: string): Promise<Track> {
+  const res = await apiFetch<TrackResponse>(`/api/tracks/${encodeURIComponent(trackId)}`, {
+    method: "GET",
+  });
+  return res.track;
+}
+
+export async function triggerTrackCache(trackId: string): Promise<CacheTriggerResponse> {
+  return apiFetch<CacheTriggerResponse>(`/api/tracks/${encodeURIComponent(trackId)}/cache`, {
+    method: "POST",
+  });
 }
 
 export interface UploadTrackInput {

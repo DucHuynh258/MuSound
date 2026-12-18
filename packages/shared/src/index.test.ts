@@ -4,6 +4,7 @@ import {
   CACHE_THRESHOLD_SECONDS,
   MAX_UPLOAD_SIZE_BYTES,
   STREAM_UNAVAILABLE,
+  cacheTriggerResponseSchema,
   computeCacheThresholdSec,
   extractYouTubeVideoId,
   healthResponseSchema,
@@ -100,6 +101,9 @@ describe("shared Zod schemas", () => {
 
     expect(uploadTrackResponseSchema.parse({ track: sampleTrack }).track.id).toBe(sampleTrack.id);
     expect(trackResponseSchema.parse({ track: sampleTrack }).track.id).toBe(sampleTrack.id);
+    expect(
+      cacheTriggerResponseSchema.parse({ accepted: true, track: sampleTrack }).accepted
+    ).toBe(true);
     expect(trackListResponseSchema.parse({ tracks: [sampleTrack] }).tracks).toHaveLength(1);
   });
 
