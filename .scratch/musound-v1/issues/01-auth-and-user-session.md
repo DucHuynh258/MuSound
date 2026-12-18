@@ -4,11 +4,15 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Có bảng `users` trong PostgreSQL và chạy migration thành công lên nhánh Neon hiện tại qua kết nối direct.
-- [ ] Endpoint đăng ký băm mật khẩu an toàn, từ chối email trùng lặp với mã lỗi rõ ràng và thiết lập HTTP-only cookie chứa JWT phiên.
-- [ ] Endpoint đăng nhập xác thực mật khẩu, cấp cookie phiên; endpoint lấy thông tin người dùng hiện tại trả về thông tin người dùng đang đăng nhập; endpoint đăng xuất xóa cookie phiên.
-- [ ] Giao diện đăng nhập và đăng ký tuân thủ phong cách Apple HIG (Light/Dark tự động, nhãn tiếng Việt rõ ràng, vùng chạm đạt chuẩn, thông báo lỗi ngay trong form) và tự động điều hướng khi đăng nhập thành công.
-- [ ] Người dùng đã đăng nhập tải lại trang vẫn giữ nguyên trạng thái phiên và thấy tên hiển thị kèm nút đăng xuất trên Sidebar (hoặc trang tài khoản trên mobile).
-- [ ] Các test tích hợp HTTP qua Supertest (đăng ký, trùng email, đăng nhập sai/đúng, đọc phiên hiện tại, đăng xuất) đều vượt qua.
+- [x] Có bảng `users` trong PostgreSQL và chạy migration thành công lên nhánh Neon hiện tại qua kết nối direct.
+- [x] Endpoint đăng ký băm mật khẩu an toàn, từ chối email trùng lặp với mã lỗi rõ ràng và thiết lập HTTP-only cookie chứa JWT phiên.
+- [x] Endpoint đăng nhập xác thực mật khẩu, cấp cookie phiên; endpoint lấy thông tin người dùng hiện tại trả về thông tin người dùng đang đăng nhập; endpoint đăng xuất xóa cookie phiên.
+- [x] Giao diện đăng nhập và đăng ký tuân thủ phong cách Apple HIG (Light/Dark tự động, nhãn tiếng Việt rõ ràng, vùng chạm đạt chuẩn, thông báo lỗi ngay trong form) và tự động điều hướng khi đăng nhập thành công.
+- [x] Người dùng đã đăng nhập tải lại trang vẫn giữ nguyên trạng thái phiên và thấy tên hiển thị kèm nút đăng xuất trên Sidebar (hoặc trang tài khoản trên mobile).
+- [x] Các test tích hợp HTTP qua Supertest (đăng ký, trùng email, đăng nhập sai/đúng, đọc phiên hiện tại, đăng xuất) đều vượt qua.
+
+## Comments
+
+- Implemented on `ticket/01-auth` (`18d5a52`) and merged into `feat/musound-v1` (`a59235f`). Verified again after review polish at `a91fce0`.

@@ -4,11 +4,15 @@
 
 **Blocked by:** 02: Upload nhạc cá nhân & phát trực tiếp qua StorageProvider
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Có cổng trừu tượng `MusicProvider` và bộ chuyển đổi YouTube sử dụng `yt-dlp` / `ffmpeg`, kèm file cấu hình chạy backend qua Docker Compose thuận tiện trên máy có Docker Desktop.
-- [ ] Endpoint tìm kiếm trả về danh sách ứng viên chuẩn hóa từ `MusicProvider` và lưu đệm trong In-memory LRU Cache (~20 phút) để tránh gọi lặp lại cùng từ khóa.
-- [ ] Endpoint phân giải URL YouTube nhận link hợp lệ, lấy metadata và upsert bản ghi vào bảng `tracks` (tái sử dụng nếu `source_id` đã tồn tại).
-- [ ] Endpoint phát nhạc kiểm tra nếu `Track` nguồn `youtube` chưa có `storage_key` thì phát trực tiếp qua `StreamProxy`; nếu `MusicProvider` lỗi trích xuất thì trả mã lỗi chuẩn `STREAM_UNAVAILABLE`.
-- [ ] Trình phát client tự động chuyển sang YouTube IFrame Player cho bài hát hiện tại khi gặp `STREAM_UNAVAILABLE` mà không làm gián đoạn trải nghiệm.
-- [ ] Test HTTP với fake `MusicProvider` xác minh hành vi cache tìm kiếm, phân giải URL, `StreamProxy` và mã lỗi `STREAM_UNAVAILABLE`, cùng test client xác nhận luồng fallback IFrame.
+- [x] Có cổng trừu tượng `MusicProvider` và bộ chuyển đổi YouTube sử dụng `yt-dlp` / `ffmpeg`, kèm file cấu hình chạy backend qua Docker Compose thuận tiện trên máy có Docker Desktop.
+- [x] Endpoint tìm kiếm trả về danh sách ứng viên chuẩn hóa từ `MusicProvider` và lưu đệm trong In-memory LRU Cache (~20 phút) để tránh gọi lặp lại cùng từ khóa.
+- [x] Endpoint phân giải URL YouTube nhận link hợp lệ, lấy metadata và upsert bản ghi vào bảng `tracks` (tái sử dụng nếu `source_id` đã tồn tại).
+- [x] Endpoint phát nhạc kiểm tra nếu `Track` nguồn `youtube` chưa có `storage_key` thì phát trực tiếp qua `StreamProxy`; nếu `MusicProvider` lỗi trích xuất thì trả mã lỗi chuẩn `STREAM_UNAVAILABLE`.
+- [x] Trình phát client tự động chuyển sang YouTube IFrame Player cho bài hát hiện tại khi gặp `STREAM_UNAVAILABLE` mà không làm gián đoạn trải nghiệm.
+- [x] Test HTTP với fake `MusicProvider` xác minh hành vi cache tìm kiếm, phân giải URL, `StreamProxy` và mã lỗi `STREAM_UNAVAILABLE`, cùng test client xác nhận luồng fallback IFrame.
+
+## Comments
+
+- Implemented on `ticket/03-youtube` (`515778a`) and merged into `feat/musound-v1` (`3d147df`), plus direct stream URL LRU caching and fallback probe improvements in `fix/review-polish` (`a91fce0`).
