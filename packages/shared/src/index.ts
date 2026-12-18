@@ -44,6 +44,23 @@ export const userSchema = z.object({
 });
 export type User = z.infer<typeof userSchema>;
 
+export const authResponseSchema = z.object({
+  user: userSchema,
+});
+export type AuthResponse = z.infer<typeof authResponseSchema>;
+
+export const logoutResponseSchema = z.object({
+  ok: z.literal(true),
+});
+export type LogoutResponse = z.infer<typeof logoutResponseSchema>;
+
+export const apiErrorSchema = z.object({
+  error: z.string(),
+  code: z.string().optional(),
+  fieldErrors: z.record(z.string(), z.array(z.string())).optional(),
+});
+export type ApiErrorResponse = z.infer<typeof apiErrorSchema>;
+
 export const trackSchema = z.object({
   id: z.string().uuid(),
   sourceType: trackSourceTypeSchema,
