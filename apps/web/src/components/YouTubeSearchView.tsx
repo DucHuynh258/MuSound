@@ -110,7 +110,8 @@ export function YouTubeSearchView() {
               aria-hidden="true"
             />
             <input
-              id="youtube-search-input"
+              id="musound-search-input"
+              data-search-input="true"
               type="search"
               value={query}
               onChange={(event) => {

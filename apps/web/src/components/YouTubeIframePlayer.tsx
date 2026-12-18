@@ -167,8 +167,10 @@ export function YouTubeIframePlayer() {
 
               if (stateCode === playingCode) {
                 setIsPlaying(true);
-              } else if (stateCode === pausedCode || stateCode === endedCode) {
+              } else if (stateCode === pausedCode) {
                 setIsPlaying(false);
+              } else if (stateCode === endedCode) {
+                usePlayerStore.getState().handleTrackEnded();
               }
             },
             onError: () => {

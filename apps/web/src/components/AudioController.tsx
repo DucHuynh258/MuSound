@@ -2,6 +2,11 @@
 
 import { useEffect, useRef } from "react";
 import { getTrackStreamUrl, probeTrackStream } from "../lib/api";
+import {
+  bindMediaSessionHandlers,
+  syncMediaSessionMetadata,
+  syncMediaSessionPlayback,
+} from "../lib/mediaSession";
 import { resolveAudioErrorFallback } from "../lib/playbackFallback";
 import { usePlayerStore } from "../store/playerStore";
 import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
@@ -14,11 +19,22 @@ export function AudioController() {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const playbackMode = usePlayerStore((state) => state.playbackMode);
+  const currentTime = usePlayerStore((state) => state.currentTime);
+  const duration = usePlayerStore((state) => state.duration);
   const seekRequest = usePlayerStore((state) => state.seekRequest);
+  const volume = usePlayerStore((state) => state.volume);
+  const isMuted = usePlayerStore((state) => state.isMuted);
+
   const syncProgress = usePlayerStore((state) => state.syncProgress);
   const setIsPlaying = usePlayerStore((state) => state.setIsPlaying);
   const setPlaybackError = usePlayerStore((state) => state.setPlaybackError);
   const activateIframeFallback = usePlayerStore((state) => state.activateIframeFallback);
+  const handleTrackEnded = usePlayerStore((state) => state.handleTrackEnded);
+  const resume = usePlayerStore((state) => state.resume);
+  const pause = usePlayerStore((state) => state.pause);
+  const prevTrack = usePlayerStore((state) => state.prevTrack);
+  const nextTrack = usePlayerStore((state) => state.nextTrack);
+  const seekTo = usePlayerStore((state) => state.seekTo);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -54,6 +70,15 @@ export function AudioController() {
 
   useEffect(() => {
     const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+    audio.volume = Math.min(1, Math.max(0, volume));
+    audio.muted = isMuted;
+  }, [volume, isMuted]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
     if (!audio || !seekRequest || playbackMode === "youtube_iframe") {
       return;
     }
@@ -62,7 +87,39 @@ export function AudioController() {
     }
     lastSeekSeqRef.current = seekRequest.seq;
     audio.currentTime = seekRequest.time;
-  }, [seekRequest, playbackMode]);
+
+    if (usePlayerStore.getState().isPlaying && audio.paused) {
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch(() => {
+          setIsPlaying(false);
+        });
+      }
+    }
+  }, [seekRequest, playbackMode, setIsPlaying]);
+
+  useEffect(() => {
+    syncMediaSessionMetadata(currentTrack);
+  }, [currentTrack]);
+
+  useEffect(() => {
+    syncMediaSessionPlayback({
+      track: currentTrack,
+      isPlaying,
+      currentTime,
+      duration,
+    });
+  }, [currentTrack, isPlaying, currentTime, duration]);
+
+  useEffect(() => {
+    return bindMediaSessionHandlers({
+      play: resume,
+      pause,
+      previoustrack: prevTrack,
+      nexttrack: () => nextTrack(),
+      seekTo,
+    });
+  }, [resume, pause, prevTrack, nextTrack, seekTo]);
 
   return (
     <>
@@ -74,7 +131,10 @@ export function AudioController() {
             return;
           }
           const audio = event.currentTarget;
-          syncProgress(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : undefined);
+          syncProgress(
+            audio.currentTime,
+            Number.isFinite(audio.duration) ? audio.duration : undefined
+          );
         }}
         onDurationChange={(event) => {
           if (usePlayerStore.getState().playbackMode === "youtube_iframe") {
@@ -90,7 +150,10 @@ export function AudioController() {
             return;
           }
           const audio = event.currentTarget;
-          syncProgress(audio.currentTime, Number.isFinite(audio.duration) ? audio.duration : undefined);
+          syncProgress(
+            audio.currentTime,
+            Number.isFinite(audio.duration) ? audio.duration : undefined
+          );
         }}
         onPlay={() => {
           if (usePlayerStore.getState().playbackMode === "audio") {
@@ -104,7 +167,7 @@ export function AudioController() {
         }}
         onEnded={() => {
           if (usePlayerStore.getState().playbackMode === "audio") {
-            setIsPlaying(false);
+            handleTrackEnded();
           }
         }}
         onError={() => {
