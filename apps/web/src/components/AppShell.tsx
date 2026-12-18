@@ -13,8 +13,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
+import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { useAuthStore } from "../store/authStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
@@ -64,11 +65,13 @@ export function AppShell() {
   const resetPlaylists = usePlaylistsStore((state) => state.reset);
   const { loadLikes, loadHistory, reset: resetLibrary } = useLibraryStore();
   const resetPlayer = usePlayerStore((state) => state.reset);
+  const currentTrack = usePlayerStore((state) => state.currentTrack);
   const resetSearch = useSearchStore((state) => state.reset);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
   const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const ambientTint = useTrackAmbientTint(currentTrack, "tint");
 
   usePlayerShortcuts({
     onRequestSearchTab: () => setActiveTab("search"),
@@ -333,7 +336,18 @@ export function AppShell() {
       </aside>
 
       {/* Main Content Layer (Opaque surfaces only — NEVER .apple-glass) */}
-      <main className="flex-1 bg-[var(--bg-grouped)] px-4 pb-44 pt-6 min-[900px]:px-8 min-[900px]:pb-32 min-[900px]:pt-8">
+      <main
+        className="flex-1 bg-[var(--bg-grouped)] px-4 pb-44 pt-6 min-[900px]:px-8 min-[900px]:pb-32 min-[900px]:pt-8"
+        style={
+          ambientTint
+            ? ({
+                "--ambient-tint": ambientTint,
+                backgroundImage:
+                  "radial-gradient(ellipse 85% 42% at 50% 0%, var(--ambient-tint), transparent 72%)",
+              } as CSSProperties)
+            : undefined
+        }
+      >
         {activeTab === "account" ? (
           <section aria-label="Tài khoản cá nhân" className="mx-auto max-w-xl space-y-5">
             <header>

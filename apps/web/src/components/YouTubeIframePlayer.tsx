@@ -10,9 +10,26 @@ interface YTPlayerInstance {
   pauseVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead: boolean) => void;
   loadVideoById: (videoId: string) => void;
+  setVolume: (volume: number) => void;
+  mute: () => void;
+  unMute: () => void;
   getCurrentTime: () => number;
   getDuration: () => number;
   destroy: () => void;
+}
+
+function syncYouTubePlayerVolume(
+  player: YTPlayerInstance,
+  volume: number,
+  isMuted: boolean
+): void {
+  const clampedPercent = Math.round(Math.min(1, Math.max(0, volume)) * 100);
+  player.setVolume(clampedPercent);
+  if (isMuted) {
+    player.mute();
+  } else {
+    player.unMute();
+  }
 }
 
 interface YTPlayerEvent {
@@ -95,6 +112,8 @@ export function YouTubeIframePlayer() {
   const playbackMode = usePlayerStore((state) => state.playbackMode);
   const fallbackReason = usePlayerStore((state) => state.fallbackReason);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
+  const volume = usePlayerStore((state) => state.volume);
+  const isMuted = usePlayerStore((state) => state.isMuted);
   const seekRequest = usePlayerStore((state) => state.seekRequest);
   const syncProgress = usePlayerStore((state) => state.syncProgress);
   const setIsPlaying = usePlayerStore((state) => state.setIsPlaying);
@@ -153,7 +172,9 @@ export function YouTubeIframePlayer() {
               if (!player) {
                 return;
               }
-              if (usePlayerStore.getState().isPlaying) {
+              const playerState = usePlayerStore.getState();
+              syncYouTubePlayerVolume(player, playerState.volume, playerState.isMuted);
+              if (playerState.isPlaying) {
                 player.playVideo();
               } else {
                 player.pauseVideo();
@@ -215,6 +236,13 @@ export function YouTubeIframePlayer() {
       playerRef.current.pauseVideo();
     }
   }, [isActive, isPlaying]);
+
+  useEffect(() => {
+    if (!isActive || !readyRef.current || !playerRef.current) {
+      return;
+    }
+    syncYouTubePlayerVolume(playerRef.current, volume, isMuted);
+  }, [isActive, volume, isMuted]);
 
   useEffect(() => {
     if (!isActive || !readyRef.current || !playerRef.current || !seekRequest) {

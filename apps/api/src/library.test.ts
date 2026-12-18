@@ -344,6 +344,12 @@ describe("Library Likes & Play History HTTP seam", () => {
     const headA = await agent.head(`/api/tracks/${trackA.id}/stream`);
     expect(headA.status).toBe(200);
 
+    // 3b. Fallback probe GET ?probe=1 -> must NOT insert duplicate row
+    const probeA = await agent.get(`/api/tracks/${trackA.id}/stream?probe=1`);
+    expect(probeA.status).toBe(200);
+    const probeB = await agent.get(`/api/tracks/${trackB.id}/stream?probe=1`);
+    expect(probeB.status).toBe(200);
+
     // 4. Stream uncached YouTube Track B -> records 1 history entry
     const streamB = await agent.get(`/api/tracks/${trackB.id}/stream`);
     expect(streamB.status).toBe(200);

@@ -335,6 +335,8 @@ export function createTracksRouter(
       return;
     }
 
+    const isProbe = req.query.probe === "1" || req.headers["x-musound-probe"] === "1";
+
     if (!track.storageKey || track.cacheStatus !== "cached") {
       if (track.sourceType === "youtube" && !track.storageKey) {
         if (!track.sourceId) {
@@ -374,7 +376,7 @@ export function createTracksRouter(
           return;
         }
 
-        if (shouldRecordStreamHistory(req.method, req.headers.range)) {
+        if (shouldRecordStreamHistory(req.method, req.headers.range, isProbe)) {
           await recordPlayHistory(req.user!.id, track.id).catch(() => {});
         }
 
@@ -414,7 +416,7 @@ export function createTracksRouter(
       DEFAULT_SIGNED_URL_EXPIRES_SEC
     );
     if (signedUrl) {
-      if (shouldRecordStreamHistory(req.method, req.headers.range)) {
+      if (shouldRecordStreamHistory(req.method, req.headers.range, isProbe)) {
         await recordPlayHistory(req.user!.id, track.id).catch(() => {});
       }
       res.redirect(302, signedUrl);
@@ -455,7 +457,7 @@ export function createTracksRouter(
       return;
     }
 
-    if (shouldRecordStreamHistory(req.method, req.headers.range)) {
+    if (shouldRecordStreamHistory(req.method, req.headers.range, isProbe)) {
       await recordPlayHistory(req.user!.id, track.id).catch(() => {});
     }
 

@@ -66,7 +66,7 @@ export function LibraryView({
                 role="tab"
                 aria-selected={isSelected}
                 onClick={() => onSectionChange(option.id)}
-                className="min-h-[38px] rounded-lg px-3 text-[13px] transition-colors min-[900px]:min-h-[32px]"
+                className="min-h-[44px] rounded-lg px-3 text-[13px] transition-colors min-[900px]:min-h-[32px]"
                 style={{
                   backgroundColor: isSelected ? "var(--bg-cell)" : "transparent",
                   color: isSelected ? "var(--label)" : "var(--label-2)",

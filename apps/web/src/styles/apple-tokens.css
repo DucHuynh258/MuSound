@@ -7,7 +7,7 @@
   --separator: rgba(60, 60, 67, 0.14);
 
   --label: #000000;
-  --label-2: rgba(60, 60, 67, 0.73);
+  --label-2: rgba(60, 60, 67, 0.78);
 
   --accent: #fa2d48;
   --accent-fill: #c8102e;
@@ -59,6 +59,24 @@
     background: var(--bg-cell);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --separator: rgba(60, 60, 67, 0.36);
+    --label-2: rgba(44, 44, 48, 0.88);
+    --glass-bg: #ffffff;
+    --glass-border: rgba(60, 60, 67, 0.45);
+  }
+}
+
+@media (prefers-color-scheme: dark) and (prefers-contrast: more) {
+  :root {
+    --separator: rgba(235, 235, 245, 0.38);
+    --label-2: rgba(235, 235, 245, 0.82);
+    --glass-bg: #1c1c1e;
+    --glass-border: rgba(235, 235, 245, 0.45);
   }
 }
 

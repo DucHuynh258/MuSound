@@ -3,10 +3,14 @@ import { playHistory } from "../db/schema.js";
 
 /**
  * Only record stream playback history on initial full/start-of-file GET requests,
- * avoiding duplicate rows from HEAD probes or HTTP Range byte seeks (> 0).
+ * avoiding duplicate rows from HEAD probes, fallback `?probe=1` checks, or HTTP Range seeks (> 0).
  */
-export function shouldRecordStreamHistory(method: string, rangeHeader?: string): boolean {
-  if (method.toUpperCase() === "HEAD") {
+export function shouldRecordStreamHistory(
+  method: string,
+  rangeHeader?: string,
+  isProbe = false
+): boolean {
+  if (isProbe || method.toUpperCase() === "HEAD") {
     return false;
   }
   if (!rangeHeader) {

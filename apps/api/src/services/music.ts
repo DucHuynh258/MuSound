@@ -9,7 +9,11 @@ import {
   type SearchCandidate,
   extractYouTubeVideoId,
 } from "@musound/shared";
+import { LRUCache } from "lru-cache";
 import type { Env } from "../lib/env.js";
+
+const DIRECT_STREAM_CACHE_MAX_ITEMS = 200;
+const DIRECT_STREAM_CACHE_TTL_MS = 15 * 60 * 1000;
 
 const execFileAsync = promisify(execFile);
 
@@ -39,6 +43,7 @@ export interface DirectStreamInfo {
 export interface DownloadedAudioResult {
   mimeType: string;
   fileSizeBytes: number;
+  filePath?: string;
 }
 
 export interface MusicProvider {
@@ -74,10 +79,10 @@ function extToMimeType(ext: unknown): string {
     case "mp4":
       return "audio/mp4";
     case "webm":
-    case "opus":
       return "audio/webm";
     case "mp3":
       return "audio/mpeg";
+    case "opus":
     case "ogg":
       return "audio/ogg";
     case "wav":
@@ -160,23 +165,81 @@ function sanitizeHeaders(raw: Record<string, unknown> | undefined): Record<strin
   return headers;
 }
 
+async function resolveDownloadedFilePath(
+  stdout: string,
+  baseTarget: string,
+  fallbackTarget: string
+): Promise<string> {
+  const lines = stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const printedPath = lines.length > 0 ? lines[lines.length - 1] : undefined;
+
+  if (printedPath) {
+    const candidate = path.resolve(printedPath);
+    try {
+      const stat = await fsp.stat(candidate);
+      if (stat.isFile()) {
+        return candidate;
+      }
+    } catch {
+      // Fallback to directory scan below
+    }
+  }
+
+  const dir = path.dirname(baseTarget);
+  const prefix = path.basename(baseTarget);
+  try {
+    const entries = await fsp.readdir(dir);
+    const match = entries.find(
+      (entry) => entry === prefix || entry.startsWith(`${prefix}.`)
+    );
+    if (match) {
+      return path.join(dir, match);
+    }
+  } catch {
+    // Fallback to original path
+  }
+
+  return fallbackTarget;
+}
+
 export class YouTubeMusicProvider implements MusicProvider {
   private readonly ytdlpPath: string;
   private readonly timeoutMs: number;
+  private readonly customRunYtDlp?: (args: string[]) => Promise<string>;
+  private readonly directStreamCache: LRUCache<string, DirectStreamInfo>;
 
-  constructor(options?: { ytdlpPath?: string; timeoutMs?: number }) {
+  constructor(options?: {
+    ytdlpPath?: string;
+    timeoutMs?: number;
+    streamCacheTtlMs?: number;
+    runYtDlp?: (args: string[]) => Promise<string>;
+  }) {
     this.ytdlpPath = options?.ytdlpPath?.trim() || "yt-dlp";
     this.timeoutMs = options?.timeoutMs ?? 25_000;
+    this.customRunYtDlp = options?.runYtDlp;
+    this.directStreamCache = new LRUCache<string, DirectStreamInfo>({
+      max: DIRECT_STREAM_CACHE_MAX_ITEMS,
+      ttl: options?.streamCacheTtlMs ?? DIRECT_STREAM_CACHE_TTL_MS,
+    });
   }
 
   private async runYtDlp(args: string[]): Promise<string> {
     try {
+      if (this.customRunYtDlp) {
+        return await this.customRunYtDlp(args);
+      }
       const { stdout } = await execFileAsync(this.ytdlpPath, args, {
         maxBuffer: 16 * 1024 * 1024,
         timeout: this.timeoutMs,
       });
       return stdout;
     } catch (error) {
+      if (error instanceof StreamUnavailableError) {
+        throw error;
+      }
       const detail = error instanceof Error ? error.message : "yt-dlp execution failed";
       throw new StreamUnavailableError(
         `Không thể kết nối nguồn phát YouTube (${detail.split("\n")[0]})`
@@ -246,6 +309,11 @@ export class YouTubeMusicProvider implements MusicProvider {
   }
 
   async getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
+    const cached = this.directStreamCache.get(sourceId);
+    if (cached) {
+      return cached;
+    }
+
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
     const stdout = await this.runYtDlp([
       "-f",
@@ -276,12 +344,14 @@ export class YouTubeMusicProvider implements MusicProvider {
           ? parsed.filesize_approx
           : undefined;
 
-    return {
+    const info: DirectStreamInfo = {
       url: directUrl,
       contentType: extToMimeType(parsed.ext),
       contentLength: rawLength,
       httpHeaders: sanitizeHeaders(parsed.http_headers),
     };
+    this.directStreamCache.set(sourceId, info);
+    return info;
   }
 
   async openStreamProxy(sourceId: string): Promise<MusicStreamResult> {
@@ -295,10 +365,12 @@ export class YouTubeMusicProvider implements MusicProvider {
         signal: controller.signal,
       });
     } catch {
+      this.directStreamCache.delete(sourceId);
       throw new StreamUnavailableError();
     }
 
     if (!upstream.ok || !upstream.body) {
+      this.directStreamCache.delete(sourceId);
       throw new StreamUnavailableError();
     }
 
@@ -333,26 +405,36 @@ export class YouTubeMusicProvider implements MusicProvider {
     const resolvedTarget = path.resolve(targetPath);
     await fsp.mkdir(path.dirname(resolvedTarget), { recursive: true });
 
+    const parsedTarget = path.parse(resolvedTarget);
+    const baseTarget = parsedTarget.ext
+      ? path.join(parsedTarget.dir, parsedTarget.name)
+      : resolvedTarget;
+    const outputTemplate = `${baseTarget}.%(ext)s`;
+
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
-    await this.runYtDlp([
+    const stdout = await this.runYtDlp([
       "-f",
       "bestaudio[ext=m4a]/bestaudio[abr<=160]/bestaudio",
       "--no-playlist",
       "--no-warnings",
+      "--print",
+      "after_move:filepath",
       "-o",
-      resolvedTarget,
+      outputTemplate,
       targetUrl,
     ]);
 
-    const stat = await fsp.stat(resolvedTarget);
+    const actualFilePath = await resolveDownloadedFilePath(stdout, baseTarget, resolvedTarget);
+    const stat = await fsp.stat(actualFilePath);
     if (!stat.isFile() || stat.size <= 0) {
       throw new StreamUnavailableError("Không thể tải tệp âm thanh nhẹ từ YouTube");
     }
 
-    const ext = path.extname(resolvedTarget).replace(/^\./, "").toLowerCase();
+    const ext = path.extname(actualFilePath).replace(/^\./, "").toLowerCase();
     return {
       mimeType: extToMimeType(ext || "m4a"),
       fileSizeBytes: stat.size,
+      filePath: actualFilePath,
     };
   }
 }

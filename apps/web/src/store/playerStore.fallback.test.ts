@@ -99,4 +99,45 @@ describe("YouTube IFrame fallback seam", () => {
     expect(state.playbackError).toBe("Không thể phát tệp âm thanh này. Vui lòng thử lại.");
     expect(state.isPlaying).toBe(false);
   });
+
+  it("falls back to youtube_iframe for YouTube tracks when stream probe fails with 5xx, NETWORK_ERROR, or throws", async () => {
+    usePlayerStore.getState().playTrack(youtubeTrack);
+
+    await resolveAudioErrorFallback(youtubeTrack, {
+      probeStream: async () => ({
+        available: false,
+        status: 500,
+        code: "INTERNAL_ERROR",
+        message: "Lỗi máy chủ phát trực tiếp",
+      }),
+      activateIframeFallback: usePlayerStore.getState().activateIframeFallback,
+      setPlaybackError: usePlayerStore.getState().setPlaybackError,
+    });
+    expect(usePlayerStore.getState().playbackMode).toBe("youtube_iframe");
+    expect(usePlayerStore.getState().playbackError).toBeNull();
+
+    usePlayerStore.getState().playTrack(youtubeTrack);
+    await resolveAudioErrorFallback(youtubeTrack, {
+      probeStream: async () => ({
+        available: false,
+        status: 0,
+        code: "NETWORK_ERROR",
+        message: "Không thể kết nối đến máy chủ phát nhạc",
+      }),
+      activateIframeFallback: usePlayerStore.getState().activateIframeFallback,
+      setPlaybackError: usePlayerStore.getState().setPlaybackError,
+    });
+    expect(usePlayerStore.getState().playbackMode).toBe("youtube_iframe");
+
+    usePlayerStore.getState().playTrack(youtubeTrack);
+    await resolveAudioErrorFallback(youtubeTrack, {
+      probeStream: async () => {
+        throw new Error("Unexpected probe exception");
+      },
+      activateIframeFallback: usePlayerStore.getState().activateIframeFallback,
+      setPlaybackError: usePlayerStore.getState().setPlaybackError,
+    });
+    expect(usePlayerStore.getState().playbackMode).toBe("youtube_iframe");
+    expect(usePlayerStore.getState().playbackError).toBeNull();
+  });
 });

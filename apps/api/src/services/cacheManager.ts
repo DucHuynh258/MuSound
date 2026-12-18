@@ -125,15 +125,17 @@ export class CacheManager {
       .set({ cacheStatus: "caching" })
       .where(eq(tracks.id, trackId));
 
-    const tempPath = path.join(os.tmpdir(), "musound-cache", `${trackId}-${randomUUID()}.m4a`);
+    const tempDir = path.join(os.tmpdir(), "musound-cache", `${trackId}-${randomUUID()}`);
+    const tempTarget = path.join(tempDir, "audio");
 
     try {
       const downloaded = await this.musicProvider.downloadLightweightAudio(
         track.sourceId,
-        tempPath
+        tempTarget
       );
 
-      const fileBuffer = await fsp.readFile(tempPath);
+      const actualFilePath = downloaded.filePath ?? tempTarget;
+      const fileBuffer = await fsp.readFile(actualFilePath);
       if (fileBuffer.length <= 0) {
         throw new Error("Tệp âm thanh tải về bị rỗng");
       }
@@ -169,7 +171,7 @@ export class CacheManager {
         .where(eq(tracks.id, trackId))
         .catch(() => {});
     } finally {
-      await fsp.rm(tempPath, { force: true }).catch(() => {});
+      await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {});
     }
   }
 }

@@ -124,7 +124,7 @@ export function YouTubeSearchView() {
               placeholder="Nhập tên bài hát, nghệ sĩ hoặc dán link YouTube..."
               aria-label="Tìm bài hát hoặc dán đường dẫn YouTube"
               disabled={isSubmitting}
-              className="min-h-[44px] w-full rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] pl-10 pr-11 text-[16px] text-[var(--label)] placeholder:text-[var(--label-2)] min-[900px]:min-h-[40px] min-[900px]:text-[15px]"
+              className="min-h-[44px] w-full rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] pl-10 pr-12 text-[16px] text-[var(--label)] placeholder:text-[var(--label-2)] min-[900px]:min-h-[40px] min-[900px]:text-[15px]"
             />
             {query ? (
               <button
@@ -134,7 +134,7 @@ export function YouTubeSearchView() {
                   clearError();
                 }}
                 aria-label="Xóa từ khóa tìm kiếm"
-                className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:h-8 min-[900px]:w-8"
+                className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:right-1 min-[900px]:h-9 min-[900px]:w-9"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -190,7 +190,7 @@ export function YouTubeSearchView() {
             <button
               type="button"
               onClick={() => void search(query)}
-              className="min-h-[36px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4"
+              className="min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
             >
               Thử lại
             </button>

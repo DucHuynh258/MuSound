@@ -132,7 +132,7 @@ export function TrackCollectionCard({
             <button
               type="button"
               onClick={onRefresh}
-              className="min-h-[36px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4"
+              className="min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
             >
               Thử lại
             </button>
