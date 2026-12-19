@@ -140,4 +140,64 @@ describe("YouTube IFrame fallback seam", () => {
     expect(usePlayerStore.getState().playbackMode).toBe("youtube_iframe");
     expect(usePlayerStore.getState().playbackError).toBeNull();
   });
+
+  it("retries online stream once without probing or iframe fallback when an offline-cached file fails while online", async () => {
+    usePlayerStore.getState().playTrack(youtubeTrack);
+
+    let probeCalls = 0;
+    let fallbackToOnlineCalls = 0;
+    let iframeCalls = 0;
+    let errorMessage: string | null = null;
+
+    await resolveAudioErrorFallback(youtubeTrack, {
+      probeStream: async () => {
+        probeCalls += 1;
+        return {
+          available: false,
+          status: 503,
+          code: STREAM_UNAVAILABLE,
+          message: "Should not probe",
+        };
+      },
+      activateIframeFallback: () => {
+        iframeCalls += 1;
+      },
+      setPlaybackError: (msg) => {
+        errorMessage = msg;
+      },
+      isOfflineMode: false,
+      isOfflineSrc: true,
+      fallbackToOnlineStream: () => {
+        fallbackToOnlineCalls += 1;
+      },
+    });
+
+    expect(fallbackToOnlineCalls).toBe(1);
+    expect(probeCalls).toBe(0);
+    expect(iframeCalls).toBe(0);
+    expect(errorMessage).toBeNull();
+
+    // When actually offline, surfaces offline error without calling online fallback
+    await resolveAudioErrorFallback(youtubeTrack, {
+      probeStream: async () => {
+        probeCalls += 1;
+        return { available: false, status: 0, code: "NETWORK_ERROR", message: "offline" };
+      },
+      activateIframeFallback: () => {
+        iframeCalls += 1;
+      },
+      setPlaybackError: (msg) => {
+        errorMessage = msg;
+      },
+      isOfflineMode: true,
+      isOfflineSrc: true,
+      fallbackToOnlineStream: () => {
+        fallbackToOnlineCalls += 1;
+      },
+    });
+
+    expect(fallbackToOnlineCalls).toBe(1);
+    expect(probeCalls).toBe(0);
+    expect(errorMessage).toContain("offline");
+  });
 });

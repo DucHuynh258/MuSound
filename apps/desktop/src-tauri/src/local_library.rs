@@ -1,3 +1,6 @@
+use crate::utils::{
+    atomic_replace_file, fnv1a_128_hex, now_iso_timestamp, strip_windows_verbatim_prefix,
+};
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::picture::PictureType;
 use lofty::probe::Probe;
@@ -6,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 use walkdir::WalkDir;
 
 const UNKNOWN_ARTIST: &str = "Nghệ sĩ không rõ";
@@ -60,16 +62,6 @@ fn path_key(path: &str) -> String {
         path.replace('/', "\\").to_ascii_lowercase()
     } else {
         path.to_string()
-    }
-}
-
-fn strip_windows_verbatim_prefix(raw: &str) -> String {
-    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        rest.to_string()
-    } else {
-        raw.to_string()
     }
 }
 
@@ -133,42 +125,7 @@ pub fn normalize_track_metadata(
 }
 
 fn deterministic_track_id(local_path: &str) -> String {
-    // 128-bit FNV-1a for stable local IDs without pulling an extra hashing crate.
-    const OFFSET_BASIS: u128 = 0x6c62272e07bb0142_62b821756295c58d;
-    const PRIME: u128 = 0x0000000001000000_000000000000013b;
-    let key = path_key(local_path);
-    let mut hash = OFFSET_BASIS;
-    for byte in key.as_bytes() {
-        hash ^= u128::from(*byte);
-        hash = hash.wrapping_mul(PRIME);
-    }
-    format!("local-{hash:032x}")
-}
-
-fn now_iso_timestamp() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
-    let secs_of_day = secs.rem_euclid(86_400);
-    let hour = secs_of_day / 3_600;
-    let minute = (secs_of_day % 3_600) / 60;
-    let second = secs_of_day % 60;
-
-    // Howard Hinnant's civil-from-days algorithm
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-
-    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
+    format!("local-{}", fnv1a_128_hex(&path_key(local_path)))
 }
 
 fn cover_extension_for_mime(mime: Option<&str>) -> &'static str {
@@ -306,10 +263,7 @@ pub fn save_index(index_path: &Path, index: &LocalLibraryIndex) -> Result<(), St
         .map_err(|err| format!("Không thể lưu chỉ mục thư viện: {err}"))?;
     let tmp_path = index_path.with_extension("json.tmp");
     fs::write(&tmp_path, json).map_err(|err| format!("Không thể ghi tệp chỉ mục tạm: {err}"))?;
-    if index_path.exists() {
-        let _ = fs::remove_file(index_path);
-    }
-    fs::rename(&tmp_path, index_path)
+    atomic_replace_file(&tmp_path, index_path)
         .map_err(|err| format!("Không thể hoàn tất lưu chỉ mục: {err}"))
 }
 

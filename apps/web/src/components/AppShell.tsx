@@ -63,6 +63,22 @@ const libraryNav: {
   { id: "library", section: "playlists", label: "Playlist của tôi", icon: ListMusic },
 ];
 
+function subscribeDesktopListener(setup: () => Promise<() => void>): () => void {
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+  void setup().then((fn) => {
+    if (disposed) {
+      fn();
+    } else {
+      unlisten = fn;
+    }
+  });
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+}
+
 export function AppShell() {
   const router = useRouter();
   const { user, status, hydrated, isOfflineMode, hydrate, retryOnline, logout } = useAuthStore();
@@ -110,20 +126,7 @@ export function AppShell() {
     void loadLocalLibrary();
     void loadOfflineCache();
 
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-    void subscribeDownloadProgress().then((fn) => {
-      if (disposed) {
-        fn();
-      } else {
-        unlisten = fn;
-      }
-    });
-
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
+    return subscribeDesktopListener(subscribeDownloadProgress);
   }, [loadLocalLibrary, loadOfflineCache, subscribeDownloadProgress]);
 
   useEffect(() => {
@@ -141,10 +144,8 @@ export function AppShell() {
     if (!desktopBridge.isDesktop()) {
       return;
     }
-    let disposed = false;
-    let unlisten: (() => void) | null = null;
-    void desktopBridge
-      .onTrayAction((action) => {
+    return subscribeDesktopListener(() =>
+      desktopBridge.onTrayAction((action) => {
         const player = usePlayerStore.getState();
         if (action === "toggle-play") {
           player.togglePlayPause();
@@ -154,18 +155,7 @@ export function AppShell() {
           player.prevTrack();
         }
       })
-      .then((fn) => {
-        if (disposed) {
-          fn();
-        } else {
-          unlisten = fn;
-        }
-      });
-
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
+    );
   }, []);
 
   useEffect(() => {

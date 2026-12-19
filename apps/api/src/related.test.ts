@@ -6,7 +6,7 @@ import request from "supertest";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 import { db, pool } from "./db/index.js";
-import { playHistory, tracks, users } from "./db/schema.js";
+import { likes, playHistory, tracks, users } from "./db/schema.js";
 import {
   type DirectStreamInfo,
   type DownloadedAudioResult,
@@ -214,6 +214,8 @@ describe("GET /api/tracks/:id/related HTTP seam", () => {
       sourceId: existingCachedSourceId,
       title: "Old Title",
       artist: "Cached Artist",
+      durationSec: 215,
+      thumbnailUrl: `https://i.ytimg.com/vi/${existingCachedSourceId}/hqdefault.jpg`,
       cacheStatus: "cached",
       storageKey: existingStorageKey,
     });
@@ -251,8 +253,8 @@ describe("GET /api/tracks/:id/related HTTP seam", () => {
         sourceId: existingCachedSourceId,
         title: "Refreshed Title",
         artist: "Cached Artist",
-        durationSec: 222,
-        thumbnailUrl: `https://i.ytimg.com/vi/${existingCachedSourceId}/hqdefault.jpg`,
+        durationSec: 0,
+        thumbnailUrl: null,
         webpageUrl: `https://www.youtube.com/watch?v=${existingCachedSourceId}`,
       },
       {
@@ -302,17 +304,25 @@ describe("GET /api/tracks/:id/related HTTP seam", () => {
     expect(parsed.tracks).toHaveLength(2);
     expect(parsed.tracks.map((t) => t.sourceId)).toEqual([existingCachedSourceId, newSourceId1]);
 
-    // Existing cached row keeps its storageKey & cacheStatus while metadata refreshes
+    // Existing cached row keeps its storageKey, cacheStatus, non-zero durationSec, and thumbnailUrl when incoming metadata is sparse
     expect(parsed.tracks[0]?.id).toBe(existingCached.id);
     expect(parsed.tracks[0]?.isCached).toBe(true);
     expect(parsed.tracks[0]?.cacheStatus).toBe("cached");
     expect(parsed.tracks[0]?.title).toBe("Refreshed Title");
+    expect(parsed.tracks[0]?.durationSec).toBe(215);
+    expect(parsed.tracks[0]?.thumbnailUrl).toBe(
+      `https://i.ytimg.com/vi/${existingCachedSourceId}/hqdefault.jpg`
+    );
 
     const [reloaded] = await db!
       .select()
       .from(tracks)
       .where(eq(tracks.id, existingCached.id));
     expect(reloaded?.storageKey).toBe(existingStorageKey);
+    expect(reloaded?.durationSec).toBe(215);
+    expect(reloaded?.thumbnailUrl).toBe(
+      `https://i.ytimg.com/vi/${existingCachedSourceId}/hqdefault.jpg`
+    );
   });
 
   it("hits YouTubeMusicProvider in-memory LRU cache across repeated HTTP requests", async () => {
@@ -402,17 +412,34 @@ describe("GET /api/tracks/:id/related HTTP seam", () => {
       title: "Alice Upload Seed",
       uploadedBy: aliceId,
     });
+    const aliceLikedTrack = await insertTrack({
+      sourceType: "youtube",
+      artist: `LikedArtist-${uniqueTag()}`,
+      title: "Alice Liked Track",
+      cacheStatus: "none",
+    });
+    const aliceOtherUpload = await insertTrack({
+      sourceType: "upload",
+      artist: `AliceUploadArtist-${uniqueTag()}`,
+      title: "Alice Other Upload",
+      uploadedBy: aliceId,
+    });
 
+    await db!.insert(likes).values({
+      userId: aliceId,
+      trackId: aliceLikedTrack.id,
+    });
     await db!.insert(playHistory).values({
       userId: aliceId,
       trackId: aliceHistoryTrack.id,
     });
 
     // 1. Provider throws error on YouTube seed -> library_fallback
+    // Order: same artist -> liked/uploaded library tracks -> play history -> recently cached
     fakeMusic.failRelatedForIds.add(ytSeed.sourceId!);
     const fallbackRes = await alice
       .get(`/api/tracks/${ytSeed.id}/related`)
-      .query({ exclude: aliceUploadSeed.id, limit: 3 });
+      .query({ exclude: aliceUploadSeed.id, limit: 5 });
     expect(fallbackRes.status).toBe(200);
     const parsedFallback = relatedTracksResponseSchema.parse(fallbackRes.body);
     expect(parsedFallback.source).toBe("library_fallback");
@@ -421,8 +448,9 @@ describe("GET /api/tracks/:id/related HTTP seam", () => {
     expect(returnedIds).not.toContain(ytSeed.id);
     expect(returnedIds).not.toContain(aliceUploadSeed.id);
     expect(returnedIds).not.toContain(bobPrivateUpload.id);
-    expect(returnedIds).toContain(cachedTrack.id);
+    expect(returnedIds.slice(1, 3)).toEqual([aliceLikedTrack.id, aliceOtherUpload.id]);
     expect(returnedIds).toContain(aliceHistoryTrack.id);
+    expect(returnedIds).toContain(cachedTrack.id);
 
     // 2. Upload seed skips MusicProvider entirely -> library_fallback
     const callsBeforeUploadSeed = fakeMusic.relatedCalls.length;

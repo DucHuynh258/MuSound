@@ -61,6 +61,28 @@ export function toLocalTrack(
   };
 }
 
+export type AudioSourceKind = "local" | "offline" | "stream";
+
+export function resolveTrackAudioSource(
+  track: PlayableTrack,
+  deps: {
+    convertFileSrc?: (filePath: string) => string;
+    getStreamUrl?: (trackId: string) => string;
+    getOfflinePath?: (trackId: string) => string | null;
+  } = {}
+): { src: string; source: AudioSourceKind } {
+  const convert = deps.convertFileSrc ?? ((filePath) => desktopBridge.convertFileSrc(filePath));
+  if (isLocalTrack(track)) {
+    return { src: convert(track.localPath), source: "local" };
+  }
+  const offlinePath = deps.getOfflinePath?.(track.id);
+  if (offlinePath && offlinePath.trim().length > 0) {
+    return { src: convert(offlinePath), source: "offline" };
+  }
+  const getStreamUrl = deps.getStreamUrl ?? getTrackStreamUrl;
+  return { src: getStreamUrl(track.id), source: "stream" };
+}
+
 export function resolveTrackAudioSrc(
   track: PlayableTrack,
   deps: {
@@ -69,14 +91,5 @@ export function resolveTrackAudioSrc(
     getOfflinePath?: (trackId: string) => string | null;
   } = {}
 ): string {
-  const convert = deps.convertFileSrc ?? ((filePath) => desktopBridge.convertFileSrc(filePath));
-  if (isLocalTrack(track)) {
-    return convert(track.localPath);
-  }
-  const offlinePath = deps.getOfflinePath?.(track.id);
-  if (offlinePath && offlinePath.trim().length > 0) {
-    return convert(offlinePath);
-  }
-  const getStreamUrl = deps.getStreamUrl ?? getTrackStreamUrl;
-  return getStreamUrl(track.id);
+  return resolveTrackAudioSource(track, deps).src;
 }

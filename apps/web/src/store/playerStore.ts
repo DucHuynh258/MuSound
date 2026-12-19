@@ -13,6 +13,7 @@ import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
 const MAX_NATURAL_PROGRESS_STEP_SEC = 5;
 const CACHE_REFRESH_DELAYS_MS = [4_000, 10_000, 20_000] as const;
 const AUTOPLAY_FETCH_LIMIT = 10;
+const MAX_RECENTLY_PLAYED_IDS = 50;
 
 export const AUTOPLAY_STORAGE_KEY = "musound:autoplay-enabled";
 
@@ -99,6 +100,7 @@ interface PlayerState {
   activeListenedSeconds: number;
   lastProgressTime: number | null;
   cacheTriggeredTrackIds: string[];
+  recentlyPlayedTrackIds: string[];
 
   queue: PlayableTrack[];
   queueIndex: number;
@@ -161,6 +163,7 @@ const initialState = {
   activeListenedSeconds: 0,
   lastProgressTime: null as number | null,
   cacheTriggeredTrackIds: [] as string[],
+  recentlyPlayedTrackIds: [] as string[],
   queue: [] as PlayableTrack[],
   queueIndex: -1,
   isShuffled: false,
@@ -172,6 +175,20 @@ const initialState = {
   isQueueOpen: false,
   isPlayerSheetOpen: false,
 };
+
+function appendRecentlyPlayed(
+  existing: string[],
+  track: PlayableTrack | null | undefined
+): string[] {
+  if (!track || isLocalTrack(track)) {
+    return existing;
+  }
+  const filtered = existing.filter((id) => id !== track.id);
+  const next = [...filtered, track.id];
+  return next.length > MAX_RECENTLY_PLAYED_IDS
+    ? next.slice(next.length - MAX_RECENTLY_PLAYED_IDS)
+    : next;
+}
 
 function trackActivationState(track: PlayableTrack) {
   return {
@@ -265,7 +282,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   playTrack: (track) => {
     cancelInFlightAutoplay();
-    const { currentTrack, queue } = get();
+    const { currentTrack, queue, recentlyPlayedTrackIds } = get();
+    const nextRecent = appendRecentlyPlayed(recentlyPlayedTrackIds, track);
     if (currentTrack?.id === track.id) {
       set({
         isPlaying: true,
@@ -273,6 +291,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         playbackError: null,
         playbackMode: "audio",
         fallbackReason: null,
+        recentlyPlayedTrackIds: nextRecent,
       });
       return;
     }
@@ -282,6 +301,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({
         queueIndex: existingIndex,
         isFetchingAutoplay: false,
+        recentlyPlayedTrackIds: nextRecent,
         ...trackActivationState(queue[existingIndex]),
       });
       return;
@@ -291,12 +311,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       queue: [track],
       queueIndex: 0,
       isFetchingAutoplay: false,
+      recentlyPlayedTrackIds: nextRecent,
       ...trackActivationState(track),
     });
   },
 
   playNow: (track, queue) => {
     cancelInFlightAutoplay();
+    const nextRecent = appendRecentlyPlayed(get().recentlyPlayedTrackIds, track);
     if (queue && queue.length > 0) {
       const nextQueue = [...queue];
       let index = nextQueue.findIndex((item) => item.id === track.id);
@@ -308,6 +330,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         queue: nextQueue,
         queueIndex: index,
         isFetchingAutoplay: false,
+        recentlyPlayedTrackIds: nextRecent,
         ...trackActivationState(nextQueue[index]),
       });
       return;
@@ -317,20 +340,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       queue: [track],
       queueIndex: 0,
       isFetchingAutoplay: false,
+      recentlyPlayedTrackIds: nextRecent,
       ...trackActivationState(track),
     });
   },
 
   playQueueIndex: (index) => {
-    const { queue } = get();
+    const { queue, recentlyPlayedTrackIds } = get();
     if (index < 0 || index >= queue.length) {
       return;
     }
     cancelInFlightAutoplay();
+    const targetTrack = queue[index];
     set({
       queueIndex: index,
       isFetchingAutoplay: false,
-      ...trackActivationState(queue[index]),
+      recentlyPlayedTrackIds: appendRecentlyPlayed(recentlyPlayedTrackIds, targetTrack),
+      ...trackActivationState(targetTrack),
     });
   },
 
@@ -386,6 +412,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({
         queue: nextQueue,
         queueIndex: nextIndex,
+        recentlyPlayedTrackIds: appendRecentlyPlayed(get().recentlyPlayedTrackIds, nextTrack),
         ...trackActivationState(nextTrack),
         isPlaying,
       });
@@ -477,6 +504,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       isFetchingAutoplay,
       currentTrack,
       seekRequest,
+      recentlyPlayedTrackIds,
     } = get();
     if (queue.length === 0) {
       if (options?.fromEnded) {
@@ -499,18 +527,22 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     if (isShuffled && queue.length > 1) {
       const targetIndex = pickShuffledIndex(queue.length, queueIndex);
+      const targetTrack = queue[targetIndex];
       set({
         queueIndex: targetIndex,
-        ...trackActivationState(queue[targetIndex]),
+        recentlyPlayedTrackIds: appendRecentlyPlayed(recentlyPlayedTrackIds, targetTrack),
+        ...trackActivationState(targetTrack),
       });
       return;
     }
 
     if (queueIndex < queue.length - 1) {
       const targetIndex = queueIndex + 1;
+      const targetTrack = queue[targetIndex];
       set({
         queueIndex: targetIndex,
-        ...trackActivationState(queue[targetIndex]),
+        recentlyPlayedTrackIds: appendRecentlyPlayed(recentlyPlayedTrackIds, targetTrack),
+        ...trackActivationState(targetTrack),
       });
       return;
     }
@@ -527,10 +559,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           seekRequest: { time: 0, seq: nextSeq },
           isPlaying: true,
           playbackError: null,
+          recentlyPlayedTrackIds: appendRecentlyPlayed(recentlyPlayedTrackIds, targetTrack),
         });
       } else {
         set({
           queueIndex: 0,
+          recentlyPlayedTrackIds: appendRecentlyPlayed(recentlyPlayedTrackIds, targetTrack),
           ...trackActivationState(targetTrack),
         });
       }
@@ -547,7 +581,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     ) {
       const requestId = ++autoplayRequestSeq;
       const exclude = Array.from(
-        new Set(queue.filter((item) => !isLocalTrack(item)).map((item) => item.id))
+        new Set([
+          ...queue.filter((item) => !isLocalTrack(item)).map((item) => item.id),
+          ...recentlyPlayedTrackIds,
+        ])
       );
       const fetchFn = customAutoplayClient?.fetchRelatedTracks ?? fetchRelatedTracks;
 
@@ -573,6 +610,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
             queue: [...currentQueue, ...suggestions],
             queueIndex: nextIndex,
             isFetchingAutoplay: false,
+            recentlyPlayedTrackIds: appendRecentlyPlayed(
+              get().recentlyPlayedTrackIds,
+              nextSuggestedTrack
+            ),
             ...trackActivationState(nextSuggestedTrack),
           });
         })
@@ -589,8 +630,16 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   prevTrack: () => {
-    const { queue, queueIndex, currentTime, isShuffled, repeatMode, currentTrack, seekRequest } =
-      get();
+    const {
+      queue,
+      queueIndex,
+      currentTime,
+      isShuffled,
+      repeatMode,
+      currentTrack,
+      seekRequest,
+      recentlyPlayedTrackIds,
+    } = get();
     if (queue.length === 0 || !currentTrack) {
       return;
     }
@@ -609,27 +658,33 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
     if (isShuffled && queue.length > 1) {
       const targetIndex = pickShuffledIndex(queue.length, queueIndex);
+      const targetTrack = queue[targetIndex];
       set({
         queueIndex: targetIndex,
-        ...trackActivationState(queue[targetIndex]),
+        recentlyPlayedTrackIds: appendRecentlyPlayed(recentlyPlayedTrackIds, targetTrack),
+        ...trackActivationState(targetTrack),
       });
       return;
     }
 
     if (queueIndex > 0) {
       const targetIndex = queueIndex - 1;
+      const targetTrack = queue[targetIndex];
       set({
         queueIndex: targetIndex,
-        ...trackActivationState(queue[targetIndex]),
+        recentlyPlayedTrackIds: appendRecentlyPlayed(recentlyPlayedTrackIds, targetTrack),
+        ...trackActivationState(targetTrack),
       });
       return;
     }
 
     if (repeatMode === "all" && queue.length > 1) {
       const targetIndex = queue.length - 1;
+      const targetTrack = queue[targetIndex];
       set({
         queueIndex: targetIndex,
-        ...trackActivationState(queue[targetIndex]),
+        recentlyPlayedTrackIds: appendRecentlyPlayed(recentlyPlayedTrackIds, targetTrack),
+        ...trackActivationState(targetTrack),
       });
       return;
     }

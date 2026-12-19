@@ -7,6 +7,7 @@ import { formatDuration } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
 import { LikeButton } from "./LikeButton";
 import { LyricsContent } from "./LyricsContent";
+import { OfflineDownloadButton } from "./OfflineDownloadButton";
 import {
   MuteToggleButton,
   RepeatCycleButton,
@@ -185,7 +186,10 @@ export function MobilePlayerSheet() {
                     : "Chọn một bài hát từ thư viện để bắt đầu"}
                 </p>
               </div>
-              <LikeButton track={currentTrack} variant="mobile-sheet" />
+              <div className="flex shrink-0 items-center gap-1">
+                {currentTrack ? <OfflineDownloadButton track={currentTrack} /> : null}
+                <LikeButton track={currentTrack} variant="mobile-sheet" />
+              </div>
             </div>
 
             {playbackError ? (

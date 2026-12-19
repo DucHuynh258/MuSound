@@ -1,9 +1,11 @@
+use crate::utils::{
+    atomic_replace_file, fnv1a_128_hex, now_iso_timestamp, strip_windows_verbatim_prefix,
+};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -65,52 +67,6 @@ pub fn offline_cache_dir_path(app_data_dir: &Path) -> PathBuf {
 
 pub fn offline_index_file_path(app_data_dir: &Path) -> PathBuf {
     offline_cache_dir_path(app_data_dir).join("index.json")
-}
-
-fn strip_windows_verbatim_prefix(raw: &str) -> String {
-    if let Some(rest) = raw.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{rest}")
-    } else if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        rest.to_string()
-    } else {
-        raw.to_string()
-    }
-}
-
-fn now_iso_timestamp() -> String {
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0);
-    let days = secs.div_euclid(86_400);
-    let secs_of_day = secs.rem_euclid(86_400);
-    let hour = secs_of_day / 3_600;
-    let minute = (secs_of_day % 3_600) / 60;
-    let second = secs_of_day % 60;
-
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097) as u64;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-
-    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
-}
-
-fn fnv1a_128_hex(input: &str) -> String {
-    const OFFSET_BASIS: u128 = 0x6c62272e07bb0142_62b821756295c58d;
-    const PRIME: u128 = 0x0000000001000000_000000000000013b;
-    let mut hash = OFFSET_BASIS;
-    for byte in input.as_bytes() {
-        hash ^= u128::from(*byte);
-        hash = hash.wrapping_mul(PRIME);
-    }
-    format!("{hash:032x}")
 }
 
 pub fn compute_total_size_bytes(tracks: &[OfflineTrackRecord]) -> u64 {
@@ -188,10 +144,7 @@ pub fn save_manifest(index_path: &Path, index: &OfflineCacheIndex) -> Result<(),
     let tmp_path = index_path.with_extension("json.tmp");
     fs::write(&tmp_path, json)
         .map_err(|err| format!("Không thể ghi tệp chỉ mục offline tạm: {err}"))?;
-    if index_path.exists() {
-        let _ = fs::remove_file(index_path);
-    }
-    fs::rename(&tmp_path, index_path)
+    atomic_replace_file(&tmp_path, index_path)
         .map_err(|err| format!("Không thể hoàn tất lưu chỉ mục offline: {err}"))
 }
 
@@ -260,7 +213,10 @@ pub fn clear_cache(cache_dir: &Path, index: &mut OfflineCacheIndex) -> Result<u6
                 .file_name()
                 .and_then(|name| name.to_str())
                 .unwrap_or("");
-            if file_name == "index.json" || file_name == "index.json.tmp" {
+            if file_name == "index.json"
+                || file_name == "index.json.tmp"
+                || file_name == "index.json.bak"
+            {
                 continue;
             }
             let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -396,10 +352,7 @@ where
         return Err("Tệp âm thanh tải về trống".to_string());
     }
 
-    if final_path.exists() {
-        let _ = fs::remove_file(&final_path);
-    }
-    if let Err(err) = fs::rename(&temp_path, &final_path) {
+    if let Err(err) = atomic_replace_file(&temp_path, &final_path) {
         let _ = fs::remove_file(&temp_path);
         return Err(format!("Không thể lưu tệp bài hát offline: {err}"));
     }

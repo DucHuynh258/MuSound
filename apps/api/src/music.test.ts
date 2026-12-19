@@ -151,6 +151,45 @@ describe("YouTubeMusicProvider direct stream LRU cache & lightweight download fo
     expect(capturedArgs).toHaveLength(2);
   });
 
+  it("does not mark playlist as truncated when 100 valid tracks are accompanied by 1 unavailable item", async () => {
+    const valid100 = Array.from({ length: 100 }, (_, i) => ({
+      id: `v${i + 1}`,
+      title: `Bài ${i + 1}`,
+      channel: "Ca sĩ Demo",
+      duration: 180,
+    }));
+    const provider = new YouTubeMusicProvider({
+      runYtDlp: async (args) => {
+        const url = args[args.length - 1] ?? "";
+        const isActuallyLonger = url.includes("PL_LONG_200");
+        return JSON.stringify({
+          id: isActuallyLonger ? "PL_LONG_200" : "PL_100_PLUS_1",
+          title: "Playlist 100",
+          description: null,
+          playlist_count: isActuallyLonger ? 200 : 101,
+          entries: [
+            ...valid100,
+            { id: "gone", title: "[Deleted video]", channel: "Unknown", duration: null },
+          ],
+        });
+      },
+    });
+
+    const exact = await provider.resolvePlaylist(
+      "https://www.youtube.com/playlist?list=PL_100_PLUS_1",
+      100
+    );
+    expect(exact.entries).toHaveLength(100);
+    expect(exact.truncated).toBe(false);
+
+    const longer = await provider.resolvePlaylist(
+      "https://www.youtube.com/playlist?list=PL_LONG_200",
+      100
+    );
+    expect(longer.entries).toHaveLength(100);
+    expect(longer.truncated).toBe(true);
+  });
+
   it("fetches related YouTube Mix/Radio tracks via list=RD<sourceId>, excludes seed, respects limit, and caches with TTL", async () => {
     const calls: string[][] = [];
     let shouldFail = false;

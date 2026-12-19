@@ -21,7 +21,7 @@ import { type Response, Router } from "express";
 import { z } from "zod";
 import { db } from "../db/index.js";
 import { type PlaylistRow, playlistTracks, playlists, tracks } from "../db/schema.js";
-import { toPublicTrack } from "../lib/tracks.js";
+import { toPublicTrack, upsertYouTubeTracks } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
 import type { CacheManager } from "../services/cacheManager.js";
 import { type MusicProvider, StreamUnavailableError } from "../services/music.js";
@@ -333,34 +333,7 @@ export function createPlaylistsRouter(
     const txResult = await db.transaction(async (tx) => {
       const trackIdBySourceId = new Map<string, string>();
       if (uniqueEntries.length > 0) {
-        const upsertedTracks = await tx
-          .insert(tracks)
-          .values(
-            uniqueEntries.map((entry) => ({
-              sourceType: "youtube" as const,
-              sourceId: entry.sourceId,
-              title: entry.title,
-              artist: entry.artist,
-              durationSec: entry.durationSec,
-              thumbnailUrl: entry.thumbnailUrl,
-              storageKey: null,
-              mimeType: null,
-              fileSizeBytes: null,
-              cacheStatus: "none" as const,
-              uploadedBy: null,
-            }))
-          )
-          .onConflictDoUpdate({
-            target: tracks.sourceId,
-            set: {
-              title: sql`excluded.title`,
-              artist: sql`excluded.artist`,
-              durationSec: sql`CASE WHEN excluded.duration_sec > 0 THEN excluded.duration_sec ELSE ${tracks.durationSec} END`,
-              thumbnailUrl: sql`COALESCE(excluded.thumbnail_url, ${tracks.thumbnailUrl})`,
-            },
-          })
-          .returning({ id: tracks.id, sourceId: tracks.sourceId });
-
+        const upsertedTracks = await upsertYouTubeTracks(tx, uniqueEntries);
         for (const row of upsertedTracks) {
           if (row.sourceId) {
             trackIdBySourceId.set(row.sourceId, row.id);

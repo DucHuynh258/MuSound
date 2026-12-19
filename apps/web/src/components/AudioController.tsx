@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { probeTrackStream } from "../lib/api";
-import { isLocalTrack, resolveTrackAudioSrc } from "../lib/localLibrary";
+import { getTrackStreamUrl, probeTrackStream } from "../lib/api";
+import { type AudioSourceKind, isLocalTrack, resolveTrackAudioSource } from "../lib/localLibrary";
 import {
   bindMediaSessionHandlers,
   syncMediaSessionMetadata,
@@ -19,6 +19,7 @@ import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
 export function AudioController() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const loadedTrackIdRef = useRef<string | null>(null);
+  const loadedSourceRef = useRef<AudioSourceKind | null>(null);
   const recordedTrackIdRef = useRef<string | null>(null);
   const lastSeekSeqRef = useRef<number>(0);
 
@@ -53,15 +54,18 @@ export function AudioController() {
       audio.removeAttribute("src");
       audio.load();
       loadedTrackIdRef.current = null;
+      loadedSourceRef.current = null;
       recordedTrackIdRef.current = null;
       return;
     }
 
     if (loadedTrackIdRef.current !== currentTrack.id) {
       loadedTrackIdRef.current = currentTrack.id;
-      audio.src = resolveTrackAudioSrc(currentTrack, {
+      const resolved = resolveTrackAudioSource(currentTrack, {
         getOfflinePath: (trackId) => useOfflineStore.getState().getOfflinePath(trackId),
       });
+      loadedSourceRef.current = resolved.source;
+      audio.src = resolved.src;
       audio.load();
     }
 
@@ -202,11 +206,31 @@ export function AudioController() {
         onError={() => {
           const state = usePlayerStore.getState();
           if (state.currentTrack && state.playbackMode === "audio") {
-            void resolveAudioErrorFallback(state.currentTrack, {
+            const failedTrack = state.currentTrack;
+            const currentSource = loadedSourceRef.current;
+            void resolveAudioErrorFallback(failedTrack, {
               probeStream: probeTrackStream,
               activateIframeFallback,
               setPlaybackError,
               isOfflineMode: useAuthStore.getState().isOfflineMode,
+              isOfflineSrc: currentSource === "offline",
+              fallbackToOnlineStream: () => {
+                const audio = audioRef.current;
+                if (!audio || loadedTrackIdRef.current !== failedTrack.id) {
+                  return;
+                }
+                loadedSourceRef.current = "stream";
+                audio.src = getTrackStreamUrl(failedTrack.id);
+                audio.load();
+                if (usePlayerStore.getState().isPlaying) {
+                  const playPromise = audio.play();
+                  if (playPromise && typeof playPromise.catch === "function") {
+                    playPromise.catch(() => {
+                      setIsPlaying(false);
+                    });
+                  }
+                }
+              },
             });
           }
         }}

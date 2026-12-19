@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   isLocalTrack,
   type LocalTrackRecord,
+  resolveTrackAudioSource,
   resolveTrackAudioSrc,
   toLocalTrack,
 } from "./localLibrary";
@@ -101,5 +102,16 @@ describe("localLibrary helpers", () => {
       resolveTrackAudioSrc(uncachedTrack, { convertFileSrc, getStreamUrl, getOfflinePath })
     ).toBe(`http://localhost:4000/api/tracks/${uncachedTrack.id}/stream`);
     expect(getStreamUrl).toHaveBeenCalledWith(uncachedTrack.id);
+
+    // resolveTrackAudioSource reports the winning source kind
+    expect(
+      resolveTrackAudioSource(localTrack, { convertFileSrc, getStreamUrl, getOfflinePath }).source
+    ).toBe("local");
+    expect(
+      resolveTrackAudioSource(serverTrack, { convertFileSrc, getStreamUrl, getOfflinePath }).source
+    ).toBe("offline");
+    expect(
+      resolveTrackAudioSource(uncachedTrack, { convertFileSrc, getStreamUrl, getOfflinePath }).source
+    ).toBe("stream");
   });
 });

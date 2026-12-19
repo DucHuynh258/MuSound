@@ -5,6 +5,7 @@ import { useState } from "react";
 import { formatDuration } from "../lib/format";
 import { isLocalTrack } from "../lib/localLibrary";
 import { usePlayerStore } from "../store/playerStore";
+import { OfflineDownloadButton } from "./OfflineDownloadButton";
 import { TrackArtwork } from "./TrackArtwork";
 
 interface QueueListContentProps {
@@ -204,6 +205,7 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
               </button>
 
               <div className="flex shrink-0 items-center gap-0.5">
+                <OfflineDownloadButton track={track} />
                 <button
                   type="button"
                   disabled={!canMoveUp}

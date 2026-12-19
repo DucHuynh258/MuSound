@@ -6,6 +6,7 @@ import { isLocalTrack } from "../lib/localLibrary";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
 import { LikeButton } from "./LikeButton";
+import { OfflineDownloadButton } from "./OfflineDownloadButton";
 import {
   MuteToggleButton,
   RepeatCycleButton,
@@ -67,6 +68,7 @@ export function NowPlayingBar() {
               </p>
             </div>
             <LikeButton track={currentTrack} variant="desktop-bar" />
+            {currentTrack ? <OfflineDownloadButton track={currentTrack} /> : null}
           </div>
 
           {/* Transport + Seek scrubber */}
