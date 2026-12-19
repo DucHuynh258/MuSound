@@ -5,7 +5,10 @@
   "scripts": {
     "dev:api": "pnpm --filter @musound/api dev",
     "dev:web": "pnpm --filter @musound/web dev",
+    "dev:desktop": "pnpm --filter @musound/desktop dev",
     "build": "pnpm --filter @musound/shared build && pnpm --filter @musound/api build && pnpm --filter @musound/web build",
+    "build:web:tauri": "pnpm --filter @musound/desktop build:web",
+    "build:desktop": "pnpm --filter @musound/desktop build",
     "test": "pnpm -r test",
     "typecheck": "pnpm -r typecheck"
   }

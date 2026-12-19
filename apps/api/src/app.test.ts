@@ -24,4 +24,47 @@ describe("GET /api/health", () => {
       expect(parsed.postgresVersion).toContain("PostgreSQL");
     }
   });
+
+  it("allows default web and Tauri origins with credentials and omits disallowed origins", async () => {
+    const app = createApp();
+    const allowedOrigins = [
+      "http://localhost:3000",
+      "http://tauri.localhost",
+      "https://tauri.localhost",
+      "tauri://localhost",
+    ];
+
+    for (const origin of allowedOrigins) {
+      const res = await request(app).get("/api/health").set("Origin", origin);
+      expect(res.status).toBe(200);
+      expect(res.headers["access-control-allow-origin"]).toBe(origin);
+      expect(res.headers["access-control-allow-credentials"]).toBe("true");
+    }
+
+    const disallowed = await request(app)
+      .get("/api/health")
+      .set("Origin", "https://evil.example.com");
+    expect(disallowed.status).toBe(200);
+    expect(disallowed.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("supports custom comma-separated multi-origin lists via createApp allowedOrigins", async () => {
+    const app = createApp({
+      allowedOrigins: ["https://musound.example.com", "https://tauri.localhost"],
+    });
+
+    const allowed = await request(app)
+      .options("/api/auth/login")
+      .set("Origin", "https://musound.example.com")
+      .set("Access-Control-Request-Method", "POST")
+      .set("Access-Control-Request-Headers", "Authorization,x-musound-client,Content-Type");
+    expect(allowed.status).toBe(204);
+    expect(allowed.headers["access-control-allow-origin"]).toBe("https://musound.example.com");
+    expect(allowed.headers["access-control-allow-credentials"]).toBe("true");
+
+    const blocked = await request(app)
+      .get("/api/health")
+      .set("Origin", "http://localhost:3000");
+    expect(blocked.headers["access-control-allow-origin"]).toBeUndefined();
+  });
 });

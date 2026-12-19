@@ -3,7 +3,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import { checkDatabaseConnection } from "./db/index.js";
-import { env } from "./lib/env.js";
+import { env, resolveAllowedOrigins } from "./lib/env.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createLibraryRouter } from "./routes/library.js";
 import { createPlaylistsRouter } from "./routes/playlists.js";
@@ -19,6 +19,7 @@ export interface AppDependencies {
   musicProvider?: MusicProvider;
   cacheManager?: CacheManager;
   lyricsProvider?: LyricsProvider;
+  allowedOrigins?: string[];
 }
 
 export function createApp(deps: AppDependencies = {}) {
@@ -28,12 +29,23 @@ export function createApp(deps: AppDependencies = {}) {
   const cacheManager =
     deps.cacheManager ?? createCacheManager({ storageProvider, musicProvider });
   const lyricsProvider = deps.lyricsProvider ?? createLyricsProvider();
+  const allowedOrigins = new Set(
+    (deps.allowedOrigins ?? resolveAllowedOrigins(env.WEB_ORIGIN)).map((origin) =>
+      origin.trim().replace(/\/+$/, "")
+    )
+  );
 
   app.locals.cacheManager = cacheManager;
 
   app.use(
     cors({
-      origin: env.WEB_ORIGIN,
+      origin: (origin, callback) => {
+        if (!origin || allowedOrigins.has(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
       credentials: true,
     })
   );

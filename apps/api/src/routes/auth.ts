@@ -1,6 +1,11 @@
-import { loginInputSchema, registerInputSchema } from "@musound/shared";
+import {
+  DESKTOP_CLIENT_HEADER,
+  DESKTOP_CLIENT_VALUE,
+  loginInputSchema,
+  registerInputSchema,
+} from "@musound/shared";
 import { eq } from "drizzle-orm";
-import { Router } from "express";
+import { type Request, Router } from "express";
 import type { ZodError } from "zod";
 import { db } from "../db/index.js";
 import { users } from "../db/schema.js";
@@ -26,6 +31,14 @@ function formatZodError(error: ZodError) {
 
 function isPgUniqueViolation(err: unknown): boolean {
   return typeof err === "object" && err !== null && (err as { code?: unknown }).code === "23505";
+}
+
+function isDesktopClient(req: Request): boolean {
+  const header = req.headers[DESKTOP_CLIENT_HEADER];
+  if (Array.isArray(header)) {
+    return header.some((value) => value.trim().toLowerCase() === DESKTOP_CLIENT_VALUE);
+  }
+  return typeof header === "string" && header.trim().toLowerCase() === DESKTOP_CLIENT_VALUE;
 }
 
 export function createAuthRouter(): Router {
@@ -76,7 +89,9 @@ export function createAuthRouter(): Router {
 
       const token = signSessionToken({ sub: created.id, email: created.email });
       setSessionCookie(res, token);
-      res.status(201).json({ user: toPublicUser(created) });
+      res
+        .status(201)
+        .json(isDesktopClient(req) ? { user: toPublicUser(created), token } : { user: toPublicUser(created) });
     } catch (error) {
       if (isPgUniqueViolation(error)) {
         res.status(409).json({
@@ -127,7 +142,9 @@ export function createAuthRouter(): Router {
 
     const token = signSessionToken({ sub: user.id, email: user.email });
     setSessionCookie(res, token);
-    res.status(200).json({ user: toPublicUser(user) });
+    res
+      .status(200)
+      .json(isDesktopClient(req) ? { user: toPublicUser(user), token } : { user: toPublicUser(user) });
   });
 
   router.get("/me", requireAuth, (req, res) => {

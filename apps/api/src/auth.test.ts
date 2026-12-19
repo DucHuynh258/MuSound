@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { apiErrorSchema, authResponseSchema, logoutResponseSchema } from "@musound/shared";
+import {
+  DESKTOP_CLIENT_HEADER,
+  DESKTOP_CLIENT_VALUE,
+  apiErrorSchema,
+  authResponseSchema,
+  logoutResponseSchema,
+} from "@musound/shared";
 import { inArray } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
@@ -173,5 +179,80 @@ describe("Auth HTTP seam (/api/auth/*)", () => {
 
     const afterLogout = await agent.get("/api/auth/me");
     expect(afterLogout.status).toBe(401);
+  });
+
+  it("issues bearer token only for desktop client header and preserves cookie auth for web", async () => {
+    const app = createApp();
+    const webEmail = uniqueEmail("web-no-token");
+    const desktopEmail = uniqueEmail("desktop-token");
+
+    const webReg = await request(app).post("/api/auth/register").send({
+      email: webEmail,
+      password: "secret-password",
+      displayName: "Web User",
+    });
+    expect(webReg.status).toBe(201);
+    expect(webReg.body.token).toBeUndefined();
+
+    const webLogin = await request(app).post("/api/auth/login").send({
+      email: webEmail,
+      password: "secret-password",
+    });
+    expect(webLogin.status).toBe(200);
+    expect(webLogin.body.token).toBeUndefined();
+
+    const desktopReg = await request(app)
+      .post("/api/auth/register")
+      .set(DESKTOP_CLIENT_HEADER, DESKTOP_CLIENT_VALUE)
+      .send({
+        email: desktopEmail,
+        password: "secret-password",
+        displayName: "Desktop User",
+      });
+    expect(desktopReg.status).toBe(201);
+    const parsedReg = authResponseSchema.parse(desktopReg.body);
+    expect(typeof parsedReg.token).toBe("string");
+    expect(parsedReg.token!.length).toBeGreaterThan(20);
+    const regCookies = desktopReg.headers["set-cookie"];
+    const regCookieList = Array.isArray(regCookies) ? regCookies : regCookies ? [regCookies] : [];
+    expect(regCookieList.some((c) => c.startsWith("musound_session="))).toBe(true);
+
+    const desktopLogin = await request(app)
+      .post("/api/auth/login")
+      .set(DESKTOP_CLIENT_HEADER, DESKTOP_CLIENT_VALUE)
+      .send({
+        email: desktopEmail,
+        password: "secret-password",
+      });
+    expect(desktopLogin.status).toBe(200);
+    const parsedLogin = authResponseSchema.parse(desktopLogin.body);
+    expect(typeof parsedLogin.token).toBe("string");
+    expect(parsedLogin.token!.length).toBeGreaterThan(20);
+
+    const meWithBearer = await request(app)
+      .get("/api/auth/me")
+      .set("Authorization", `Bearer ${parsedLogin.token!}`);
+    expect(meWithBearer.status).toBe(200);
+    expect(authResponseSchema.parse(meWithBearer.body).user.email).toBe(desktopEmail);
+
+    const meWithBearerAndBadCookie = await request(app)
+      .get("/api/auth/me")
+      .set("Cookie", ["musound_session=invalid.jwt.token"])
+      .set("Authorization", `Bearer ${parsedLogin.token!}`);
+    expect(meWithBearerAndBadCookie.status).toBe(200);
+    expect(authResponseSchema.parse(meWithBearerAndBadCookie.body).user.email).toBe(desktopEmail);
+
+    const validCookieHeader = regCookieList.find((c) => c.startsWith("musound_session="))!.split(";")[0]!;
+    const meWithBadBearerAndGoodCookie = await request(app)
+      .get("/api/auth/me")
+      .set("Cookie", [validCookieHeader])
+      .set("Authorization", "Bearer invalid.jwt.token");
+    expect(meWithBadBearerAndGoodCookie.status).toBe(401);
+
+    const meWithCookieOnly = await request(app)
+      .get("/api/auth/me")
+      .set("Cookie", [validCookieHeader]);
+    expect(meWithCookieOnly.status).toBe(200);
+    expect(authResponseSchema.parse(meWithCookieOnly.body).user.email).toBe(desktopEmail);
   });
 });

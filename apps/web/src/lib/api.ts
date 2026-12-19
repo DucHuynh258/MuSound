@@ -1,34 +1,86 @@
-import type {
-  ApiErrorResponse,
-  AuthResponse,
-  CacheTriggerResponse,
-  CreatePlaylistInput,
-  DeletePlaylistResponse,
-  HistoryListResponse,
-  ImportYouTubePlaylistInput,
-  ImportYouTubePlaylistResponse,
-  LikesListResponse,
-  LoginInput,
-  LogoutResponse,
-  Playlist,
-  PlaylistDetail,
-  PlaylistDetailResponse,
-  PlaylistResponse,
-  PlaylistsListResponse,
-  RecordHistoryResponse,
-  RegisterInput,
-  RelatedTracksResponse,
-  SearchResponse,
-  ToggleLikeResponse,
-  Track,
-  TrackListResponse,
-  TrackLyrics,
-  TrackLyricsResponse,
-  TrackResponse,
-  UpdatePlaylistInput,
-  UploadTrackResponse,
-  User,
+import {
+  type ApiErrorResponse,
+  type AuthResponse,
+  type CacheTriggerResponse,
+  type CreatePlaylistInput,
+  DESKTOP_CLIENT_HEADER,
+  DESKTOP_CLIENT_VALUE,
+  type DeletePlaylistResponse,
+  type HistoryListResponse,
+  type ImportYouTubePlaylistInput,
+  type ImportYouTubePlaylistResponse,
+  type LikesListResponse,
+  type LoginInput,
+  type LogoutResponse,
+  type Playlist,
+  type PlaylistDetail,
+  type PlaylistDetailResponse,
+  type PlaylistResponse,
+  type PlaylistsListResponse,
+  type RecordHistoryResponse,
+  type RegisterInput,
+  type RelatedTracksResponse,
+  type SearchResponse,
+  type ToggleLikeResponse,
+  type Track,
+  type TrackListResponse,
+  type TrackLyrics,
+  type TrackLyricsResponse,
+  type TrackResponse,
+  type UpdatePlaylistInput,
+  type UploadTrackResponse,
+  type User,
 } from "@musound/shared";
+import { desktopBridge } from "./desktopBridge";
+
+export const DESKTOP_TOKEN_STORAGE_KEY = "musound_desktop_token";
+
+export function getDesktopAuthToken(): string | null {
+  if (!desktopBridge.isDesktop() || typeof window === "undefined") {
+    return null;
+  }
+  try {
+    const token = window.localStorage.getItem(DESKTOP_TOKEN_STORAGE_KEY);
+    return token && token.trim().length > 0 ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setDesktopAuthToken(token: string | null): void {
+  if (!desktopBridge.isDesktop() || typeof window === "undefined") {
+    return;
+  }
+  try {
+    if (token && token.trim().length > 0) {
+      window.localStorage.setItem(DESKTOP_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(DESKTOP_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage access errors in restricted WebViews
+  }
+}
+
+export function clearDesktopAuthToken(): void {
+  setDesktopAuthToken(null);
+}
+
+function attachDesktopAuthHeader(headers: Headers): void {
+  if (!headers.has("Authorization")) {
+    const token = getDesktopAuthToken();
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`);
+    }
+  }
+}
+
+function createDesktopClientHeaders(): HeadersInit | undefined {
+  if (!desktopBridge.isDesktop()) {
+    return undefined;
+  }
+  return { [DESKTOP_CLIENT_HEADER]: DESKTOP_CLIENT_VALUE };
+}
 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:4000";
@@ -53,6 +105,7 @@ export class ApiError extends Error {
 
 export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
+  attachDesktopAuthHeader(headers);
   const isFormData = typeof FormData !== "undefined" && init.body instanceof FormData;
   if (!isFormData && init.body !== undefined && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -99,16 +152,24 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 export async function registerUser(input: RegisterInput): Promise<User> {
   const res = await apiFetch<AuthResponse>("/api/auth/register", {
     method: "POST",
+    headers: createDesktopClientHeaders(),
     body: JSON.stringify(input),
   });
+  if (desktopBridge.isDesktop() && res.token) {
+    setDesktopAuthToken(res.token);
+  }
   return res.user;
 }
 
 export async function loginUser(input: LoginInput): Promise<User> {
   const res = await apiFetch<AuthResponse>("/api/auth/login", {
     method: "POST",
+    headers: createDesktopClientHeaders(),
     body: JSON.stringify(input),
   });
+  if (desktopBridge.isDesktop() && res.token) {
+    setDesktopAuthToken(res.token);
+  }
   return res.user;
 }
 
@@ -120,9 +181,13 @@ export async function fetchCurrentUser(): Promise<User> {
 }
 
 export async function logoutUser(): Promise<LogoutResponse> {
-  return apiFetch<LogoutResponse>("/api/auth/logout", {
-    method: "POST",
-  });
+  try {
+    return await apiFetch<LogoutResponse>("/api/auth/logout", {
+      method: "POST",
+    });
+  } finally {
+    clearDesktopAuthToken();
+  }
 }
 
 export async function fetchTracks(): Promise<Track[]> {
@@ -359,9 +424,12 @@ export interface StreamProbeResult {
 
 export async function probeTrackStream(trackId: string): Promise<StreamProbeResult> {
   const controller = new AbortController();
+  const headers = new Headers();
+  attachDesktopAuthHeader(headers);
   try {
     const response = await fetch(`${getTrackStreamUrl(trackId)}?probe=1`, {
       method: "GET",
+      headers,
       credentials: "include",
       signal: controller.signal,
     });

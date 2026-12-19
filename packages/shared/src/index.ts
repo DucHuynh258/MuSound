@@ -74,8 +74,12 @@ export const userSchema = z.object({
 });
 export type User = z.infer<typeof userSchema>;
 
+export const DESKTOP_CLIENT_HEADER = "x-musound-client";
+export const DESKTOP_CLIENT_VALUE = "desktop";
+
 export const authResponseSchema = z.object({
   user: userSchema,
+  token: z.string().optional(),
 });
 export type AuthResponse = z.infer<typeof authResponseSchema>;
 

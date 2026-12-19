@@ -13,14 +13,25 @@ declare global {
   }
 }
 
+function extractSessionToken(req: Request): string | undefined {
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === "string" && authHeader.trim().length > 0) {
+    const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
+    return match ? match[1] : undefined;
+  }
+
+  const cookies = req.cookies as Record<string, unknown> | undefined;
+  const rawCookie = cookies?.[SESSION_COOKIE_NAME];
+  return typeof rawCookie === "string" && rawCookie.length > 0 ? rawCookie : undefined;
+}
+
 async function resolveSessionUser(req: Request): Promise<User | undefined> {
   if (!db) {
     return undefined;
   }
 
-  const cookies = req.cookies as Record<string, unknown> | undefined;
-  const rawToken = cookies?.[SESSION_COOKIE_NAME];
-  if (typeof rawToken !== "string" || rawToken.length === 0) {
+  const rawToken = extractSessionToken(req);
+  if (!rawToken) {
     return undefined;
   }
 

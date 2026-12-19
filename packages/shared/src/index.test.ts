@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   ALLOWED_AUDIO_EXTENSIONS,
   CACHE_THRESHOLD_SECONDS,
+  DESKTOP_CLIENT_HEADER,
+  DESKTOP_CLIENT_VALUE,
   MAX_IMPORT_PLAYLIST_TRACKS,
   MAX_UPLOAD_SIZE_BYTES,
   STREAM_UNAVAILABLE,
+  authResponseSchema,
   cacheTriggerResponseSchema,
   computeCacheThresholdSec,
   extractYouTubePlaylistId,
@@ -155,6 +158,21 @@ describe("shared Zod schemas", () => {
       message: "Không thể trích xuất luồng phát trực tiếp",
     });
     expect(unavailable.code).toBe("STREAM_UNAVAILABLE");
+  });
+
+  it("validates authResponseSchema with optional desktop bearer token and header constants", () => {
+    expect(DESKTOP_CLIENT_HEADER).toBe("x-musound-client");
+    expect(DESKTOP_CLIENT_VALUE).toBe("desktop");
+
+    const user = {
+      id: "11111111-1111-4111-8111-111111111111",
+      email: "desktop@example.com",
+      displayName: "Desktop User",
+      createdAt: "2026-12-18T00:00:00.000Z",
+    };
+
+    expect(authResponseSchema.parse({ user }).token).toBeUndefined();
+    expect(authResponseSchema.parse({ user, token: "jwt.abc.def" }).token).toBe("jwt.abc.def");
   });
 
   it("validates YouTube playlist import constant, URL extractor, and schemas", () => {
