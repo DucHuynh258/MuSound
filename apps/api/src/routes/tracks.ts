@@ -506,7 +506,7 @@ export function createTracksRouter(
 
         let proxyResult;
         try {
-          proxyResult = await musicProvider.openStreamProxy(track.sourceId);
+          proxyResult = await musicProvider.openStreamProxy(track.sourceId, req.headers.range);
         } catch (error) {
           if (error instanceof StreamUnavailableError) {
             res.status(503).json({
@@ -519,9 +519,23 @@ export function createTracksRouter(
           throw error;
         }
 
-        res.status(200);
+        if (proxyResult.statusCode === 416) {
+          proxyResult.cleanup?.();
+          proxyResult.stream.destroy();
+          if (proxyResult.contentRange) {
+            res.setHeader("Content-Range", proxyResult.contentRange);
+          }
+          res.status(416).end();
+          return;
+        }
+
+        res.status(proxyResult.statusCode === 206 ? 206 : 200);
+        res.setHeader("Accept-Ranges", proxyResult.acceptRanges || "bytes");
         res.setHeader("Content-Type", proxyResult.contentType || "audio/mp4");
         res.setHeader("Cache-Control", "no-store");
+        if (proxyResult.contentRange) {
+          res.setHeader("Content-Range", proxyResult.contentRange);
+        }
         if (proxyResult.contentLength !== undefined) {
           res.setHeader("Content-Length", String(proxyResult.contentLength));
         }

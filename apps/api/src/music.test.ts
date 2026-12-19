@@ -338,4 +338,60 @@ describe("YouTubeMusicProvider direct stream LRU cache & lightweight download fo
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("forwards Range header in openStreamProxy and exposes 206 status, Content-Range, Accept-Ranges, and 416 handling", async () => {
+    const capturedHeaders: Array<HeadersInit | undefined> = [];
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      capturedHeaders.push(init?.headers);
+      const range =
+        init?.headers && typeof init.headers === "object" && !Array.isArray(init.headers)
+          ? (init.headers as Record<string, string>).Range
+          : undefined;
+      if (range === "bytes=99999-") {
+        return new Response(null, {
+          status: 416,
+          headers: { "content-range": "bytes */2048" },
+        });
+      }
+      return new Response("RANGE-CHUNK", {
+        status: 206,
+        headers: {
+          "content-type": "audio/mp4",
+          "content-length": "11",
+          "content-range": "bytes 1024-1034/2048",
+          "accept-ranges": "bytes",
+        },
+      });
+    }) as typeof fetch;
+
+    try {
+      const provider = new YouTubeMusicProvider({
+        runYtDlp: async () =>
+          JSON.stringify({
+            url: "https://cdn.example.test/range-test.m4a",
+            ext: "m4a",
+            filesize: 2048,
+          }),
+      });
+
+      const partial = await provider.openStreamProxy("range123", "bytes=1024-1034");
+      expect(partial.statusCode).toBe(206);
+      expect(partial.contentRange).toBe("bytes 1024-1034/2048");
+      expect(partial.acceptRanges).toBe("bytes");
+      expect(partial.contentLength).toBe(11);
+      expect((capturedHeaders[0] as Record<string, string>)?.Range).toBe("bytes=1024-1034");
+      partial.cleanup?.();
+      partial.stream.destroy();
+
+      const unsatisfiable = await provider.openStreamProxy("range123", "bytes=99999-");
+      expect(unsatisfiable.statusCode).toBe(416);
+      expect(unsatisfiable.contentRange).toBe("bytes */2048");
+      unsatisfiable.cleanup?.();
+      unsatisfiable.stream.destroy();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

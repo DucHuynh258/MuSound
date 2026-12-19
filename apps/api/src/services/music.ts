@@ -36,6 +36,9 @@ export interface MusicStreamResult {
   stream: Readable;
   contentType: string;
   contentLength?: number;
+  statusCode?: number;
+  contentRange?: string;
+  acceptRanges?: string;
   cleanup?: () => void;
 }
 
@@ -66,7 +69,7 @@ export interface MusicProvider {
   resolvePlaylist(url: string, maxItems?: number): Promise<ResolvedPlaylist>;
   getRelated(sourceId: string, limit?: number): Promise<SearchCandidate[]>;
   getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo>;
-  openStreamProxy(sourceId: string): Promise<MusicStreamResult>;
+  openStreamProxy(sourceId: string, rangeHeader?: string): Promise<MusicStreamResult>;
   downloadLightweightAudio(sourceId: string, targetPath: string): Promise<DownloadedAudioResult>;
 }
 
@@ -519,8 +522,9 @@ export class YouTubeMusicProvider implements MusicProvider {
     return info;
   }
 
-  async openStreamProxy(sourceId: string): Promise<MusicStreamResult> {
+  async openStreamProxy(sourceId: string, rangeHeader?: string): Promise<MusicStreamResult> {
     const maxAttempts = 3;
+    const trimmedRange = rangeHeader?.trim();
     let direct = await this.getDirectStreamUrl(sourceId);
     let controller = new AbortController();
 
@@ -528,11 +532,29 @@ export class YouTubeMusicProvider implements MusicProvider {
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
         upstream = await fetch(direct.url, {
-          headers: direct.httpHeaders,
+          headers: {
+            ...direct.httpHeaders,
+            ...(trimmedRange ? { Range: trimmedRange } : {}),
+          },
           signal: controller.signal,
         });
       } catch {
         upstream = null;
+      }
+
+      if (upstream && upstream.status === 416) {
+        const contentRange = upstream.headers.get("content-range") ?? undefined;
+        upstream.body?.cancel().catch(() => {});
+        return {
+          statusCode: 416,
+          contentRange,
+          acceptRanges: upstream.headers.get("accept-ranges") ?? "bytes",
+          contentType: direct.contentType,
+          stream: Readable.from([]),
+          cleanup: () => {
+            controller.abort();
+          },
+        };
       }
 
       if (upstream && upstream.ok && upstream.body) {
@@ -569,6 +591,9 @@ export class YouTubeMusicProvider implements MusicProvider {
 
     const stream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
     return {
+      statusCode: upstream.status === 206 ? 206 : 200,
+      contentRange: upstream.headers.get("content-range") ?? undefined,
+      acceptRanges: upstream.headers.get("accept-ranges") ?? "bytes",
       stream,
       contentType,
       contentLength,

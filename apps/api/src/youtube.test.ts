@@ -125,7 +125,7 @@ class FakeMusicProvider implements MusicProvider {
     };
   }
 
-  async openStreamProxy(sourceId: string): Promise<MusicStreamResult> {
+  async openStreamProxy(sourceId: string, rangeHeader?: string): Promise<MusicStreamResult> {
     this.streamCalls.push(sourceId);
     if (this.failStreamForIds.has(sourceId)) {
       throw new StreamUnavailableError("Luồng YouTube tạm thời không khả dụng");
@@ -134,7 +134,34 @@ class FakeMusicProvider implements MusicProvider {
       data: Buffer.from(`STREAM-BYTES-${sourceId}`, "utf8"),
       contentType: "audio/mp4",
     };
+    if (rangeHeader) {
+      const match = /^bytes=(\d+)-(\d*)$/.exec(rangeHeader.trim());
+      if (match) {
+        const start = Number(match[1]);
+        const end = match[2] ? Math.min(Number(match[2]), payload.data.length - 1) : payload.data.length - 1;
+        if (start >= payload.data.length || start > end) {
+          return {
+            statusCode: 416,
+            contentRange: `bytes */${payload.data.length}`,
+            acceptRanges: "bytes",
+            stream: Readable.from([]),
+            contentType: payload.contentType,
+          };
+        }
+        const slice = payload.data.subarray(start, end + 1);
+        return {
+          statusCode: 206,
+          contentRange: `bytes ${start}-${end}/${payload.data.length}`,
+          acceptRanges: "bytes",
+          stream: Readable.from(slice),
+          contentType: payload.contentType,
+          contentLength: slice.length,
+        };
+      }
+    }
     return {
+      statusCode: 200,
+      acceptRanges: "bytes",
       stream: Readable.from(payload.data),
       contentType: payload.contentType,
       contentLength: payload.data.length,
@@ -279,9 +306,26 @@ describe("YouTube Search, Resolve & StreamProxy HTTP seam", () => {
 
     const streamRes = await agent.get(`/api/tracks/${trackId}/stream`);
     expect(streamRes.status).toBe(200);
+    expect(streamRes.headers["accept-ranges"]).toBe("bytes");
     expect(streamRes.headers["content-type"]).toContain("audio/mp4");
     expect(Buffer.from(streamRes.body).toString("utf8")).toBe(audioPayload.toString("utf8"));
     expect(fakeMusic.streamCalls).toEqual([videoId]);
+
+    const rangeRes = await agent
+      .get(`/api/tracks/${trackId}/stream`)
+      .set("Range", "bytes=5-15");
+    expect(rangeRes.status).toBe(206);
+    expect(rangeRes.headers["accept-ranges"]).toBe("bytes");
+    expect(rangeRes.headers["content-range"]).toBe(`bytes 5-15/${audioPayload.length}`);
+    expect(Buffer.from(rangeRes.body).toString("utf8")).toBe(
+      audioPayload.subarray(5, 16).toString("utf8")
+    );
+
+    const badRangeRes = await agent
+      .get(`/api/tracks/${trackId}/stream`)
+      .set("Range", "bytes=99999-");
+    expect(badRangeRes.status).toBe(416);
+    expect(badRangeRes.headers["content-range"]).toBe(`bytes */${audioPayload.length}`);
 
     // When extraction fails, backend returns 503 STREAM_UNAVAILABLE for IFrame fallback
     fakeMusic.failStreamForIds.add(videoId);
