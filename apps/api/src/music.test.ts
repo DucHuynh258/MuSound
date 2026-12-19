@@ -234,4 +234,92 @@ describe("YouTubeMusicProvider direct stream LRU cache & lightweight download fo
     expect(calls).toHaveLength(3);
     expect(refreshed.map((c) => c.sourceId)).toEqual(["rel-1", "rel-2"]);
   });
+
+  it("passes --js-runtimes node to yt-dlp for resolveUrl, getDirectStreamUrl, and downloadLightweightAudio", async () => {
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-js-runtime-"));
+    tempDirs.push(workDir);
+    const seenArgs: string[][] = [];
+
+    const provider = new YouTubeMusicProvider({
+      runYtDlp: async (args) => {
+        seenArgs.push(args);
+        if (args.includes("after_move:filepath")) {
+          const template = args[args.indexOf("-o") + 1] ?? "";
+          const actualPath = template.replace("%(ext)s", "m4a");
+          await fsp.mkdir(path.dirname(actualPath), { recursive: true });
+          await fsp.writeFile(actualPath, Buffer.from("AUDIO", "utf8"));
+          return `${actualPath}\n`;
+        }
+        return JSON.stringify({
+          id: "vid123",
+          title: "Test Track",
+          channel: "Test Artist",
+          duration: 120,
+          url: "https://cdn.example.test/vid123.m4a",
+          ext: "m4a",
+        });
+      },
+    });
+
+    await provider.resolveUrl("https://www.youtube.com/watch?v=vid123");
+    await provider.getDirectStreamUrl("vid123");
+    await provider.downloadLightweightAudio("vid123", path.join(workDir, "audio"));
+
+    expect(seenArgs).toHaveLength(3);
+    for (const args of seenArgs) {
+      const idx = args.indexOf("--js-runtimes");
+      expect(idx).toBeGreaterThanOrEqual(0);
+      expect(args[idx + 1]).toBe("node");
+    }
+  });
+
+  it("retries openStreamProxy once with a fresh URL when a cached stream URL fails upstream", async () => {
+    let extractCalls = 0;
+    const requestedUrls: string[] = [];
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("stale-1")) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      return new Response("AUDIO-BYTES", {
+        status: 200,
+        headers: { "content-type": "audio/mp4", "content-length": "11" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const provider = new YouTubeMusicProvider({
+        streamCacheTtlMs: 60_000,
+        runYtDlp: async () => {
+          extractCalls += 1;
+          return JSON.stringify({
+            url:
+              extractCalls === 1
+                ? "https://cdn.example.test/stale-1.m4a"
+                : "https://cdn.example.test/fresh-2.m4a",
+            ext: "m4a",
+          });
+        },
+      });
+
+      // Populate cache first so openStreamProxy uses a cached URL.
+      await provider.getDirectStreamUrl("retry123");
+      expect(extractCalls).toBe(1);
+
+      const streamResult = await provider.openStreamProxy("retry123");
+      expect(extractCalls).toBe(2);
+      expect(requestedUrls).toEqual([
+        "https://cdn.example.test/stale-1.m4a",
+        "https://cdn.example.test/fresh-2.m4a",
+      ]);
+      expect(streamResult.contentType).toBe("audio/mp4");
+      streamResult.cleanup?.();
+      streamResult.stream.destroy();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

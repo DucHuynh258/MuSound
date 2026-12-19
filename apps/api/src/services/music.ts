@@ -333,6 +333,8 @@ export class YouTubeMusicProvider implements MusicProvider {
       : url.trim();
 
     const stdout = await this.runYtDlp([
+      "--js-runtimes",
+      "node",
       "--dump-single-json",
       "--no-playlist",
       "--no-warnings",
@@ -481,6 +483,8 @@ export class YouTubeMusicProvider implements MusicProvider {
 
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
     const stdout = await this.runYtDlp([
+      "--js-runtimes",
+      "node",
       "-f",
       "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio",
       "--dump-single-json",
@@ -520,21 +524,37 @@ export class YouTubeMusicProvider implements MusicProvider {
   }
 
   async openStreamProxy(sourceId: string): Promise<MusicStreamResult> {
-    const direct = await this.getDirectStreamUrl(sourceId);
-    const controller = new AbortController();
+    let wasCached = this.directStreamCache.has(sourceId);
+    let direct = await this.getDirectStreamUrl(sourceId);
+    let controller = new AbortController();
 
-    let upstream: Response;
-    try {
-      upstream = await fetch(direct.url, {
-        headers: direct.httpHeaders,
-        signal: controller.signal,
-      });
-    } catch {
+    let upstream: Response | null = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        upstream = await fetch(direct.url, {
+          headers: direct.httpHeaders,
+          signal: controller.signal,
+        });
+      } catch {
+        upstream = null;
+      }
+
+      if (upstream && upstream.ok && upstream.body) {
+        break;
+      }
+
       this.directStreamCache.delete(sourceId);
+      if (attempt === 0 && wasCached) {
+        wasCached = false;
+        controller = new AbortController();
+        direct = await this.getDirectStreamUrl(sourceId);
+        continue;
+      }
+
       throw new StreamUnavailableError();
     }
 
-    if (!upstream.ok || !upstream.body) {
+    if (!upstream || !upstream.body) {
       this.directStreamCache.delete(sourceId);
       throw new StreamUnavailableError();
     }
@@ -578,6 +598,8 @@ export class YouTubeMusicProvider implements MusicProvider {
 
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
     const stdout = await this.runYtDlp([
+      "--js-runtimes",
+      "node",
       "-f",
       "bestaudio[ext=m4a]/bestaudio[abr<=160]/bestaudio",
       "--no-playlist",

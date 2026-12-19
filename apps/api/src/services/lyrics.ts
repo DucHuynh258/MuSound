@@ -52,6 +52,36 @@ const FEATURING_TAG_PATTERN =
 
 const TRAILING_FEATURING_PATTERN = /\s+(?:ft\.?|feat\.?|featuring)\s+.+$/i;
 
+const ARTIST_CHANNEL_SUFFIX_PATTERN =
+  /\s*(?:[-–—]\s*topic|official(?:\s+(?:channel|music))?|vevo)\s*$/i;
+
+const PIPE_NOISE_SEGMENT_PATTERN =
+  /^(?:official(?:\s+(?:music\s+)?(?:video|audio|mv|m\/v|lyric(?:s)?(?:\s+video)?|visualizer|live(?:\s+session)?|performance))?|m\/v|mv|music\s+video|lyric(?:s)?(?:\s+video)?|audio|video|visualizer|hd|4k|hq|full\s+(?:hd|audio|mv)|vietsub(?:\s*[\+\-\/&,]\s*engsub)?|engsub|karaoke|color\s+coded(?:\s+lyrics)?)$/i;
+
+function normalizeForComparison(value: string): string {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+function segmentMatchesArtist(segment: string, normalizedArtist: string): boolean {
+  if (!normalizedArtist) {
+    return false;
+  }
+  const normalizedSegment = normalizeForComparison(segment);
+  if (!normalizedSegment) {
+    return false;
+  }
+  return (
+    normalizedSegment === normalizedArtist ||
+    normalizedSegment.includes(normalizedArtist) ||
+    normalizedArtist.includes(normalizedSegment)
+  );
+}
+
 const UNKNOWN_ARTIST_VALUES = new Set([
   "",
   "nghệ sĩ chưa rõ",
@@ -65,21 +95,46 @@ function normalizeWhitespace(value: string): string {
 }
 
 export function cleanLyricsQuery(query: LyricsLookupQuery): LyricsLookupQuery {
-  let title = normalizeWhitespace(query.title);
-  let artist = normalizeWhitespace(query.artist.replace(/\s*-\s*Topic$/i, ""));
+  let artist = normalizeWhitespace(query.artist);
+  let previousArtist: string;
+  do {
+    previousArtist = artist;
+    artist = normalizeWhitespace(artist.replace(ARTIST_CHANNEL_SUFFIX_PATTERN, ""));
+  } while (artist !== previousArtist);
 
-  // Strip trailing pipe metadata such as "| Official MV" or "| Album".
-  title = title.split("|")[0] ?? title;
+  const artistMissing = UNKNOWN_ARTIST_VALUES.has(artist.toLowerCase());
+  const normalizedArtist = artistMissing ? "" : normalizeForComparison(artist);
 
-  // Repeatedly strip bracketed/parenthetical YouTube noise & featuring tags and trailing suffixes.
-  title = title.replace(YOUTUBE_NOISE_TAG_PATTERN, " ");
-  title = title.replace(FEATURING_TAG_PATTERN, " ");
-  title = title.replace(TRAILING_NOISE_SUFFIX_PATTERN, " ");
-  title = title.replace(TRAILING_FEATURING_PATTERN, " ");
-  title = normalizeWhitespace(title).replace(/^[-–—\s]+|[-–—\s]+$/g, "");
+  // Split by "|", clean noise/featuring tags per segment, and discard pure-noise segments.
+  const segments = normalizeWhitespace(query.title)
+    .split("|")
+    .map((segment) =>
+      normalizeWhitespace(
+        segment
+          .replace(YOUTUBE_NOISE_TAG_PATTERN, " ")
+          .replace(FEATURING_TAG_PATTERN, " ")
+          .replace(TRAILING_NOISE_SUFFIX_PATTERN, " ")
+          .replace(TRAILING_FEATURING_PATTERN, " ")
+      ).replace(/^[-–—\s]+|[-–—\s]+$/g, "")
+    )
+    .filter((segment) => segment.length > 0 && !PIPE_NOISE_SEGMENT_PATTERN.test(segment));
+
+  let title: string;
+  if (segments.length >= 2) {
+    const first = segments[0]!;
+    const second = segments[1]!;
+    if (segmentMatchesArtist(first, normalizedArtist)) {
+      title = second;
+    } else if (segmentMatchesArtist(second, normalizedArtist)) {
+      title = first;
+    } else {
+      title = first;
+    }
+  } else {
+    title = segments[0] ?? normalizeWhitespace(query.title);
+  }
 
   // Recover "Artist - Title" from YouTube titles (overrides channel name when present).
-  const artistMissing = UNKNOWN_ARTIST_VALUES.has(artist.toLowerCase());
   const dashSplit = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
   if (dashSplit?.[1] && dashSplit?.[2]) {
     artist = normalizeWhitespace(dashSplit[1]);

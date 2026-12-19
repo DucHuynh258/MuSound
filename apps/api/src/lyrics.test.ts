@@ -93,6 +93,26 @@ describe("cleanLyricsQuery", () => {
       artist: "Main Artist",
       durationSec: 205,
     });
+
+    expect(
+      cleanLyricsQuery({
+        title: "SƠN TÙNG M-TP | CHÚNG TA CỦA HIỆN TẠI | OFFICIAL MUSIC VIDEO",
+        artist: "Sơn Tùng M-TP Official",
+        durationSec: 891,
+      })
+    ).toEqual({
+      title: "CHÚNG TA CỦA HIỆN TẠI",
+      artist: "Sơn Tùng M-TP",
+      durationSec: 891,
+    });
+
+    expect(
+      cleanLyricsQuery({
+        title: "CHÚNG TA CỦA HIỆN TẠI | SƠN TÙNG M-TP | AUDIO",
+        artist: "NTM",
+        durationSec: 303,
+      }).title
+    ).toBe("CHÚNG TA CỦA HIỆN TẠI");
   });
 });
 
