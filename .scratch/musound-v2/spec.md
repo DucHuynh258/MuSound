@@ -1,6 +1,6 @@
 # Đặc tả Kỹ thuật: MuSound v2.0
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 
