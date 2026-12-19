@@ -7,6 +7,8 @@ export interface AudioFallbackDeps {
   activateIframeFallback: (reason?: string) => void;
   setPlaybackError: (message: string | null) => void;
   isOfflineMode?: boolean;
+  isOfflineSrc?: boolean;
+  fallbackToOnlineStream?: () => void;
 }
 
 const DEFAULT_FALLBACK_REASON =
@@ -32,6 +34,15 @@ export async function resolveAudioErrorFallback(
   }
 
   if (deps.isOfflineMode) {
+    deps.setPlaybackError(OFFLINE_AUDIO_ERROR);
+    return;
+  }
+
+  if (deps.isOfflineSrc) {
+    if (deps.fallbackToOnlineStream) {
+      deps.fallbackToOnlineStream();
+      return;
+    }
     deps.setPlaybackError(OFFLINE_AUDIO_ERROR);
     return;
   }

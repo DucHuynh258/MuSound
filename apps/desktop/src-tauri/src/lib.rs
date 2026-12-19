@@ -1,6 +1,7 @@
 mod local_library;
 mod offline_cache;
 mod tray;
+mod utils;
 
 use local_library::{
     add_folder_to_index, covers_dir_path, index_file_path, load_index, normalize_folder_path,

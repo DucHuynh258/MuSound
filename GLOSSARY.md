@@ -5,9 +5,10 @@ Tài liệu này thống nhất tên gọi các khái niệm cốt lõi trong m�
 ## Các khái niệm cốt lõi
 
 - **Track (`Track`)**: Một bản nhạc duy nhất trong hệ thống (lưu trong bảng `tracks`), bao gồm metadata (`title`, `artist`, `duration_sec`, `thumbnail_url`), thông tin nguồn (`AudioSource`), và trạng thái lưu trữ (`storage_key`, `cache_status`). Metadata và file đã cache được dùng chung giữa các người dùng để tránh tải trùng.
-- **Nguồn âm thanh (`AudioSource`)**: Nguồn gốc của một `Track`, thuộc một trong hai loại:
+- **Nguồn âm thanh (`AudioSource`)**: Nguồn gốc của một `Track`, gồm 2 loại lưu bền vững trên máy chủ (`tracks.source_type`) và 1 loại client-only trên `DesktopShell`:
   - `youtube`: bài hát trích xuất từ YouTube / YouTube Music qua `yt-dlp`.
   - `upload`: file âm thanh do người dùng tự tải lên (`.mp3`, `.m4a`, `.flac`, `.wav`).
+  - `local` (chỉ client-only trên `DesktopShell`, xem `LocalLibrary`): file âm thanh đọc trực tiếp từ ổ cứng người dùng, không lưu lên PostgreSQL.
 - **Bộ cung cấp lưu trữ (`StorageProvider`)**: Lớp trừu tượng lưu và cấp quyền truy cập file âm thanh / ảnh bìa, hỗ trợ 2 chế độ cấu hình qua biến môi trường:
   - `local`: lưu tạm trên ổ đĩa cục bộ (`.local-storage/`) khi phát triển offline.
   - `s3`: lưu trữ tương thích chuẩn S3 (`@aws-sdk/client-s3`), mặc định dùng **Backblaze B2** (Private Bucket + Presigned URL) và có thể chuyển sang **Cloudflare R2** bằng cấu hình `.env`.

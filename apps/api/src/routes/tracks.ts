@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 import {
   MAX_UPLOAD_SIZE_BYTES,
   STREAM_UNAVAILABLE,
-  type SearchCandidate,
   cacheTriggerResponseSchema,
   extractYouTubeVideoId,
   getAudioExtension,
@@ -18,8 +17,8 @@ import { type NextFunction, type Request, type Response, Router } from "express"
 import multer from "multer";
 import { z } from "zod";
 import { db } from "../db/index.js";
-import { type TrackRow, playHistory, trackLyrics, tracks } from "../db/schema.js";
-import { deriveTitleFromFilename, toPublicTrack } from "../lib/tracks.js";
+import { type TrackRow, likes, playHistory, trackLyrics, tracks } from "../db/schema.js";
+import { deriveTitleFromFilename, toPublicTrack, upsertYouTubeTracks } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
 import { type CacheManager, createCacheManager } from "../services/cacheManager.js";
 import { recordPlayHistory, shouldRecordStreamHistory } from "../services/history.js";
@@ -73,72 +72,6 @@ function parseExcludeTrackIds(raw: unknown): string[] {
   return ids;
 }
 
-async function upsertRelatedCandidates(
-  candidates: SearchCandidate[],
-  seedSourceId: string
-): Promise<TrackRow[]> {
-  if (!db) {
-    return [];
-  }
-  const seen = new Set<string>([seedSourceId]);
-  const uniqueCandidates: SearchCandidate[] = [];
-  for (const candidate of candidates) {
-    const sourceId = candidate.sourceId.trim();
-    if (!sourceId || seen.has(sourceId)) {
-      continue;
-    }
-    seen.add(sourceId);
-    uniqueCandidates.push({ ...candidate, sourceId });
-  }
-  if (uniqueCandidates.length === 0) {
-    return [];
-  }
-
-  const upserted = await db
-    .insert(tracks)
-    .values(
-      uniqueCandidates.map((candidate) => ({
-        sourceType: "youtube" as const,
-        sourceId: candidate.sourceId,
-        title: candidate.title,
-        artist: candidate.artist,
-        durationSec: candidate.durationSec,
-        thumbnailUrl: candidate.thumbnailUrl,
-        storageKey: null,
-        mimeType: null,
-        fileSizeBytes: null,
-        cacheStatus: "none" as const,
-        uploadedBy: null,
-      }))
-    )
-    .onConflictDoUpdate({
-      target: tracks.sourceId,
-      set: {
-        title: sql`excluded.title`,
-        artist: sql`excluded.artist`,
-        durationSec: sql`excluded.duration_sec`,
-        thumbnailUrl: sql`excluded.thumbnail_url`,
-      },
-    })
-    .returning();
-
-  const bySourceId = new Map<string, TrackRow>();
-  for (const row of upserted) {
-    if (row.sourceId) {
-      bySourceId.set(row.sourceId, row);
-    }
-  }
-
-  const ordered: TrackRow[] = [];
-  for (const candidate of uniqueCandidates) {
-    const row = bySourceId.get(candidate.sourceId);
-    if (row) {
-      ordered.push(row);
-    }
-  }
-  return ordered;
-}
-
 async function queryFallbackRelatedTracks(
   seedTrack: TrackRow,
   userId: string,
@@ -185,7 +118,41 @@ async function queryFallbackRelatedTracks(
     appendUnique(sameArtistRows);
   }
 
-  // 2. User's recent play history
+  // 2. User's Library tracks (liked tracks, then user's uploads)
+  if (picked.length < needed) {
+    const likedRows = await db
+      .select({ track: tracks })
+      .from(likes)
+      .innerJoin(tracks, eq(likes.trackId, tracks.id))
+      .where(
+        and(
+          eq(likes.userId, userId),
+          visibleToUser,
+          notInArray(tracks.id, Array.from(excludeIds))
+        )
+      )
+      .orderBy(desc(likes.createdAt))
+      .limit(needed - picked.length);
+    appendUnique(likedRows.map((entry) => entry.track));
+  }
+
+  if (picked.length < needed) {
+    const uploadedRows = await db
+      .select()
+      .from(tracks)
+      .where(
+        and(
+          eq(tracks.sourceType, "upload"),
+          eq(tracks.uploadedBy, userId),
+          notInArray(tracks.id, Array.from(excludeIds))
+        )
+      )
+      .orderBy(desc(tracks.createdAt))
+      .limit(needed - picked.length);
+    appendUnique(uploadedRows);
+  }
+
+  // 3. User's recent play history
   if (picked.length < needed) {
     const historyRows = await db
       .select({ track: tracks })
@@ -204,7 +171,7 @@ async function queryFallbackRelatedTracks(
     appendUnique(historyRows.map((entry) => entry.track));
   }
 
-  // 3. Recently cached tracks visible to user
+  // 4. Recently cached tracks visible to user
   if (picked.length < needed) {
     const cachedRows = await db
       .select()
@@ -718,7 +685,10 @@ export function createTracksRouter(
       try {
         const providerLimit = Math.min(MAX_RELATED_LIMIT, limit + excludeIds.size);
         const candidates = await musicProvider.getRelated(seedTrack.sourceId, providerLimit);
-        const upsertedRows = await upsertRelatedCandidates(candidates, seedTrack.sourceId);
+        const upsertedRows = await upsertYouTubeTracks(
+          db,
+          candidates.filter((candidate) => candidate.sourceId.trim() !== seedTrack.sourceId)
+        );
         for (const row of upsertedRows) {
           if (selectedTracks.length >= limit) {
             break;

@@ -406,9 +406,8 @@ export class YouTubeMusicProvider implements MusicProvider {
     }
 
     const truncated =
-      rawEntries.length > safeLimit ||
       validEntries.length > safeLimit ||
-      (playlistCount !== null && playlistCount > safeLimit);
+      (playlistCount !== null && playlistCount > rawEntries.length);
 
     const title =
       typeof parsed.title === "string" && parsed.title.trim()

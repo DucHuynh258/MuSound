@@ -20,6 +20,17 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+function isScrollIntentKey(key: string): boolean {
+  return (
+    key === "ArrowUp" ||
+    key === "ArrowDown" ||
+    key === "PageUp" ||
+    key === "PageDown" ||
+    key === "Home" ||
+    key === "End"
+  );
+}
+
 export function LyricsContent({ variant, active = true }: LyricsContentProps) {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const currentTime = usePlayerStore((state) => state.currentTime);
@@ -36,8 +47,6 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const pauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const programmaticScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isProgrammaticScrollRef = useRef(false);
   const [autoScrollPaused, setAutoScrollPaused] = useState(false);
 
   const scrollToActiveLine = useCallback((index: number, behavior?: ScrollBehavior) => {
@@ -51,24 +60,13 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
     const targetTop =
       lineEl.offsetTop - container.clientHeight / 2 + lineEl.clientHeight / 2;
 
-    isProgrammaticScrollRef.current = true;
-    if (programmaticScrollTimerRef.current) {
-      clearTimeout(programmaticScrollTimerRef.current);
-    }
     container.scrollTo({
       top: Math.max(0, targetTop),
       behavior: scrollBehavior,
     });
-    programmaticScrollTimerRef.current = setTimeout(() => {
-      isProgrammaticScrollRef.current = false;
-      programmaticScrollTimerRef.current = null;
-    }, scrollBehavior === "smooth" ? 600 : 80);
   }, []);
 
   const pauseAutoScroll = useCallback(() => {
-    if (isProgrammaticScrollRef.current) {
-      return;
-    }
     setAutoScrollPaused(true);
     if (pauseTimerRef.current) {
       clearTimeout(pauseTimerRef.current);
@@ -94,9 +92,6 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
     return () => {
       if (pauseTimerRef.current) {
         clearTimeout(pauseTimerRef.current);
-      }
-      if (programmaticScrollTimerRef.current) {
-        clearTimeout(programmaticScrollTimerRef.current);
       }
     };
   }, []);
@@ -244,7 +239,11 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
         onWheel={pauseAutoScroll}
         onTouchMove={pauseAutoScroll}
         onPointerDown={pauseAutoScroll}
-        onScroll={pauseAutoScroll}
+        onKeyDown={(event) => {
+          if (isScrollIntentKey(event.key)) {
+            pauseAutoScroll();
+          }
+        }}
         aria-label="Lời bài hát đồng bộ"
         className={`min-h-0 flex-1 overflow-y-auto ${paddingClass} space-y-1.5`}
       >
@@ -267,7 +266,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
                   }
                   setAutoScrollPaused(false);
                 }}
-                className={`block w-full rounded-xl px-3 py-2 text-left transition-all hover:bg-[var(--fill-subtle)] ${
+                className={`block w-full rounded-xl px-3 py-2 text-left transition-all motion-reduce:transition-none hover:bg-[var(--fill-subtle)] ${
                   variant === "mobile" ? "min-h-[44px]" : "min-h-[36px]"
                 } ${
                   isActive

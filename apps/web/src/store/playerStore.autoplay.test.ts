@@ -248,4 +248,61 @@ describe("playerStore Autoplay / Up Next seam", () => {
     expect(usePlayerStore.getState().currentTrack?.id).toBe(trackB.id);
     expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackB.id]);
   });
+
+  it("excludes recently played non-local tracks (bounded to last 50) from Autoplay requests and clears them on reset", async () => {
+    const fetchRelatedTracks = vi.fn(
+      async (
+        seedId: string,
+        _options?: { exclude?: string[]; limit?: number }
+      ): Promise<RelatedTracksResponse> => ({
+        seedTrackId: seedId,
+        source: "youtube_radio",
+        tracks: [],
+      })
+    );
+    setPlayerAutoplayClient({ fetchRelatedTracks });
+
+    const tracks52 = Array.from({ length: 52 }, (_, idx) =>
+      makeTrack(
+        `00000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
+        `Track ${idx + 1}`
+      )
+    );
+    const localTrack = {
+      ...makeTrack("local-abc123", "Local Song"),
+      sourceType: "local" as const,
+      sourceId: null,
+      localPath: "C:\\Music\\song.mp3",
+      folderPath: "C:\\Music",
+      coverPath: null,
+    };
+
+    for (const track of tracks52) {
+      usePlayerStore.getState().playTrack(track);
+    }
+    // Local track must never be included in exclude
+    usePlayerStore.getState().playTrack(localTrack);
+    // Replace queue with only the last track (tracks52[51])
+    usePlayerStore.getState().playNow(tracks52[51]!, [tracks52[51]!]);
+    usePlayerStore.getState().handleTrackEnded();
+
+    expect(fetchRelatedTracks).toHaveBeenCalledTimes(1);
+    const calledExclude = fetchRelatedTracks.mock.calls[0]?.[1]?.exclude ?? [];
+    expect(calledExclude).toHaveLength(50);
+    expect(calledExclude).not.toContain(localTrack.id);
+    expect(calledExclude).not.toContain(tracks52[0]!.id);
+    expect(calledExclude).not.toContain(tracks52[1]!.id);
+    expect(calledExclude).toContain(tracks52[2]!.id);
+    expect(calledExclude).toContain(tracks52[51]!.id);
+
+    // reset() clears recently played history
+    fetchRelatedTracks.mockClear();
+    usePlayerStore.getState().reset();
+    usePlayerStore.getState().playNow(trackA, [trackA]);
+    usePlayerStore.getState().handleTrackEnded();
+    expect(fetchRelatedTracks).toHaveBeenCalledWith(trackA.id, {
+      exclude: [trackA.id],
+      limit: 10,
+    });
+  });
 });

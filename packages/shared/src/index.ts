@@ -190,11 +190,7 @@ const YOUTUBE_HOSTS = new Set([
   "www.youtube-nocookie.com",
 ]);
 
-/**
- * Extracts a normalized YouTube video ID from common YouTube / YouTube Music URLs,
- * or returns null when the input is not a single-video YouTube URL.
- */
-export function extractYouTubeVideoId(rawUrl: string): string | null {
+function parseYouTubeUrl(rawUrl: string): URL | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     return null;
@@ -216,6 +212,20 @@ export function extractYouTubeVideoId(rawUrl: string): string | null {
     return null;
   }
 
+  return parsed;
+}
+
+/**
+ * Extracts a normalized YouTube video ID from common YouTube / YouTube Music URLs,
+ * or returns null when the input is not a single-video YouTube URL.
+ */
+export function extractYouTubeVideoId(rawUrl: string): string | null {
+  const parsed = parseYouTubeUrl(rawUrl);
+  if (!parsed) {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase();
   if (host === "youtu.be" || host === "www.youtu.be") {
     const segment = parsed.pathname.split("/").filter(Boolean)[0] ?? "";
     return YOUTUBE_VIDEO_ID_PATTERN.test(segment) ? segment : null;
@@ -251,24 +261,8 @@ export type ResolveYouTubeInput = z.infer<typeof resolveYouTubeInputSchema>;
  * YouTube / YouTube Music URLs, or returns null when absent or invalid.
  */
 export function extractYouTubePlaylistId(rawUrl: string): string | null {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return null;
-  }
-
-  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-    return null;
-  }
-
-  const host = parsed.hostname.toLowerCase();
-  if (!YOUTUBE_HOSTS.has(host)) {
+  const parsed = parseYouTubeUrl(rawUrl);
+  if (!parsed) {
     return null;
   }
 

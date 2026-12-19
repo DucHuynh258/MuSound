@@ -21,7 +21,6 @@ interface AuthState {
   hydrated: boolean;
   isOfflineMode: boolean;
   hydrate: () => Promise<void>;
-  enterOfflineMode: () => void;
   retryOnline: () => Promise<void>;
   login: (input: LoginInput) => Promise<User>;
   register: (input: RegisterInput) => Promise<User>;
@@ -105,18 +104,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     })();
 
     return inFlightHydration;
-  },
-
-  enterOfflineMode: () => {
-    if (!desktopBridge.isDesktop()) {
-      return;
-    }
-    set({
-      user: null,
-      status: "offline",
-      hydrated: true,
-      isOfflineMode: true,
-    });
   },
 
   retryOnline: async () => {
