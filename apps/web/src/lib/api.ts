@@ -17,6 +17,7 @@ import type {
   PlaylistsListResponse,
   RecordHistoryResponse,
   RegisterInput,
+  RelatedTracksResponse,
   SearchResponse,
   ToggleLikeResponse,
   Track,
@@ -134,6 +135,27 @@ export async function fetchTrack(trackId: string): Promise<Track> {
     method: "GET",
   });
   return res.track;
+}
+
+export async function fetchRelatedTracks(
+  trackId: string,
+  options?: { exclude?: string[]; limit?: number }
+): Promise<RelatedTracksResponse> {
+  const params = new URLSearchParams();
+  if (options?.exclude && options.exclude.length > 0) {
+    params.set("exclude", options.exclude.join(","));
+  }
+  if (typeof options?.limit === "number" && Number.isFinite(options.limit)) {
+    params.set("limit", String(Math.max(1, Math.floor(options.limit))));
+  }
+  const query = params.toString();
+  const suffix = query ? `?${query}` : "";
+  return apiFetch<RelatedTracksResponse>(
+    `/api/tracks/${encodeURIComponent(trackId)}/related${suffix}`,
+    {
+      method: "GET",
+    }
+  );
 }
 
 export async function triggerTrackCache(trackId: string): Promise<CacheTriggerResponse> {

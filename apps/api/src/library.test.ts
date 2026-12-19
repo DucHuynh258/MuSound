@@ -92,6 +92,10 @@ class FakeLibraryMusicProvider implements MusicProvider {
     return [];
   }
 
+  async getRelated() {
+    return [];
+  }
+
   async resolveUrl(url: string) {
     const idMatch = url.match(/(?:v=|youtu\.be\/)([A-Za-z0-9_-]+)/);
     const sourceId = idMatch?.[1] ?? "yt-lib-default";

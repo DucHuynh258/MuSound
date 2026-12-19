@@ -1,6 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronUp, ListMusic, Play, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, ListMusic, Loader2, Play, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { formatDuration } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
@@ -20,6 +20,9 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
   const removeFromQueue = usePlayerStore((state) => state.removeFromQueue);
   const reorderQueue = usePlayerStore((state) => state.reorderQueue);
   const clearQueue = usePlayerStore((state) => state.clearQueue);
+  const autoplayEnabled = usePlayerStore((state) => state.autoplayEnabled);
+  const isFetchingAutoplay = usePlayerStore((state) => state.isFetchingAutoplay);
+  const toggleAutoplay = usePlayerStore((state) => state.toggleAutoplay);
 
   const [confirmingClear, setConfirmingClear] = useState(false);
   const [dragFromIndex, setDragFromIndex] = useState<number | null>(null);
@@ -30,16 +33,65 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
       : "h-8 w-8 min-h-[28px] min-w-[28px]";
   const actionBtnMinH = variant === "mobile" ? "min-h-[44px]" : "min-h-[32px]";
 
+  const autoplayControl = (
+    <div
+      className={`flex items-center justify-between gap-3 border-t border-[var(--separator)] px-4 py-2.5 ${
+        variant === "mobile" ? "min-h-[52px]" : "min-h-[44px]"
+      }`}
+    >
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-[13px] font-medium text-[var(--label)]">
+          Tự động phát tiếp (Autoplay)
+        </p>
+        {isFetchingAutoplay ? (
+          <p
+            role="status"
+            aria-live="polite"
+            className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--label-2)]"
+          >
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            <span>Đang tải gợi ý...</span>
+          </p>
+        ) : null}
+      </div>
+
+      <button
+        type="button"
+        role="switch"
+        aria-checked={autoplayEnabled}
+        aria-label="Tự động phát tiếp (Autoplay)"
+        onClick={toggleAutoplay}
+        className={`relative inline-flex shrink-0 items-center rounded-full p-0.5 transition-colors ${
+          variant === "mobile" ? "h-7 w-12" : "h-6 w-11"
+        }`}
+        style={{
+          backgroundColor: autoplayEnabled ? "var(--accent-fill)" : "var(--fill-subtle)",
+          boxShadow: autoplayEnabled ? undefined : "inset 0 0 0 1px var(--separator)",
+        }}
+      >
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none inline-block rounded-full bg-white shadow-sm transition-transform ${
+            variant === "mobile" ? "h-6 w-6" : "h-5 w-5"
+          } ${autoplayEnabled ? "translate-x-5" : "translate-x-0"}`}
+        />
+      </button>
+    </div>
+  );
+
   if (queue.length === 0) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center px-5 py-10 text-center">
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--fill-subtle)] text-[var(--label-2)]">
-          <ListMusic className="h-6 w-6" aria-hidden="true" />
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex flex-1 flex-col items-center justify-center px-5 py-10 text-center">
+          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--fill-subtle)] text-[var(--label-2)]">
+            <ListMusic className="h-6 w-6" aria-hidden="true" />
+          </div>
+          <p className="mt-3 text-[15px] font-semibold text-[var(--label)]">Hàng đợi đang trống</p>
+          <p className="mt-1 max-w-xs text-[13px] text-[var(--label-2)]">
+            Chọn một bài hát hoặc nhấn nút thêm vào hàng đợi từ danh sách nhạc để sắp xếp phiên nghe.
+          </p>
         </div>
-        <p className="mt-3 text-[15px] font-semibold text-[var(--label)]">Hàng đợi đang trống</p>
-        <p className="mt-1 max-w-xs text-[13px] text-[var(--label-2)]">
-          Chọn một bài hát hoặc nhấn nút thêm vào hàng đợi từ danh sách nhạc để sắp xếp phiên nghe.
-        </p>
+        {autoplayControl}
       </div>
     );
   }
@@ -183,6 +235,7 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
           );
         })}
       </ul>
+      {autoplayControl}
     </div>
   );
 }

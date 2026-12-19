@@ -150,4 +150,49 @@ describe("YouTubeMusicProvider direct stream LRU cache & lightweight download fo
     );
     expect(capturedArgs).toHaveLength(2);
   });
+
+  it("fetches related YouTube Mix/Radio tracks via list=RD<sourceId>, excludes seed, respects limit, and caches with TTL", async () => {
+    const calls: string[][] = [];
+    let shouldFail = false;
+    const provider = new YouTubeMusicProvider({
+      relatedCacheTtlMs: 60,
+      runYtDlp: async (args) => {
+        calls.push(args);
+        if (shouldFail) {
+          throw new Error("yt-dlp radio unavailable");
+        }
+        const entries = [
+          { id: "seed123", title: "Seed Song", channel: "Artist A", duration: 200 },
+          { id: "rel-1", title: "Related 1", channel: "Artist A", duration: 185 },
+          { id: "rel-1", title: "Related 1 Dup", channel: "Artist A", duration: 185 },
+          { id: "rel-2", title: "Related 2", uploader: "Artist B", duration: 210 },
+          { id: "rel-3", title: "Related 3", artist: "Artist C", duration: 240 },
+        ];
+        return entries.map((entry) => JSON.stringify(entry)).join("\n");
+      },
+    });
+
+    const first = await provider.getRelated("seed123", 2);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("--flat-playlist");
+    expect(calls[0]?.[calls[0].length - 1]).toContain("list=RDseed123");
+    expect(first.map((c) => c.sourceId)).toEqual(["rel-1", "rel-2"]);
+
+    // Second call with higher limit hits the LRU cache without re-running yt-dlp
+    const cached = await provider.getRelated("seed123", 5);
+    expect(calls).toHaveLength(1);
+    expect(cached.map((c) => c.sourceId)).toEqual(["rel-1", "rel-2", "rel-3"]);
+
+    // Wait for TTL expiry; failure propagates without caching
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    shouldFail = true;
+    await expect(provider.getRelated("seed123", 2)).rejects.toThrow();
+    expect(calls).toHaveLength(2);
+
+    // Next attempt retries after failure and succeeds
+    shouldFail = false;
+    const refreshed = await provider.getRelated("seed123", 2);
+    expect(calls).toHaveLength(3);
+    expect(refreshed.map((c) => c.sourceId)).toEqual(["rel-1", "rel-2"]);
+  });
 });

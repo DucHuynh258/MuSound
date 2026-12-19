@@ -16,6 +16,10 @@ import type { Env } from "../lib/env.js";
 
 const DIRECT_STREAM_CACHE_MAX_ITEMS = 200;
 const DIRECT_STREAM_CACHE_TTL_MS = 15 * 60 * 1000;
+const RELATED_CACHE_MAX_ITEMS = 200;
+const RELATED_CACHE_TTL_MS = 30 * 60 * 1000;
+const RELATED_FETCH_COUNT = 25;
+const DEFAULT_RELATED_LIMIT = 10;
 
 const execFileAsync = promisify(execFile);
 
@@ -60,6 +64,7 @@ export interface MusicProvider {
   search(query: string): Promise<SearchCandidate[]>;
   resolveUrl(url: string): Promise<SearchCandidate>;
   resolvePlaylist(url: string, maxItems?: number): Promise<ResolvedPlaylist>;
+  getRelated(sourceId: string, limit?: number): Promise<SearchCandidate[]>;
   getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo>;
   openStreamProxy(sourceId: string): Promise<MusicStreamResult>;
   downloadLightweightAudio(sourceId: string, targetPath: string): Promise<DownloadedAudioResult>;
@@ -245,11 +250,13 @@ export class YouTubeMusicProvider implements MusicProvider {
   private readonly timeoutMs: number;
   private readonly customRunYtDlp?: (args: string[]) => Promise<string>;
   private readonly directStreamCache: LRUCache<string, DirectStreamInfo>;
+  private readonly relatedCache: LRUCache<string, SearchCandidate[]>;
 
   constructor(options?: {
     ytdlpPath?: string;
     timeoutMs?: number;
     streamCacheTtlMs?: number;
+    relatedCacheTtlMs?: number;
     runYtDlp?: (args: string[]) => Promise<string>;
   }) {
     this.ytdlpPath = options?.ytdlpPath?.trim() || "yt-dlp";
@@ -258,6 +265,10 @@ export class YouTubeMusicProvider implements MusicProvider {
     this.directStreamCache = new LRUCache<string, DirectStreamInfo>({
       max: DIRECT_STREAM_CACHE_MAX_ITEMS,
       ttl: options?.streamCacheTtlMs ?? DIRECT_STREAM_CACHE_TTL_MS,
+    });
+    this.relatedCache = new LRUCache<string, SearchCandidate[]>({
+      max: RELATED_CACHE_MAX_ITEMS,
+      ttl: options?.relatedCacheTtlMs ?? RELATED_CACHE_TTL_MS,
     });
   }
 
@@ -415,6 +426,52 @@ export class YouTubeMusicProvider implements MusicProvider {
       entries: validEntries.slice(0, safeLimit),
       truncated,
     };
+  }
+
+  async getRelated(sourceId: string, limit = DEFAULT_RELATED_LIMIT): Promise<SearchCandidate[]> {
+    const normalizedId = sourceId.trim();
+    if (!normalizedId) {
+      return [];
+    }
+
+    const safeLimit = Math.max(1, Math.min(RELATED_FETCH_COUNT, Math.floor(limit) || DEFAULT_RELATED_LIMIT));
+    const cached = this.relatedCache.get(normalizedId);
+    if (cached) {
+      return cached.slice(0, safeLimit);
+    }
+
+    const radioUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(normalizedId)}&list=RD${encodeURIComponent(normalizedId)}`;
+    const stdout = await this.runYtDlp([
+      "--dump-json",
+      "--flat-playlist",
+      "--playlist-end",
+      String(RELATED_FETCH_COUNT),
+      "--no-warnings",
+      "--skip-download",
+      radioUrl,
+    ]);
+
+    const seen = new Set<string>([normalizedId]);
+    const candidates: SearchCandidate[] = [];
+    for (const line of stdout.split(/\r?\n/)) {
+      const trimmedLine = line.trim();
+      if (!trimmedLine) {
+        continue;
+      }
+      try {
+        const parsed = JSON.parse(trimmedLine) as YtDlpRawEntry;
+        const normalized = normalizeYtDlpCandidate(parsed);
+        if (normalized && !seen.has(normalized.sourceId)) {
+          seen.add(normalized.sourceId);
+          candidates.push(normalized);
+        }
+      } catch {
+        // Ignore non-JSON diagnostic lines
+      }
+    }
+
+    this.relatedCache.set(normalizedId, candidates);
+    return candidates.slice(0, safeLimit);
   }
 
   async getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
