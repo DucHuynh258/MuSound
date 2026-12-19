@@ -2,6 +2,7 @@
 
 import {
   Disc3,
+  Download,
   HardDrive,
   Heart,
   Home,
@@ -9,12 +10,14 @@ import {
   ListMusic,
   LogOut,
   Plus,
+  RefreshCw,
   Search,
   User as UserIcon,
+  WifiOff,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type CSSProperties, useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { desktopBridge } from "../lib/desktopBridge";
@@ -22,6 +25,7 @@ import { useAuthStore } from "../store/authStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { useLocalLibraryStore } from "../store/localLibraryStore";
 import { useLyricsStore } from "../store/lyricsStore";
+import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { useSearchStore } from "../store/searchStore";
@@ -61,7 +65,7 @@ const libraryNav: {
 
 export function AppShell() {
   const router = useRouter();
-  const { user, status, hydrated, hydrate, logout } = useAuthStore();
+  const { user, status, hydrated, isOfflineMode, hydrate, retryOnline, logout } = useAuthStore();
   const { loadTracks, reset: resetTracks } = useTracksStore();
   const playlists = usePlaylistsStore((state) => state.playlists);
   const selectedPlaylistId = usePlaylistsStore((state) => state.selectedPlaylistId);
@@ -70,6 +74,8 @@ export function AppShell() {
   const resetPlaylists = usePlaylistsStore((state) => state.reset);
   const { loadLikes, loadHistory, reset: resetLibrary } = useLibraryStore();
   const loadLocalLibrary = useLocalLibraryStore((state) => state.loadLibrary);
+  const loadOfflineCache = useOfflineStore((state) => state.loadOfflineCache);
+  const subscribeDownloadProgress = useOfflineStore((state) => state.subscribeDownloadProgress);
   const resetLyrics = useLyricsStore((state) => state.reset);
   const resetPlayer = usePlayerStore((state) => state.reset);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
@@ -80,10 +86,15 @@ export function AppShell() {
   const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
   const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const offlineInitializedRef = useRef(false);
   const ambientTint = useTrackAmbientTint(currentTrack, "tint");
 
   usePlayerShortcuts({
-    onRequestSearchTab: () => setActiveTab("search"),
+    onRequestSearchTab: () => {
+      if (!isOfflineMode) {
+        setActiveTab("search");
+      }
+    },
   });
 
   useEffect(() => {
@@ -93,10 +104,38 @@ export function AppShell() {
   useEffect(() => {
     const desktop = desktopBridge.isDesktop();
     setIsDesktop(desktop);
-    if (desktop) {
-      void loadLocalLibrary();
+    if (!desktop) {
+      return;
     }
-  }, [loadLocalLibrary]);
+    void loadLocalLibrary();
+    void loadOfflineCache();
+
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void subscribeDownloadProgress().then((fn) => {
+      if (disposed) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, [loadLocalLibrary, loadOfflineCache, subscribeDownloadProgress]);
+
+  useEffect(() => {
+    if (isOfflineMode && !user && !offlineInitializedRef.current) {
+      offlineInitializedRef.current = true;
+      setSelectedPlaylistId(null);
+      setActiveTab("library");
+      setLibrarySection("offline");
+    } else if (!isOfflineMode) {
+      offlineInitializedRef.current = false;
+    }
+  }, [isOfflineMode, user, setSelectedPlaylistId]);
 
   useEffect(() => {
     if (!desktopBridge.isDesktop()) {
@@ -138,10 +177,10 @@ export function AppShell() {
   }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, isPlaying]);
 
   useEffect(() => {
-    if (hydrated && status === "unauthenticated") {
+    if (hydrated && status === "unauthenticated" && !isOfflineMode) {
       router.replace("/login");
     }
-  }, [hydrated, status, router]);
+  }, [hydrated, status, isOfflineMode, router]);
 
   useEffect(() => {
     if (hydrated && status === "authenticated" && user) {
@@ -184,7 +223,7 @@ export function AppShell() {
     );
   }
 
-  if (!user) {
+  if (!user && !isOfflineMode) {
     return (
       <main className="flex min-h-dvh items-center justify-center bg-[var(--bg-grouped)] px-4">
         <div className="w-full max-w-sm rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-6 text-center">
@@ -204,7 +243,9 @@ export function AppShell() {
     );
   }
 
-  const initial = user.displayName.trim().charAt(0).toUpperCase() || "U";
+  const displayName = user?.displayName ?? "Chế độ Offline";
+  const initial = user ? user.displayName.trim().charAt(0).toUpperCase() || "U" : "O";
+  const offlineActive = isOfflineMode && !user;
 
   return (
     <div className="flex min-h-dvh flex-col min-[900px]:flex-row">
@@ -282,46 +323,88 @@ export function AppShell() {
               );
             })}
             {isDesktop ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedPlaylistId(null);
-                  setActiveTab("library");
-                  setLibrarySection("local");
-                }}
-                aria-current={
-                  activeTab === "library" && !selectedPlaylistId && librarySection === "local"
-                    ? "page"
-                    : undefined
-                }
-                className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
-                style={{
-                  backgroundColor:
-                    activeTab === "library" && !selectedPlaylistId && librarySection === "local"
-                      ? "var(--fill-subtle)"
-                      : "transparent",
-                  color:
-                    activeTab === "library" && !selectedPlaylistId && librarySection === "local"
-                      ? "var(--accent-text)"
-                      : "var(--label)",
-                  fontWeight:
-                    activeTab === "library" && !selectedPlaylistId && librarySection === "local"
-                      ? 600
-                      : 500,
-                }}
-              >
-                <HardDrive
-                  className="h-4 w-4 shrink-0"
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedPlaylistId(null);
+                    setActiveTab("library");
+                    setLibrarySection("offline");
+                  }}
+                  aria-current={
+                    activeTab === "library" && !selectedPlaylistId && librarySection === "offline"
+                      ? "page"
+                      : undefined
+                  }
+                  className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
                   style={{
+                    backgroundColor:
+                      activeTab === "library" && !selectedPlaylistId && librarySection === "offline"
+                        ? "var(--fill-subtle)"
+                        : "transparent",
+                    color:
+                      activeTab === "library" && !selectedPlaylistId && librarySection === "offline"
+                        ? "var(--accent-text)"
+                        : "var(--label)",
+                    fontWeight:
+                      activeTab === "library" && !selectedPlaylistId && librarySection === "offline"
+                        ? 600
+                        : 500,
+                  }}
+                >
+                  <Download
+                    className="h-4 w-4 shrink-0"
+                    style={{
+                      color:
+                        activeTab === "library" && !selectedPlaylistId && librarySection === "offline"
+                          ? "var(--accent-text)"
+                          : "var(--label-2)",
+                    }}
+                    aria-hidden="true"
+                  />
+                  <span>Đã tải về (Offline)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedPlaylistId(null);
+                    setActiveTab("library");
+                    setLibrarySection("local");
+                  }}
+                  aria-current={
+                    activeTab === "library" && !selectedPlaylistId && librarySection === "local"
+                      ? "page"
+                      : undefined
+                  }
+                  className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
+                  style={{
+                    backgroundColor:
+                      activeTab === "library" && !selectedPlaylistId && librarySection === "local"
+                        ? "var(--fill-subtle)"
+                        : "transparent",
                     color:
                       activeTab === "library" && !selectedPlaylistId && librarySection === "local"
                         ? "var(--accent-text)"
-                        : "var(--label-2)",
+                        : "var(--label)",
+                    fontWeight:
+                      activeTab === "library" && !selectedPlaylistId && librarySection === "local"
+                        ? 600
+                        : 500,
                   }}
-                  aria-hidden="true"
-                />
-                <span>Nhạc trên máy</span>
-              </button>
+                >
+                  <HardDrive
+                    className="h-4 w-4 shrink-0"
+                    style={{
+                      color:
+                        activeTab === "library" && !selectedPlaylistId && librarySection === "local"
+                          ? "var(--accent-text)"
+                          : "var(--label-2)",
+                    }}
+                    aria-hidden="true"
+                  />
+                  <span>Nhạc trên máy</span>
+                </button>
+              </>
             ) : null}
           </div>
 
@@ -412,25 +495,38 @@ export function AppShell() {
               aria-hidden="true"
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill-subtle)] text-[13px] font-semibold text-[var(--label)]"
             >
-              {initial}
+              {user ? initial : <WifiOff className="h-4 w-4 text-[var(--accent-text)]" />}
             </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-[14px] font-semibold text-[var(--label)]">
-                {user.displayName}
+                {displayName}
               </p>
-              <p className="truncate text-[12px] text-[var(--label-2)]">{user.email}</p>
+              <p className="truncate text-[12px] text-[var(--label-2)]">
+                {user ? user.email : "Không kết nối máy chủ"}
+              </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            disabled={loggingOut}
-            className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--fill-subtle)] disabled:opacity-60"
-          >
-            <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{loggingOut ? "Đang đăng xuất..." : "Đăng xuất"}</span>
-          </button>
+          {user ? (
+            <button
+              type="button"
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--fill-subtle)] disabled:opacity-60"
+            >
+              <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{loggingOut ? "Đang đăng xuất..." : "Đăng xuất"}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void retryOnline()}
+              className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--fill-subtle)]"
+            >
+              <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>Thử kết nối lại</span>
+            </button>
+          )}
         </div>
       </aside>
 
@@ -447,7 +543,53 @@ export function AppShell() {
             : undefined
         }
       >
-        {activeTab === "account" ? (
+        {offlineActive ? (
+          <div
+            role="status"
+            className="mb-5 flex flex-col justify-between gap-3 rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] px-4 py-3.5 sm:flex-row sm:items-center"
+          >
+            <div className="flex items-start gap-2.5">
+              <WifiOff className="mt-0.5 h-4 w-4 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
+              <div>
+                <p className="text-[14px] font-semibold text-[var(--label)]">
+                  Đang ở chế độ Nghe Offline
+                </p>
+                <p className="text-[13px] text-[var(--label-2)]">
+                  Không thể kết nối đến máy chủ API. Bạn vẫn có thể phát các bài đã tải về và thư
+                  viện nhạc trên máy.
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void retryOnline()}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-3.5 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85"
+              >
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Thử kết nối lại</span>
+              </button>
+              <Link
+                href="/login"
+                className="inline-flex min-h-[36px] items-center rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[13px] font-medium text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)]"
+              >
+                Đăng nhập
+              </Link>
+            </div>
+          </div>
+        ) : null}
+
+        {offlineActive ? (
+          <LibraryView
+            displayName={displayName}
+            section={librarySection === "local" ? "local" : "offline"}
+            onSectionChange={setLibrarySection}
+            onSelectPlaylist={(id) => setSelectedPlaylistId(id)}
+            onExploreSearch={() => setActiveTab("search")}
+            isDesktop={isDesktop}
+            isOfflineMode
+          />
+        ) : activeTab === "account" && user ? (
           <section aria-label="Tài khoản cá nhân" className="mx-auto max-w-xl space-y-5">
             <header>
               <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">
@@ -504,7 +646,7 @@ export function AppShell() {
             />
           ) : (
             <LibraryView
-              displayName={user.displayName}
+              displayName={displayName}
               section={librarySection}
               onSectionChange={setLibrarySection}
               onSelectPlaylist={(id) => setSelectedPlaylistId(id)}
@@ -520,7 +662,7 @@ export function AppShell() {
                   Trang chủ
                 </h1>
                 <p className="mt-1 text-[14px] text-[var(--label-2)]">
-                  Xin chào, <span className="font-medium text-[var(--label)]">{user.displayName}</span>
+                  Xin chào, <span className="font-medium text-[var(--label)]">{displayName}</span>
                 </p>
               </div>
 
@@ -528,7 +670,7 @@ export function AppShell() {
               <button
                 type="button"
                 onClick={() => setActiveTab("account")}
-                aria-label={`Tài khoản ${user.displayName}`}
+                aria-label={`Tài khoản ${displayName}`}
                 className="flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--separator)] bg-[var(--bg-cell)] px-3 text-[13px] font-medium text-[var(--label)] min-[900px]:hidden"
               >
                 <span
@@ -537,7 +679,7 @@ export function AppShell() {
                 >
                   {initial}
                 </span>
-                <span className="max-w-[110px] truncate">{user.displayName}</span>
+                <span className="max-w-[110px] truncate">{displayName}</span>
               </button>
             </header>
 

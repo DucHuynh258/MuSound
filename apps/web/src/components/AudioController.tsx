@@ -9,7 +9,9 @@ import {
   syncMediaSessionPlayback,
 } from "../lib/mediaSession";
 import { resolveAudioErrorFallback } from "../lib/playbackFallback";
+import { useAuthStore } from "../store/authStore";
 import { useLibraryStore } from "../store/libraryStore";
+import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
 import { useTracksStore } from "../store/tracksStore";
 import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
@@ -57,7 +59,9 @@ export function AudioController() {
 
     if (loadedTrackIdRef.current !== currentTrack.id) {
       loadedTrackIdRef.current = currentTrack.id;
-      audio.src = resolveTrackAudioSrc(currentTrack);
+      audio.src = resolveTrackAudioSrc(currentTrack, {
+        getOfflinePath: (trackId) => useOfflineStore.getState().getOfflinePath(trackId),
+      });
       audio.load();
     }
 
@@ -108,7 +112,7 @@ export function AudioController() {
   }, [currentTrack]);
 
   useEffect(() => {
-    if (currentTrack && !isLocalTrack(currentTrack)) {
+    if (currentTrack && !isLocalTrack(currentTrack) && !useAuthStore.getState().isOfflineMode) {
       useLibraryStore.getState().syncTrack(currentTrack);
       if (currentTrack.isCached || currentTrack.cacheStatus === "cached") {
         useTracksStore.getState().upsertTrack(currentTrack);
@@ -202,6 +206,7 @@ export function AudioController() {
               probeStream: probeTrackStream,
               activateIframeFallback,
               setPlaybackError,
+              isOfflineMode: useAuthStore.getState().isOfflineMode,
             });
           }
         }}

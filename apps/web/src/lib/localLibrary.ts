@@ -66,11 +66,16 @@ export function resolveTrackAudioSrc(
   deps: {
     convertFileSrc?: (filePath: string) => string;
     getStreamUrl?: (trackId: string) => string;
+    getOfflinePath?: (trackId: string) => string | null;
   } = {}
 ): string {
+  const convert = deps.convertFileSrc ?? ((filePath) => desktopBridge.convertFileSrc(filePath));
   if (isLocalTrack(track)) {
-    const convert = deps.convertFileSrc ?? ((filePath) => desktopBridge.convertFileSrc(filePath));
     return convert(track.localPath);
+  }
+  const offlinePath = deps.getOfflinePath?.(track.id);
+  if (offlinePath && offlinePath.trim().length > 0) {
+    return convert(offlinePath);
   }
   const getStreamUrl = deps.getStreamUrl ?? getTrackStreamUrl;
   return getStreamUrl(track.id);
