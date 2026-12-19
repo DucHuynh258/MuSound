@@ -2,6 +2,7 @@
 
 import {
   Disc3,
+  HardDrive,
   Heart,
   Home,
   Library,
@@ -19,6 +20,7 @@ import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { desktopBridge } from "../lib/desktopBridge";
 import { useAuthStore } from "../store/authStore";
 import { useLibraryStore } from "../store/libraryStore";
+import { useLocalLibraryStore } from "../store/localLibraryStore";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
@@ -67,11 +69,13 @@ export function AppShell() {
   const loadPlaylists = usePlaylistsStore((state) => state.loadPlaylists);
   const resetPlaylists = usePlaylistsStore((state) => state.reset);
   const { loadLikes, loadHistory, reset: resetLibrary } = useLibraryStore();
+  const loadLocalLibrary = useLocalLibraryStore((state) => state.loadLibrary);
   const resetLyrics = useLyricsStore((state) => state.reset);
   const resetPlayer = usePlayerStore((state) => state.reset);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const resetSearch = useSearchStore((state) => state.reset);
+  const [isDesktop, setIsDesktop] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
   const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
@@ -85,6 +89,14 @@ export function AppShell() {
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  useEffect(() => {
+    const desktop = desktopBridge.isDesktop();
+    setIsDesktop(desktop);
+    if (desktop) {
+      void loadLocalLibrary();
+    }
+  }, [loadLocalLibrary]);
 
   useEffect(() => {
     if (!desktopBridge.isDesktop()) {
@@ -269,6 +281,48 @@ export function AppShell() {
                 </button>
               );
             })}
+            {isDesktop ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedPlaylistId(null);
+                  setActiveTab("library");
+                  setLibrarySection("local");
+                }}
+                aria-current={
+                  activeTab === "library" && !selectedPlaylistId && librarySection === "local"
+                    ? "page"
+                    : undefined
+                }
+                className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
+                style={{
+                  backgroundColor:
+                    activeTab === "library" && !selectedPlaylistId && librarySection === "local"
+                      ? "var(--fill-subtle)"
+                      : "transparent",
+                  color:
+                    activeTab === "library" && !selectedPlaylistId && librarySection === "local"
+                      ? "var(--accent-text)"
+                      : "var(--label)",
+                  fontWeight:
+                    activeTab === "library" && !selectedPlaylistId && librarySection === "local"
+                      ? 600
+                      : 500,
+                }}
+              >
+                <HardDrive
+                  className="h-4 w-4 shrink-0"
+                  style={{
+                    color:
+                      activeTab === "library" && !selectedPlaylistId && librarySection === "local"
+                        ? "var(--accent-text)"
+                        : "var(--label-2)",
+                  }}
+                  aria-hidden="true"
+                />
+                <span>Nhạc trên máy</span>
+              </button>
+            ) : null}
           </div>
 
           <div className="space-y-1.5">
@@ -455,6 +509,7 @@ export function AppShell() {
               onSectionChange={setLibrarySection}
               onSelectPlaylist={(id) => setSelectedPlaylistId(id)}
               onExploreSearch={() => setActiveTab("search")}
+              isDesktop={isDesktop}
             />
           )
         ) : (

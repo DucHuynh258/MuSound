@@ -1,15 +1,15 @@
 "use client";
 
-import type { Track } from "@musound/shared";
 import { useEffect, useState } from "react";
 import { deriveTrackAmbientColor, resolveTrackAmbientColor } from "../lib/artworkColor";
+import type { PlayableTrack } from "../lib/localLibrary";
 
 /**
  * Resolves a gentle ambient color CSS value (`tint` or `glow`) for the active track,
  * starting immediately with a deterministic fallback and upgrading when artwork sampling succeeds.
  */
 export function useTrackAmbientTint(
-  track: Track | null,
+  track: PlayableTrack | null,
   variant: "tint" | "glow" = "tint"
 ): string | null {
   const [ambientColor, setAmbientColor] = useState<string | null>(null);

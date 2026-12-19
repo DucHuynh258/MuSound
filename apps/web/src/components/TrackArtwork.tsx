@@ -1,10 +1,10 @@
 "use client";
 
-import type { Track } from "@musound/shared";
 import { Disc3 } from "lucide-react";
+import type { PlayableTrack } from "../lib/localLibrary";
 
 interface TrackArtworkProps {
-  track: Track | null;
+  track: PlayableTrack | null;
   isPlaying?: boolean;
   sizeClass?: string;
   iconSizeClass?: string;
