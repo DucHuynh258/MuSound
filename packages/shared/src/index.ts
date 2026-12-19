@@ -468,6 +468,30 @@ export const trackLyricsResponseSchema = z.object({
 });
 export type TrackLyricsResponse = z.infer<typeof trackLyricsResponseSchema>;
 
+export const lyricsSearchCandidateSchema = z.object({
+  id: z.number().int().positive(),
+  trackName: z.string(),
+  artistName: z.string(),
+  albumName: z.string().nullable(),
+  durationSec: z.number().nonnegative(),
+  status: lyricsStatusSchema,
+  syncedLyrics: z.string().nullable(),
+  plainLyrics: z.string().nullable(),
+});
+export type LyricsSearchCandidate = z.infer<typeof lyricsSearchCandidateSchema>;
+
+export const lyricsSearchResponseSchema = z.object({
+  candidates: z.array(lyricsSearchCandidateSchema),
+});
+export type LyricsSearchResponse = z.infer<typeof lyricsSearchResponseSchema>;
+
+export const selectTrackLyricsInputSchema = z.object({
+  status: z.enum(["synced", "plain", "instrumental"]),
+  syncedLyrics: z.string().nullable().optional(),
+  plainLyrics: z.string().nullable().optional(),
+});
+export type SelectTrackLyricsInput = z.infer<typeof selectTrackLyricsInputSchema>;
+
 const LRC_TIMESTAMP_PATTERN = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
 
 /**

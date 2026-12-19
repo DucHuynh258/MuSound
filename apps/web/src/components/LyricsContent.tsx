@@ -1,7 +1,8 @@
 "use client";
 
-import { AlertCircle, ArrowDown, Loader2, Music2, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { LyricsSearchCandidate } from "@musound/shared";
+import { AlertCircle, ArrowDown, Loader2, Music2, RefreshCw, Search, X } from "lucide-react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { isLocalTrack } from "../lib/localLibrary";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
@@ -31,6 +32,20 @@ function isScrollIntentKey(key: string): boolean {
   );
 }
 
+function formatDuration(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const mins = Math.floor(safe / 60);
+  const rem = safe % 60;
+  return `${mins}:${String(rem).padStart(2, "0")}`;
+}
+
+function getStatusBadgeLabel(status: LyricsSearchCandidate["status"]): string {
+  if (status === "synced") return "Đồng bộ";
+  if (status === "plain") return "Lời thường";
+  if (status === "instrumental") return "Không lời";
+  return "";
+}
+
 export function LyricsContent({ variant, active = true }: LyricsContentProps) {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const currentTime = usePlayerStore((state) => state.currentTime);
@@ -40,7 +55,15 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
   const loading = useLyricsStore((state) => state.loading);
   const error = useLyricsStore((state) => state.error);
   const activeLineIndex = useLyricsStore((state) => state.activeLineIndex);
+  const searchResults = useLyricsStore((state) => state.searchResults);
+  const searching = useLyricsStore((state) => state.searching);
+  const searchError = useLyricsStore((state) => state.searchError);
+  const applyingSelection = useLyricsStore((state) => state.applyingSelection);
+
   const loadLyrics = useLyricsStore((state) => state.loadLyrics);
+  const searchManualLyrics = useLyricsStore((state) => state.searchManualLyrics);
+  const applyManualLyrics = useLyricsStore((state) => state.applyManualLyrics);
+  const clearManualSearch = useLyricsStore((state) => state.clearManualSearch);
   const syncTime = useLyricsStore((state) => state.syncTime);
   const seekToLine = useLyricsStore((state) => state.seekToLine);
 
@@ -48,6 +71,9 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
   const lineRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const pauseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [autoScrollPaused, setAutoScrollPaused] = useState(false);
+  const [manualSearchOpen, setManualSearchOpen] = useState(false);
+  const [manualQuery, setManualQuery] = useState("");
+  const [hasSearchedManual, setHasSearchedManual] = useState(false);
 
   const scrollToActiveLine = useCallback((index: number, behavior?: ScrollBehavior) => {
     const container = containerRef.current;
@@ -101,6 +127,9 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
       return;
     }
     setAutoScrollPaused(false);
+    setManualSearchOpen(false);
+    setHasSearchedManual(false);
+    setManualQuery(currentTrack.title);
     lineRefs.current = [];
     void loadLyrics(currentTrack.id);
   }, [active, currentTrack?.id, currentTrack?.sourceType, loadLyrics]);
@@ -116,6 +145,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
     if (
       !active ||
       autoScrollPaused ||
+      manualSearchOpen ||
       lyrics?.status !== "synced" ||
       trackId !== currentTrack?.id ||
       activeLineIndex < 0
@@ -123,7 +153,47 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
       return;
     }
     scrollToActiveLine(activeLineIndex);
-  }, [active, activeLineIndex, autoScrollPaused, currentTrack?.id, lyrics?.status, scrollToActiveLine, trackId]);
+  }, [
+    active,
+    activeLineIndex,
+    autoScrollPaused,
+    currentTrack?.id,
+    lyrics?.status,
+    manualSearchOpen,
+    scrollToActiveLine,
+    trackId,
+  ]);
+
+  const handleManualSearchSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!currentTrack || isLocalTrack(currentTrack)) {
+      return;
+    }
+    setHasSearchedManual(true);
+    void searchManualLyrics(currentTrack.id, manualQuery);
+  };
+
+  const handleApplyCandidate = async (candidate: LyricsSearchCandidate) => {
+    if (!currentTrack || isLocalTrack(currentTrack)) {
+      return;
+    }
+    await applyManualLyrics(currentTrack.id, candidate);
+    setManualSearchOpen(false);
+    setHasSearchedManual(false);
+  };
+
+  const openManualSearch = () => {
+    if (currentTrack && !manualQuery.trim()) {
+      setManualQuery(currentTrack.title);
+    }
+    setManualSearchOpen(true);
+  };
+
+  const closeManualSearch = () => {
+    setManualSearchOpen(false);
+    setHasSearchedManual(false);
+    clearManualSearch();
+  };
 
   const paddingClass = variant === "mobile" ? "px-6 py-4" : "px-4 py-4";
 
@@ -153,6 +223,96 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
     );
   }
 
+  if (manualSearchOpen) {
+    return (
+      <div className={`flex min-h-0 flex-1 flex-col gap-3 ${paddingClass}`}>
+        <div className="flex items-center justify-between gap-2">
+          <p className="text-[14px] font-semibold text-[var(--label)]">Tìm lời thủ công</p>
+          <button
+            type="button"
+            onClick={closeManualSearch}
+            className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[var(--fill-subtle)] px-3 text-[12px] font-semibold text-[var(--label-2)] hover:text-[var(--label)]"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Đóng</span>
+          </button>
+        </div>
+
+        <form onSubmit={handleManualSearchSubmit} className="flex items-center gap-2">
+          <input
+            type="search"
+            value={manualQuery}
+            onChange={(event) => setManualQuery(event.target.value)}
+            placeholder="Nhập tên bài hát hoặc nghệ sĩ..."
+            aria-label="Từ khóa tìm lời bài hát"
+            className="min-h-[40px] min-w-0 flex-1 rounded-xl bg-[var(--fill-subtle)] px-3 text-[13px] text-[var(--label)] placeholder:text-[var(--label-2)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+          />
+          <button
+            type="submit"
+            disabled={searching || applyingSelection}
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-[13px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+          >
+            {searching ? (
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Search className="h-4 w-4" aria-hidden="true" />
+            )}
+            <span>Tìm</span>
+          </button>
+        </form>
+
+        {searchError && (
+          <p className="rounded-xl bg-[var(--fill-subtle)] px-3 py-2 text-[12px] text-[var(--danger-text)]">
+            {searchError}
+          </p>
+        )}
+
+        <div className="min-h-0 flex-1 space-y-2 overflow-y-auto">
+          {searching && (
+            <div className="flex items-center justify-center gap-2 py-8 text-[13px] text-[var(--label-2)]">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <span>Đang tìm trên LRCLIB...</span>
+            </div>
+          )}
+
+          {!searching && hasSearchedManual && searchResults.length === 0 && !searchError && (
+            <p className="py-8 text-center text-[13px] text-[var(--label-2)]">
+              Không tìm thấy kết quả phù hợp. Thử rút gọn tên bài hát.
+            </p>
+          )}
+
+          {searchResults.map((candidate) => (
+            <button
+              key={candidate.id}
+              type="button"
+              disabled={applyingSelection}
+              onClick={() => void handleApplyCandidate(candidate)}
+              className="flex w-full items-center justify-between gap-3 rounded-xl bg-[var(--fill-subtle)] px-3 py-2.5 text-left transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[13px] font-semibold text-[var(--label)]">
+                  {candidate.trackName || "(Không rõ tên bài)"}
+                </p>
+                <p className="truncate text-[12px] text-[var(--label-2)]">
+                  {candidate.artistName || "Nghệ sĩ chưa rõ"} · {formatDuration(candidate.durationSec)}
+                </p>
+              </div>
+              <span
+                className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                  candidate.status === "synced"
+                    ? "bg-[var(--accent)]/15 text-[var(--accent-text)]"
+                    : "bg-white/10 text-[var(--label-2)]"
+                }`}
+              >
+                {getStatusBadgeLabel(candidate.status)}
+              </span>
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
   const isCurrentTrackLoading = loading || (trackId !== currentTrack.id && !error);
   if (isCurrentTrackLoading) {
     return (
@@ -177,40 +337,82 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
           </p>
           <p className="text-[13px] text-[var(--label-2)]">{error}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadLyrics(currentTrack.id, { force: true })}
-          className="mt-1 inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85"
-        >
-          <RefreshCw className="h-4 w-4" aria-hidden="true" />
-          <span>Thử lại</span>
-        </button>
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadLyrics(currentTrack.id, { force: true })}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            <span>Thử lại</span>
+          </button>
+          <button
+            type="button"
+            onClick={openManualSearch}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--label)] transition-opacity hover:opacity-85"
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+            <span>Tìm lời thủ công</span>
+          </button>
+        </div>
       </div>
     );
   }
 
   if (!lyrics || lyrics.status === "not_found") {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center">
         <Music2 className="h-8 w-8 text-[var(--label-2)] opacity-60" aria-hidden="true" />
-        <p className="text-[15px] font-semibold text-[var(--label)]">
-          Chưa tìm thấy lời bài hát
-        </p>
-        <p className="text-[13px] text-[var(--label-2)]">
-          Hiện chưa có lời bài hát cho bản nhạc này trên LRCLIB.
-        </p>
+        <div className="space-y-1">
+          <p className="text-[15px] font-semibold text-[var(--label)]">
+            Chưa tìm thấy lời bài hát
+          </p>
+          <p className="text-[13px] text-[var(--label-2)]">
+            Hiện chưa có lời bài hát cho bản nhạc này trên LRCLIB.
+          </p>
+        </div>
+        <div className="mt-1 flex flex-wrap items-center justify-center gap-2">
+          <button
+            type="button"
+            onClick={() => void loadLyrics(currentTrack.id, { force: true })}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85"
+          >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
+            <span>Thử lại</span>
+          </button>
+          <button
+            type="button"
+            onClick={openManualSearch}
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--label)] transition-opacity hover:opacity-85"
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+            <span>Tìm lời thủ công</span>
+          </button>
+        </div>
       </div>
     );
   }
 
+  const switchLyricsAction = (
+    <button
+      type="button"
+      onClick={openManualSearch}
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--fill-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--label-2)] transition-opacity hover:text-[var(--label)]"
+    >
+      <Search className="h-3 w-3" aria-hidden="true" />
+      <span>Đổi lời</span>
+    </button>
+  );
+
   if (lyrics.status === "instrumental") {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center">
         <Music2 className="h-8 w-8 text-[var(--accent-text)]" aria-hidden="true" />
         <p className="text-[15px] font-semibold text-[var(--label)]">Nhạc không lời</p>
         <p className="text-[13px] text-[var(--label-2)]">
           Bản nhạc này là nhạc cụ và không có lời hát.
         </p>
+        <div className="mt-1">{switchLyricsAction}</div>
       </div>
     );
   }
@@ -218,9 +420,12 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
   if (lyrics.status === "plain") {
     return (
       <div className={`min-h-0 flex-1 overflow-y-auto ${paddingClass}`}>
-        <p className="mb-3 rounded-xl bg-[var(--fill-subtle)] px-3 py-2 text-[12px] text-[var(--label-2)]">
-          Lời bài hát chưa có mốc thời gian đồng bộ.
-        </p>
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-[var(--fill-subtle)] px-3 py-2">
+          <p className="text-[12px] text-[var(--label-2)]">
+            Lời bài hát chưa có mốc thời gian đồng bộ.
+          </p>
+          {switchLyricsAction}
+        </div>
         <div
           className={`whitespace-pre-line font-medium leading-relaxed text-[var(--label)] ${
             variant === "mobile" ? "text-[17px]" : "text-[15px]"
@@ -234,6 +439,9 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className={`flex items-center justify-end ${variant === "mobile" ? "px-6 pt-3" : "px-4 pt-3"}`}>
+        {switchLyricsAction}
+      </div>
       <div
         ref={containerRef}
         onWheel={pauseAutoScroll}
@@ -294,18 +502,16 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
         </div>
       </div>
 
-      {autoScrollPaused && activeLineIndex >= 0 ? (
-        <div className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
-          <button
-            type="button"
-            onClick={resumeAutoScroll}
-            className="pointer-events-auto inline-flex min-h-[36px] items-center gap-1.5 rounded-full border border-[var(--separator)] bg-[var(--bg-cell)] px-3.5 text-[12px] font-semibold text-[var(--accent-text)] shadow-sm transition-opacity hover:opacity-90"
-          >
-            <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Quay lại câu đang hát</span>
-          </button>
-        </div>
-      ) : null}
+      {autoScrollPaused && activeLineIndex >= 0 && (
+        <button
+          type="button"
+          onClick={resumeAutoScroll}
+          className="absolute bottom-3 left-1/2 inline-flex min-h-[36px] -translate-x-1/2 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-semibold text-white shadow-lg transition-opacity hover:opacity-90"
+        >
+          <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Quay lại câu đang hát</span>
+        </button>
+      )}
     </div>
   );
 }

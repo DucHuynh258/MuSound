@@ -12,6 +12,8 @@ import {
   type LikesListResponse,
   type LoginInput,
   type LogoutResponse,
+  type LyricsSearchCandidate,
+  type LyricsSearchResponse,
   type Playlist,
   type PlaylistDetail,
   type PlaylistDetailResponse,
@@ -21,6 +23,7 @@ import {
   type RegisterInput,
   type RelatedTracksResponse,
   type SearchResponse,
+  type SelectTrackLyricsInput,
   type ToggleLikeResponse,
   type Track,
   type TrackListResponse,
@@ -225,11 +228,42 @@ export async function fetchRelatedTracks(
   );
 }
 
-export async function fetchTrackLyrics(trackId: string): Promise<TrackLyrics> {
+export async function fetchTrackLyrics(
+  trackId: string,
+  options?: { refresh?: boolean }
+): Promise<TrackLyrics> {
+  const suffix = options?.refresh ? "?refresh=1" : "";
+  const res = await apiFetch<TrackLyricsResponse>(
+    `/api/tracks/${encodeURIComponent(trackId)}/lyrics${suffix}`,
+    {
+      method: "GET",
+    }
+  );
+  return res.lyrics;
+}
+
+export async function searchTrackLyrics(
+  trackId: string,
+  query: string
+): Promise<LyricsSearchCandidate[]> {
+  const res = await apiFetch<LyricsSearchResponse>(
+    `/api/tracks/${encodeURIComponent(trackId)}/lyrics/search?q=${encodeURIComponent(query.trim())}`,
+    {
+      method: "GET",
+    }
+  );
+  return res.candidates;
+}
+
+export async function selectTrackLyrics(
+  trackId: string,
+  input: SelectTrackLyricsInput
+): Promise<TrackLyrics> {
   const res = await apiFetch<TrackLyricsResponse>(
     `/api/tracks/${encodeURIComponent(trackId)}/lyrics`,
     {
-      method: "GET",
+      method: "PUT",
+      body: JSON.stringify(input),
     }
   );
   return res.lyrics;

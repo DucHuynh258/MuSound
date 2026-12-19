@@ -100,4 +100,51 @@ describe("lyricsStore seam", () => {
     expect(useLyricsStore.getState().trackId).toBe(TRACK_B.id);
     expect(useLyricsStore.getState().lyrics).toBeNull();
   });
+
+  it("passes refresh=true on forced reload and supports manual lyrics search and selection", async () => {
+    const fetchTrackLyrics = vi.fn(async () => ({
+      ...SYNCED_LYRICS_A,
+      status: "not_found" as const,
+      syncedLyrics: null,
+      plainLyrics: null,
+      lines: [],
+    }));
+    const searchTrackLyrics = vi.fn(async () => [
+      {
+        id: 42,
+        trackName: "thế giới của anh",
+        artistName: "Dangrangto",
+        albumName: null,
+        durationSec: 264,
+        status: "synced" as const,
+        syncedLyrics: "[00:05.00]Mở đầu\n[00:12.50]Câu hai",
+        plainLyrics: "Mở đầu\nCâu hai",
+      },
+    ]);
+    const selectTrackLyrics = vi.fn(async () => SYNCED_LYRICS_A);
+    setLyricsApiClient({ fetchTrackLyrics, searchTrackLyrics, selectTrackLyrics });
+
+    usePlayerStore.getState().playTrack(TRACK_A);
+    usePlayerStore.getState().syncProgress(13, 278);
+
+    await useLyricsStore.getState().loadLyrics(TRACK_A.id, { force: true });
+    expect(fetchTrackLyrics).toHaveBeenCalledWith(TRACK_A.id, { refresh: true });
+    expect(useLyricsStore.getState().lyrics?.status).toBe("not_found");
+
+    await useLyricsStore.getState().searchManualLyrics(TRACK_A.id, "thế giới của anh");
+    expect(searchTrackLyrics).toHaveBeenCalledWith(TRACK_A.id, "thế giới của anh");
+    expect(useLyricsStore.getState().searchResults).toHaveLength(1);
+
+    await useLyricsStore
+      .getState()
+      .applyManualLyrics(TRACK_A.id, useLyricsStore.getState().searchResults[0]!);
+    expect(selectTrackLyrics).toHaveBeenCalledWith(TRACK_A.id, {
+      status: "synced",
+      syncedLyrics: "[00:05.00]Mở đầu\n[00:12.50]Câu hai",
+      plainLyrics: "Mở đầu\nCâu hai",
+    });
+    expect(useLyricsStore.getState().lyrics?.status).toBe("synced");
+    expect(useLyricsStore.getState().activeLineIndex).toBe(1);
+    expect(useLyricsStore.getState().searchResults).toEqual([]);
+  });
 });

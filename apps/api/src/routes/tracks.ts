@@ -6,8 +6,10 @@ import {
   extractYouTubeVideoId,
   getAudioExtension,
   getDefaultMimeTypeForExtension,
+  lyricsSearchResponseSchema,
   relatedTracksResponseSchema,
   resolveYouTubeInputSchema,
+  selectTrackLyricsInputSchema,
   trackLyricsResponseSchema,
   trackResponseSchema,
   uploadTrackMetadataSchema,
@@ -778,15 +780,19 @@ export function createTracksRouter(
       return;
     }
 
-    const [cached] = await db
-      .select()
-      .from(trackLyrics)
-      .where(eq(trackLyrics.trackId, track.id))
-      .limit(1);
+    const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
 
-    if (cached && !isNotFoundLyricsExpired(cached)) {
-      res.status(200).json(trackLyricsResponseSchema.parse({ lyrics: toPublicTrackLyrics(cached) }));
-      return;
+    if (!forceRefresh) {
+      const [cached] = await db
+        .select()
+        .from(trackLyrics)
+        .where(eq(trackLyrics.trackId, track.id))
+        .limit(1);
+
+      if (cached && !isNotFoundLyricsExpired(cached)) {
+        res.status(200).json(trackLyricsResponseSchema.parse({ lyrics: toPublicTrackLyrics(cached) }));
+        return;
+      }
     }
 
     let lookupResult;
@@ -836,6 +842,149 @@ export function createTracksRouter(
             syncedLyrics: lookupResult.syncedLyrics,
             plainLyrics: lookupResult.plainLyrics,
             source: lookupResult.source,
+            fetchedAt,
+          }
+        ),
+      })
+    );
+  });
+
+  router.get("/:id/lyrics/search", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const parsedId = trackIdParamSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      res.status(400).json({ error: "Mã bài hát không hợp lệ", code: "INVALID_TRACK_ID" });
+      return;
+    }
+
+    const rawQuery = typeof req.query.q === "string" ? req.query.q.trim() : "";
+    if (!rawQuery) {
+      res.status(400).json({ error: "Vui lòng nhập từ khóa tìm lời bài hát", code: "INVALID_QUERY" });
+      return;
+    }
+
+    const [track] = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.id, parsedId.data))
+      .limit(1);
+
+    if (!track) {
+      res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
+      return;
+    }
+
+    if (track.sourceType === "upload" && track.uploadedBy !== req.user!.id) {
+      res.status(403).json({
+        error: "Bạn không có quyền truy cập bài hát này",
+        code: "FORBIDDEN",
+      });
+      return;
+    }
+
+    if (!resolvedLyricsProvider.searchCandidates) {
+      res.status(200).json(lyricsSearchResponseSchema.parse({ candidates: [] }));
+      return;
+    }
+
+    try {
+      const candidates = await resolvedLyricsProvider.searchCandidates(rawQuery);
+      res.status(200).json(lyricsSearchResponseSchema.parse({ candidates }));
+    } catch {
+      res.status(503).json({
+        error: "Không thể tìm kiếm lời bài hát lúc này",
+        code: "LYRICS_UNAVAILABLE",
+      });
+    }
+  });
+
+  router.put("/:id/lyrics", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const parsedId = trackIdParamSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      res.status(400).json({ error: "Mã bài hát không hợp lệ", code: "INVALID_TRACK_ID" });
+      return;
+    }
+
+    const parsedBody = selectTrackLyricsInputSchema.safeParse(req.body);
+    if (!parsedBody.success) {
+      res.status(400).json({ error: "Dữ liệu lời bài hát không hợp lệ", code: "INVALID_LYRICS" });
+      return;
+    }
+
+    const [track] = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.id, parsedId.data))
+      .limit(1);
+
+    if (!track) {
+      res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
+      return;
+    }
+
+    if (track.sourceType === "upload" && track.uploadedBy !== req.user!.id) {
+      res.status(403).json({
+        error: "Bạn không có quyền truy cập bài hát này",
+        code: "FORBIDDEN",
+      });
+      return;
+    }
+
+    const status = parsedBody.data.status;
+    const syncedLyrics = status === "synced" ? parsedBody.data.syncedLyrics?.trim() || null : null;
+    const plainLyrics =
+      status === "instrumental" ? null : parsedBody.data.plainLyrics?.trim() || null;
+
+    if (status === "synced" && !syncedLyrics) {
+      res.status(400).json({ error: "Thiếu nội dung lời đồng bộ", code: "INVALID_LYRICS" });
+      return;
+    }
+    if (status === "plain" && !plainLyrics) {
+      res.status(400).json({ error: "Thiếu nội dung lời bài hát", code: "INVALID_LYRICS" });
+      return;
+    }
+
+    const fetchedAt = new Date();
+    const [saved] = await db
+      .insert(trackLyrics)
+      .values({
+        trackId: track.id,
+        status,
+        syncedLyrics,
+        plainLyrics,
+        source: "lrclib",
+        fetchedAt,
+      })
+      .onConflictDoUpdate({
+        target: trackLyrics.trackId,
+        set: {
+          status,
+          syncedLyrics,
+          plainLyrics,
+          source: "lrclib",
+          fetchedAt,
+        },
+      })
+      .returning();
+
+    res.status(200).json(
+      trackLyricsResponseSchema.parse({
+        lyrics: toPublicTrackLyrics(
+          saved ?? {
+            trackId: track.id,
+            status,
+            syncedLyrics,
+            plainLyrics,
+            source: "lrclib",
             fetchedAt,
           }
         ),

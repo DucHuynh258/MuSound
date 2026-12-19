@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
-import { trackLyricsResponseSchema } from "@musound/shared";
+import {
+  type LyricsSearchCandidate,
+  lyricsSearchResponseSchema,
+  trackLyricsResponseSchema,
+} from "@musound/shared";
 import { eq, inArray } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +20,10 @@ import {
   type LyricsLookupResult,
   type LyricsProvider,
   cleanLyricsQuery,
+  extractArtistTokens,
+  extractLyricsCandidates,
+  scoreLrcLibCandidate,
+  stripUnicodeDecorations,
 } from "./services/lyrics.js";
 import type { DownloadedAudioResult, DirectStreamInfo, MusicProvider, MusicStreamResult } from "./services/music.js";
 import type { PutObjectInput, StorageProvider, StorageStreamResult, StoredObjectStat } from "./services/storage.js";
@@ -113,6 +121,233 @@ describe("cleanLyricsQuery", () => {
         durationSec: 303,
       }).title
     ).toBe("CHÚNG TA CỦA HIỆN TẠI");
+  });
+
+  it("handles Unicode emojis, fake extensions, quotes, Prod. tags, contractions, and reversed titles (Golden Dataset)", () => {
+    expect(stripUnicodeDecorations("hello em có khỏe không 👽.mp3")).toBe("hello em có khỏe không");
+    expect(stripUnicodeDecorations("'thế giới của anh' (Prod. DONAL, Lespace) [Official M/V]")).toBe(
+      "thế giới của anh"
+    );
+    expect(stripUnicodeDecorations("Don't Start Now (Official Audio)")).toBe("Don't Start Now");
+    expect(extractArtistTokens("Dfoxie37 & Myhoa & Tuann")).toEqual([
+      "dfoxie37",
+      "myhoa",
+      "tuann",
+    ]);
+    expect(extractArtistTokens("BIGDADDY x EMILY Official")).toEqual(["bigdaddy", "emily"]);
+
+    const cases: Array<{
+      title: string;
+      artist: string;
+      durationSec: number;
+      expectedTitle: string;
+      expectedArtistIncludes?: string;
+      allowsReversedCandidate?: boolean;
+    }> = [
+      {
+        title: "Dangrangto - 'thế giới của anh' (Prod. DONAL, Lespace) [Official M/V]",
+        artist: "Dangrangto",
+        durationSec: 264,
+        expectedTitle: "thế giới của anh",
+        expectedArtistIncludes: "Dangrangto",
+      },
+      {
+        title: "hello em có khỏe không 👽.mp3 - Dfoxie37 & Myhoa & Tuann",
+        artist: "Dfoxie37",
+        durationSec: 155,
+        expectedTitle: "hello em có khỏe không",
+        expectedArtistIncludes: "Dfoxie37",
+      },
+      {
+        title: "EMILY - Pick Anh (Ft. Dangrangto) | Official Visualizer",
+        artist: "BIGDADDY x EMILY",
+        durationSec: 188,
+        expectedTitle: "Pick Anh",
+        expectedArtistIncludes: "EMILY",
+      },
+      {
+        title: "SƠN TÙNG M-TP | CHÚNG TA CỦA HIỆN TẠI | OFFICIAL MUSIC VIDEO",
+        artist: "Sơn Tùng M-TP Official",
+        durationSec: 891,
+        expectedTitle: "CHÚNG TA CỦA HIỆN TẠI",
+        expectedArtistIncludes: "Sơn Tùng M-TP",
+      },
+      {
+        title: "CHÚNG TA CỦA HIỆN TẠI | SƠN TÙNG M-TP | AUDIO",
+        artist: "NTM",
+        durationSec: 303,
+        expectedTitle: "CHÚNG TA CỦA HIỆN TẠI",
+        allowsReversedCandidate: true,
+      },
+      {
+        title: "Nàng Thơ - Hoàng Dũng",
+        artist: "Chillies Music",
+        durationSec: 254,
+        expectedTitle: "Nàng Thơ",
+        allowsReversedCandidate: true,
+      },
+      {
+        title: "3107-2 (Lofi Ver.) - DuongG x Nâu x W/n",
+        artist: "W/n",
+        durationSec: 214,
+        expectedTitle: "3107-2",
+        expectedArtistIncludes: "DuongG",
+      },
+      {
+        title: "「LIVE」Sơn Tùng M-TP - Chúng Ta Của Hiện Tại (Acoustic)",
+        artist: "Sơn Tùng M-TP - Topic",
+        durationSec: 302,
+        expectedTitle: "Chúng Ta Của Hiện Tại",
+        expectedArtistIncludes: "Sơn Tùng M-TP",
+      },
+      {
+        title: "Đen - Đi Về Nhà ft. JustaTee [M/V]",
+        artist: "Đen Vâu Official",
+        durationSec: 230,
+        expectedTitle: "Đi Về Nhà",
+        expectedArtistIncludes: "Đen",
+      },
+      {
+        title: "【MV】IU - Love wins all (Color Coded Lyrics)",
+        artist: "IU Official",
+        durationSec: 270,
+        expectedTitle: "Love wins all",
+        expectedArtistIncludes: "IU",
+      },
+      {
+        title: "Don't Start Now (Official Lyric Video)",
+        artist: "Dua Lipa - Topic",
+        durationSec: 183,
+        expectedTitle: "Don't Start Now",
+        expectedArtistIncludes: "Dua Lipa",
+      },
+      {
+        title: "Từng Quen - Wren Evans (Prod. itsnk) 🔥✨",
+        artist: "Wren Evans",
+        durationSec: 187,
+        expectedTitle: "Từng Quen",
+        expectedArtistIncludes: "Wren Evans",
+      },
+      {
+        title: "RPT MCK - 'Chìm Sâu' (ft. Trung Trần) [Official Audio]",
+        artist: "RPT MCK",
+        durationSec: 155,
+        expectedTitle: "Chìm Sâu",
+        expectedArtistIncludes: "RPT MCK",
+      },
+      {
+        title: "Không Thể Say - HIEUTHUHAI (Live Session)",
+        artist: "HIEUTHUHAI Official",
+        durationSec: 228,
+        expectedTitle: "Không Thể Say",
+        expectedArtistIncludes: "HIEUTHUHAI",
+      },
+      {
+        title: "“Có Chắc Yêu Là Đây” | Sơn Tùng M-TP | 4K",
+        artist: "Sơn Tùng M-TP",
+        durationSec: 215,
+        expectedTitle: "Có Chắc Yêu Là Đây",
+        expectedArtistIncludes: "Sơn Tùng M-TP",
+      },
+      {
+        title: "Ngày Mai Em Đi Mất.mp3 - Đạt G (Remix)",
+        artist: "1967",
+        durationSec: 240,
+        expectedTitle: "Ngày Mai Em Đi Mất",
+        allowsReversedCandidate: true,
+      },
+      {
+        title: "Bật Tình Yêu Lên (OST Phim) - Tăng Duy Tân & Hòa Minzy",
+        artist: "Hòa Minzy Official",
+        durationSec: 205,
+        expectedTitle: "Bật Tình Yêu Lên",
+        expectedArtistIncludes: "Tăng Duy Tân",
+      },
+      {
+        title: "Waiting For You (Lyric Video) [HD] — MONO",
+        artist: "MONO Official",
+        durationSec: 266,
+        expectedTitle: "Waiting For You",
+        expectedArtistIncludes: "MONO",
+      },
+    ];
+
+    for (const tc of cases) {
+      const candidates = extractLyricsCandidates({
+        title: tc.title,
+        artist: tc.artist,
+        durationSec: tc.durationSec,
+      });
+      if (tc.allowsReversedCandidate) {
+        expect(candidates.length).toBeGreaterThanOrEqual(2);
+        expect(candidates.some((c) => c.title === tc.expectedTitle)).toBe(true);
+      } else {
+        expect(candidates[0]?.title).toBe(tc.expectedTitle);
+        if (tc.expectedArtistIncludes) {
+          expect(candidates[0]?.artist).toContain(tc.expectedArtistIncludes);
+        }
+      }
+    }
+  });
+
+  it("scores LRCLIB candidates strictly to block false positives and downgrade moderate MV duration drift to plain", () => {
+    const query = {
+      title: "hello em có khỏe không 👽.mp3 - Dfoxie37 & Myhoa & Tuann",
+      artist: "Dfoxie37",
+      durationSec: 155,
+    };
+    const candidates = extractLyricsCandidates(query);
+
+    // Unrelated track sharing exact duration must be rejected.
+    expect(
+      scoreLrcLibCandidate(
+        {
+          id: 1,
+          trackName: "Completely Different Song",
+          artistName: "Random Artist",
+          duration: 155,
+          syncedLyrics: "[00:01.00]Wrong",
+          plainLyrics: "Wrong",
+        },
+        query,
+        candidates,
+        155
+      )
+    ).toBeNull();
+
+    // Multi-artist exact match with <=5s drift keeps synced status.
+    const exactMatch = scoreLrcLibCandidate(
+      {
+        id: 2,
+        trackName: "hello em có khỏe không",
+        artistName: "Dfoxie37, Myhoa, Tuann",
+        duration: 154.9,
+        syncedLyrics: "[00:01.00]Hello em",
+        plainLyrics: "Hello em",
+      },
+      query,
+      candidates,
+      155
+    );
+    expect(exactMatch?.result.status).toBe("synced");
+
+    // Moderate MV intro/outro drift (12s) with strong title+artist match downgrades to plain.
+    const driftedMatch = scoreLrcLibCandidate(
+      {
+        id: 3,
+        trackName: "hello em có khỏe không",
+        artistName: "Dfoxie37, Myhoa, Tuann",
+        duration: 167,
+        syncedLyrics: "[00:01.00]Hello em",
+        plainLyrics: "Hello em",
+      },
+      query,
+      candidates,
+      155
+    );
+    expect(driftedMatch?.result.status).toBe("plain");
+    expect(driftedMatch?.result.syncedLyrics).toBeNull();
+    expect(driftedMatch?.result.plainLyrics).toBe("Hello em");
   });
 });
 
@@ -406,7 +641,9 @@ class FakeMusicProvider implements MusicProvider {
 
 class FakeLyricsProvider implements LyricsProvider {
   calls: LyricsLookupQuery[] = [];
+  searchCalls: string[] = [];
   results = new Map<string, LyricsLookupResult | Error>();
+  searchResults: LyricsSearchCandidate[] = [];
 
   async lookup(query: LyricsLookupQuery): Promise<LyricsLookupResult> {
     this.calls.push(query);
@@ -422,6 +659,11 @@ class FakeLyricsProvider implements LyricsProvider {
         source: "lrclib",
       }
     );
+  }
+
+  async searchCandidates(rawQuery: string): Promise<LyricsSearchCandidate[]> {
+    this.searchCalls.push(rawQuery);
+    return this.searchResults;
   }
 }
 
@@ -669,5 +911,85 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
       .from(trackLyrics)
       .where(eq(trackLyrics.trackId, track.id));
     expect(remaining).toHaveLength(0);
+  });
+
+  it("supports ?refresh=1 to bypass fresh not_found cache, plus manual lyrics search and PUT selection", async () => {
+    const lyricsProvider = new FakeLyricsProvider();
+    lyricsProvider.searchResults = [
+      {
+        id: 777,
+        trackName: "thế giới của anh",
+        artistName: "Dangrangto",
+        albumName: null,
+        durationSec: 264,
+        status: "synced",
+        syncedLyrics: "[00:04.00]Lời thủ công",
+        plainLyrics: "Lời thủ công",
+      },
+    ];
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: new FakeMusicProvider(),
+      lyricsProvider,
+    });
+    const { agent } = await registerAgent(app, "manual");
+    const track = await insertTrack({ title: `Manual-${randomUUID().slice(0, 6)}` });
+
+    // Seed a fresh not_found cache entry.
+    await db!.insert(trackLyrics).values({
+      trackId: track.id,
+      status: "not_found",
+      syncedLyrics: null,
+      plainLyrics: null,
+      source: "lrclib",
+      fetchedAt: new Date(),
+    });
+
+    // Normal GET serves cached not_found without calling provider.
+    const cachedRes = await agent.get(`/api/tracks/${track.id}/lyrics`);
+    expect(cachedRes.status).toBe(200);
+    expect(cachedRes.body.lyrics.status).toBe("not_found");
+    expect(lyricsProvider.calls).toHaveLength(0);
+
+    // ?refresh=1 bypasses fresh not_found cache and re-queries provider.
+    lyricsProvider.results.set(track.title, {
+      status: "plain",
+      syncedLyrics: null,
+      plainLyrics: "Tìm lại thành công",
+      source: "lrclib",
+    });
+    const refreshRes = await agent.get(`/api/tracks/${track.id}/lyrics?refresh=1`);
+    expect(refreshRes.status).toBe(200);
+    expect(refreshRes.body.lyrics.status).toBe("plain");
+    expect(lyricsProvider.calls).toHaveLength(1);
+
+    // Manual search returns candidates.
+    const badSearch = await agent.get(`/api/tracks/${track.id}/lyrics/search?q=%20`);
+    expect(badSearch.status).toBe(400);
+
+    const searchRes = await agent
+      .get(`/api/tracks/${track.id}/lyrics/search`)
+      .query({ q: "thế giới của anh" });
+    expect(searchRes.status).toBe(200);
+    const parsedSearch = lyricsSearchResponseSchema.parse(searchRes.body);
+    expect(parsedSearch.candidates).toHaveLength(1);
+    expect(parsedSearch.candidates[0]?.id).toBe(777);
+    expect(lyricsProvider.searchCalls).toEqual(["thế giới của anh"]);
+
+    // PUT persists the selected candidate so subsequent GET returns synced lyrics directly.
+    const putRes = await agent.put(`/api/tracks/${track.id}/lyrics`).send({
+      status: "synced",
+      syncedLyrics: "[00:04.00]Lời thủ công",
+      plainLyrics: "Lời thủ công",
+    });
+    expect(putRes.status).toBe(200);
+    const putLyrics = trackLyricsResponseSchema.parse(putRes.body).lyrics;
+    expect(putLyrics.status).toBe("synced");
+    expect(putLyrics.lines).toEqual([{ timeSec: 4, text: "Lời thủ công" }]);
+
+    const afterGet = await agent.get(`/api/tracks/${track.id}/lyrics`);
+    expect(afterGet.status).toBe(200);
+    expect(afterGet.body.lyrics.status).toBe("synced");
+    expect(lyricsProvider.calls).toHaveLength(1);
   });
 });

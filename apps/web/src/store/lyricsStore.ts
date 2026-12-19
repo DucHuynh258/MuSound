@@ -1,16 +1,24 @@
 "use client";
 
-import { type TrackLyrics, findActiveLyricIndex } from "@musound/shared";
+import {
+  type LyricsSearchCandidate,
+  type SelectTrackLyricsInput,
+  type TrackLyrics,
+  findActiveLyricIndex,
+} from "@musound/shared";
 import { create } from "zustand";
-import { ApiError, fetchTrackLyrics } from "../lib/api";
+import { ApiError, fetchTrackLyrics, searchTrackLyrics, selectTrackLyrics } from "../lib/api";
 import { usePlayerStore } from "./playerStore";
 
 export interface LyricsApiClient {
-  fetchTrackLyrics?: (trackId: string) => Promise<TrackLyrics>;
+  fetchTrackLyrics?: (trackId: string, options?: { refresh?: boolean }) => Promise<TrackLyrics>;
+  searchTrackLyrics?: (trackId: string, query: string) => Promise<LyricsSearchCandidate[]>;
+  selectTrackLyrics?: (trackId: string, input: SelectTrackLyricsInput) => Promise<TrackLyrics>;
 }
 
 let customClient: LyricsApiClient | null = null;
 let requestSeq = 0;
+let searchSeq = 0;
 
 export function setLyricsApiClient(client: LyricsApiClient | null): void {
   customClient = client;
@@ -24,11 +32,19 @@ interface LyricsState {
   error: string | null;
   activeLineIndex: number;
 
+  searchResults: LyricsSearchCandidate[];
+  searching: boolean;
+  searchError: string | null;
+  applyingSelection: boolean;
+
   open: () => void;
   close: () => void;
   toggle: () => void;
   setOpen: (open: boolean) => void;
   loadLyrics: (trackId: string, options?: { force?: boolean }) => Promise<void>;
+  searchManualLyrics: (trackId: string, query: string) => Promise<void>;
+  applyManualLyrics: (trackId: string, candidate: LyricsSearchCandidate) => Promise<void>;
+  clearManualSearch: () => void;
   syncTime: (currentTimeSec: number) => void;
   seekToLine: (index: number) => void;
   reset: () => void;
@@ -58,6 +74,10 @@ const initialState = {
   loading: false,
   error: null as string | null,
   activeLineIndex: -1,
+  searchResults: [] as LyricsSearchCandidate[],
+  searching: false,
+  searchError: null as string | null,
+  applyingSelection: false,
 };
 
 export const useLyricsStore = create<LyricsState>((set, get) => ({
@@ -85,11 +105,15 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
       loading: true,
       error: null,
       activeLineIndex: -1,
+      searchResults: [],
+      searching: false,
+      searchError: null,
+      applyingSelection: false,
     });
 
     try {
       const fetchFn = customClient?.fetchTrackLyrics ?? fetchTrackLyrics;
-      const result = await fetchFn(trackId);
+      const result = await fetchFn(trackId, options?.force ? { refresh: true } : undefined);
       if (seq !== requestSeq) {
         return;
       }
@@ -118,10 +142,76 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
     }
   },
 
+  searchManualLyrics: async (trackId, query) => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      set({ searchResults: [], searching: false, searchError: "Vui lòng nhập từ khóa tìm kiếm" });
+      return;
+    }
+
+    const seq = ++searchSeq;
+    set({ searching: true, searchError: null, searchResults: [] });
+
+    try {
+      const searchFn = customClient?.searchTrackLyrics ?? searchTrackLyrics;
+      const results = await searchFn(trackId, trimmed);
+      if (seq !== searchSeq || get().trackId !== trackId) {
+        return;
+      }
+      set({ searchResults: results, searching: false, searchError: null });
+    } catch (error) {
+      if (seq !== searchSeq || get().trackId !== trackId) {
+        return;
+      }
+      set({ searching: false, searchError: toErrorMessage(error) });
+    }
+  },
+
+  applyManualLyrics: async (trackId, candidate) => {
+    if (candidate.status === "not_found") {
+      return;
+    }
+    const seq = ++requestSeq;
+    set({ applyingSelection: true, searchError: null });
+
+    try {
+      const selectFn = customClient?.selectTrackLyrics ?? selectTrackLyrics;
+      const updated = await selectFn(trackId, {
+        status: candidate.status,
+        syncedLyrics: candidate.syncedLyrics,
+        plainLyrics: candidate.plainLyrics,
+      });
+      if (seq !== requestSeq) {
+        return;
+      }
+      const currentTime = usePlayerStore.getState().currentTime;
+      set({
+        trackId,
+        lyrics: updated,
+        loading: false,
+        error: null,
+        activeLineIndex: computeActiveIndex(updated, currentTime),
+        applyingSelection: false,
+        searchResults: [],
+        searchError: null,
+      });
+    } catch (error) {
+      if (seq !== requestSeq) {
+        return;
+      }
+      set({ applyingSelection: false, searchError: toErrorMessage(error) });
+    }
+  },
+
+  clearManualSearch: () => {
+    ++searchSeq;
+    set({ searchResults: [], searching: false, searchError: null });
+  },
+
   syncTime: (currentTimeSec) => {
-    const { lyrics, activeLineIndex } = get();
-    const nextIndex = computeActiveIndex(lyrics, currentTimeSec);
-    if (nextIndex !== activeLineIndex) {
+    const state = get();
+    const nextIndex = computeActiveIndex(state.lyrics, currentTimeSec);
+    if (nextIndex !== state.activeLineIndex) {
       set({ activeLineIndex: nextIndex });
     }
   },
@@ -135,12 +225,13 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
     if (!line) {
       return;
     }
-    usePlayerStore.getState().seekTo(line.timeSec);
     set({ activeLineIndex: index });
+    usePlayerStore.getState().seekTo(line.timeSec);
   },
 
   reset: () => {
-    requestSeq += 1;
-    set({ ...initialState });
+    ++requestSeq;
+    ++searchSeq;
+    set(initialState);
   },
 }));
