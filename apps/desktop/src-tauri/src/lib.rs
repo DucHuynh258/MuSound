@@ -1,4 +1,5 @@
 mod local_library;
+mod offline_cache;
 mod tray;
 
 use local_library::{
@@ -6,16 +7,28 @@ use local_library::{
     remove_folder_from_index, rescan_all_folders, save_index, scan_directory_into_index,
     LocalLibraryIndex,
 };
+use offline_cache::{
+    clear_cache, delete_track_and_file, download_audio_file_with_progress, load_manifest,
+    lookup_track_path, offline_cache_dir_path, offline_index_file_path, reconcile_manifest,
+    record_downloaded_track, save_manifest, OfflineCacheIndex, OfflineClearResult,
+    OfflineDownloadRequest,
+};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Manager, WindowEvent};
+use std::sync::Mutex;
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tray::TrayState;
 
 #[derive(Default)]
 pub struct QuitState {
     pub quitting: AtomicBool,
+}
+
+#[derive(Default)]
+pub struct OfflineCacheState {
+    pub manifest_lock: Mutex<()>,
 }
 
 fn app_data_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
@@ -26,6 +39,22 @@ fn app_data_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     let index_path = index_file_path(&app_data_dir);
     let covers_dir = covers_dir_path(&app_data_dir);
     Ok((index_path, covers_dir))
+}
+
+fn offline_cache_paths(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| format!("Không thể truy cập thư mục dữ liệu ứng dụng: {err}"))?;
+    Ok((
+        offline_cache_dir_path(&app_data_dir),
+        offline_index_file_path(&app_data_dir),
+    ))
+}
+
+fn grant_offline_cache_scope(app: &AppHandle, cache_dir: &Path) {
+    let _ = fs::create_dir_all(cache_dir);
+    let _ = app.asset_protocol_scope().allow_directory(cache_dir, true);
 }
 
 fn grant_folder_scope(app: &AppHandle, folder_path: &str) {
@@ -138,11 +167,102 @@ async fn rescan_local_library(
     .map_err(|err| format!("Không thể quét lại thư viện nhạc trên máy: {err}"))?
 }
 
+#[tauri::command]
+fn get_offline_cache(
+    app: AppHandle,
+    state: tauri::State<'_, OfflineCacheState>,
+) -> Result<OfflineCacheIndex, String> {
+    let (cache_dir, index_path) = offline_cache_paths(&app)?;
+    grant_offline_cache_scope(&app, &cache_dir);
+    let _guard = state
+        .manifest_lock
+        .lock()
+        .map_err(|_| "Không thể truy cập chỉ mục offline".to_string())?;
+    let mut index = load_manifest(&index_path);
+    if reconcile_manifest(&mut index) {
+        let _ = save_manifest(&index_path, &index);
+    }
+    Ok(index)
+}
+
+#[tauri::command]
+fn get_offline_track_path(
+    app: AppHandle,
+    state: tauri::State<'_, OfflineCacheState>,
+    track_id: String,
+) -> Result<Option<String>, String> {
+    let (cache_dir, index_path) = offline_cache_paths(&app)?;
+    grant_offline_cache_scope(&app, &cache_dir);
+    let _guard = state
+        .manifest_lock
+        .lock()
+        .map_err(|_| "Không thể truy cập chỉ mục offline".to_string())?;
+    let index = load_manifest(&index_path);
+    Ok(lookup_track_path(&index, &track_id))
+}
+
+#[tauri::command]
+async fn download_track_offline(
+    app: AppHandle,
+    state: tauri::State<'_, OfflineCacheState>,
+    request: OfflineDownloadRequest,
+) -> Result<OfflineCacheIndex, String> {
+    let (cache_dir, index_path) = offline_cache_paths(&app)?;
+    grant_offline_cache_scope(&app, &cache_dir);
+    let app_for_progress = app.clone();
+    let record = download_audio_file_with_progress(&cache_dir, &request, |progress| {
+        let _ = app_for_progress.emit("offline-download-progress", progress);
+    })
+    .await?;
+    let _guard = state
+        .manifest_lock
+        .lock()
+        .map_err(|_| "Không thể truy cập chỉ mục offline".to_string())?;
+    let mut index = load_manifest(&index_path);
+    record_downloaded_track(&mut index, record);
+    save_manifest(&index_path, &index)?;
+    Ok(index)
+}
+
+#[tauri::command]
+fn delete_offline_track(
+    app: AppHandle,
+    state: tauri::State<'_, OfflineCacheState>,
+    track_id: String,
+) -> Result<OfflineCacheIndex, String> {
+    let (_cache_dir, index_path) = offline_cache_paths(&app)?;
+    let _guard = state
+        .manifest_lock
+        .lock()
+        .map_err(|_| "Không thể truy cập chỉ mục offline".to_string())?;
+    let mut index = load_manifest(&index_path);
+    delete_track_and_file(&mut index, &track_id);
+    save_manifest(&index_path, &index)?;
+    Ok(index)
+}
+
+#[tauri::command]
+fn clear_offline_cache(
+    app: AppHandle,
+    state: tauri::State<'_, OfflineCacheState>,
+) -> Result<OfflineClearResult, String> {
+    let (cache_dir, index_path) = offline_cache_paths(&app)?;
+    let _guard = state
+        .manifest_lock
+        .lock()
+        .map_err(|_| "Không thể truy cập chỉ mục offline".to_string())?;
+    let mut index = load_manifest(&index_path);
+    let freed_bytes = clear_cache(&cache_dir, &mut index)?;
+    save_manifest(&index_path, &index)?;
+    Ok(OfflineClearResult { freed_bytes, index })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(QuitState::default())
+        .manage(OfflineCacheState::default())
         .manage(TrayState::default())
         .invoke_handler(tauri::generate_handler![
             update_tray_state,
@@ -150,13 +270,21 @@ pub fn run() {
             get_local_library,
             add_local_folder,
             remove_local_folder,
-            rescan_local_library
+            rescan_local_library,
+            get_offline_cache,
+            get_offline_track_path,
+            download_track_offline,
+            delete_offline_track,
+            clear_offline_cache
         ])
         .setup(|app| {
             tray::setup_tray(app.handle())?;
             if let Ok((index_path, covers_dir)) = app_data_paths(app.handle()) {
                 let index = load_index(&index_path);
                 grant_library_scopes(app.handle(), &index, &covers_dir);
+            }
+            if let Ok((cache_dir, _index_path)) = offline_cache_paths(app.handle()) {
+                grant_offline_cache_scope(app.handle(), &cache_dir);
             }
             Ok(())
         })

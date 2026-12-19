@@ -2,6 +2,7 @@
 
 import { useLibraryStore } from "../store/libraryStore";
 import { LocalLibrarySection } from "./LocalLibrarySection";
+import { OfflineCacheSection } from "./OfflineCacheSection";
 import { PlaylistsLibrarySection } from "./PlaylistsLibrarySection";
 import { RecentHistorySection } from "./RecentHistorySection";
 import { TrackCollectionCard } from "./TrackCollectionCard";
@@ -13,6 +14,7 @@ export type LibrarySectionFilter =
   | "likes"
   | "history"
   | "uploads"
+  | "offline"
   | "local";
 
 interface LibraryViewProps {
@@ -22,6 +24,7 @@ interface LibraryViewProps {
   onSelectPlaylist: (playlistId: string) => void;
   onExploreSearch: () => void;
   isDesktop?: boolean;
+  isOfflineMode?: boolean;
 }
 
 const SECTION_OPTIONS: { id: LibrarySectionFilter; label: string }[] = [
@@ -39,20 +42,31 @@ export function LibraryView({
   onSelectPlaylist,
   onExploreSearch,
   isDesktop = false,
+  isOfflineMode = false,
 }: LibraryViewProps) {
   const likedTracks = useLibraryStore((state) => state.likedTracks);
   const likesLoading = useLibraryStore((state) => state.likesLoading);
   const likesError = useLibraryStore((state) => state.likesError);
   const loadLikes = useLibraryStore((state) => state.loadLikes);
 
-  const visibleOptions = isDesktop
-    ? [...SECTION_OPTIONS, { id: "local" as const, label: "Nhạc trên máy" }]
+  const visibleOptions: { id: LibrarySectionFilter; label: string }[] = isDesktop
+    ? isOfflineMode
+      ? [
+          { id: "offline", label: "Đã tải về (Offline)" },
+          { id: "local", label: "Nhạc trên máy" },
+        ]
+      : [
+          ...SECTION_OPTIONS,
+          { id: "offline", label: "Đã tải về (Offline)" },
+          { id: "local", label: "Nhạc trên máy" },
+        ]
     : SECTION_OPTIONS;
 
-  const showPlaylists = section === "all" || section === "playlists";
-  const showLikes = section === "all" || section === "likes";
-  const showHistory = section === "all" || section === "history";
-  const showUploads = section === "all" || section === "uploads";
+  const showPlaylists = !isOfflineMode && (section === "all" || section === "playlists");
+  const showLikes = !isOfflineMode && (section === "all" || section === "likes");
+  const showHistory = !isOfflineMode && (section === "all" || section === "history");
+  const showUploads = !isOfflineMode && (section === "all" || section === "uploads");
+  const showOffline = isDesktop && (section === "all" || section === "offline");
   const showLocal = isDesktop && (section === "all" || section === "local");
 
   return (
@@ -61,7 +75,9 @@ export function LibraryView({
         <div>
           <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">Thư viện</h1>
           <p className="mt-1 text-[14px] text-[var(--label-2)]">
-            Playlist, bài hát yêu thích, nghe gần đây và nhạc cá nhân của {displayName}.
+            {isOfflineMode
+              ? "Phát trực tiếp bài hát đã tải về và thư mục nhạc trên máy khi không có kết nối."
+              : `Playlist, bài hát yêu thích, nghe gần đây và nhạc cá nhân của ${displayName}.`}
           </p>
         </div>
 
@@ -121,6 +137,8 @@ export function LibraryView({
       {showHistory ? <RecentHistorySection onExploreSearch={onExploreSearch} /> : null}
 
       {showUploads ? <TrackList /> : null}
+
+      {showOffline ? <OfflineCacheSection /> : null}
 
       {showLocal ? <LocalLibrarySection /> : null}
     </section>

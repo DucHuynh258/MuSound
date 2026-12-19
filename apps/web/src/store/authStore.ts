@@ -10,15 +10,19 @@ import {
   logoutUser,
   registerUser,
 } from "../lib/api";
+import { desktopBridge } from "../lib/desktopBridge";
 
-export type AuthStatus = "idle" | "loading" | "authenticated" | "unauthenticated";
+export type AuthStatus = "idle" | "loading" | "authenticated" | "unauthenticated" | "offline";
 
 interface AuthState {
   user: User | null;
   status: AuthStatus;
   error: string | null;
   hydrated: boolean;
+  isOfflineMode: boolean;
   hydrate: () => Promise<void>;
+  enterOfflineMode: () => void;
+  retryOnline: () => Promise<void>;
   login: (input: LoginInput) => Promise<User>;
   register: (input: RegisterInput) => Promise<User>;
   logout: () => Promise<void>;
@@ -42,6 +46,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   status: "idle",
   error: null,
   hydrated: false,
+  isOfflineMode: false,
 
   hydrate: async () => {
     if (get().hydrated) {
@@ -56,17 +61,42 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     inFlightHydration = (async () => {
       try {
         const user = await fetchCurrentUser();
-        set({ user, status: "authenticated", hydrated: true, error: null });
+        set({
+          user,
+          status: "authenticated",
+          hydrated: true,
+          error: null,
+          isOfflineMode: false,
+        });
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           clearDesktopAuthToken();
-          set({ user: null, status: "unauthenticated", hydrated: true, error: null });
+          set({
+            user: null,
+            status: "unauthenticated",
+            hydrated: true,
+            error: null,
+            isOfflineMode: false,
+          });
+        } else if (
+          desktopBridge.isDesktop() &&
+          error instanceof ApiError &&
+          error.code === "NETWORK_ERROR"
+        ) {
+          set({
+            user: null,
+            status: "offline",
+            hydrated: true,
+            error: toErrorMessage(error),
+            isOfflineMode: true,
+          });
         } else {
           set({
             user: null,
             status: "unauthenticated",
             hydrated: true,
             error: toErrorMessage(error),
+            isOfflineMode: false,
           });
         }
       } finally {
@@ -77,15 +107,38 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return inFlightHydration;
   },
 
+  enterOfflineMode: () => {
+    if (!desktopBridge.isDesktop()) {
+      return;
+    }
+    set({
+      user: null,
+      status: "offline",
+      hydrated: true,
+      isOfflineMode: true,
+    });
+  },
+
+  retryOnline: async () => {
+    set({ hydrated: false, isOfflineMode: false, status: "idle", error: null });
+    await get().hydrate();
+  },
+
   login: async (input) => {
     set({ status: "loading", error: null });
     try {
       const user = await loginUser(input);
-      set({ user, status: "authenticated", hydrated: true, error: null });
+      set({
+        user,
+        status: "authenticated",
+        hydrated: true,
+        error: null,
+        isOfflineMode: false,
+      });
       return user;
     } catch (error) {
       const message = toErrorMessage(error);
-      set({ user: null, status: "unauthenticated", error: message });
+      set({ user: null, status: "unauthenticated", error: message, isOfflineMode: false });
       throw error;
     }
   },
@@ -94,11 +147,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ status: "loading", error: null });
     try {
       const user = await registerUser(input);
-      set({ user, status: "authenticated", hydrated: true, error: null });
+      set({
+        user,
+        status: "authenticated",
+        hydrated: true,
+        error: null,
+        isOfflineMode: false,
+      });
       return user;
     } catch (error) {
       const message = toErrorMessage(error);
-      set({ user: null, status: "unauthenticated", error: message });
+      set({ user: null, status: "unauthenticated", error: message, isOfflineMode: false });
       throw error;
     }
   },
@@ -107,7 +166,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       await logoutUser();
     } finally {
-      set({ user: null, status: "unauthenticated", hydrated: true, error: null });
+      set({
+        user: null,
+        status: "unauthenticated",
+        hydrated: true,
+        error: null,
+        isOfflineMode: false,
+      });
     }
   },
 

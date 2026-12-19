@@ -4,9 +4,11 @@ import type { Track } from "@musound/shared";
 import {
   AlertCircle,
   ArrowLeft,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Disc3,
+  Download,
   ListEnd,
   ListMusic,
   ListPlus,
@@ -20,10 +22,13 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { ApiError } from "../lib/api";
+import { desktopBridge } from "../lib/desktopBridge";
 import { formatDuration } from "../lib/format";
+import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { useTracksStore } from "../store/tracksStore";
+import { OfflineDownloadButton } from "./OfflineDownloadButton";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
 
@@ -86,6 +91,16 @@ export function PlaylistDetailView({
   const [showAddTracks, setShowAddTracks] = useState(false);
   const [trackFilter, setTrackFilter] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [isDesktop, setIsDesktop] = useState(false);
+  const [downloadingPlaylist, setDownloadingPlaylist] = useState(false);
+  const [offlineNotice, setOfflineNotice] = useState<string | null>(null);
+
+  const statusesById = useOfflineStore((state) => state.statusesById);
+  const savePlaylistOffline = useOfflineStore((state) => state.savePlaylistOffline);
+
+  useEffect(() => {
+    setIsDesktop(desktopBridge.isDesktop());
+  }, []);
 
   useEffect(() => {
     setIsEditing(false);
@@ -93,11 +108,17 @@ export function PlaylistDetailView({
     setShowAddTracks(false);
     setEditError(null);
     setActionError(null);
+    setOfflineNotice(null);
     void loadPlaylistDetail(playlistId);
   }, [playlistId, loadPlaylistDetail]);
 
   const tracks = useMemo(() => detail?.tracks ?? [], [detail]);
   const existingTrackIds = useMemo(() => new Set(tracks.map((item) => item.id)), [tracks]);
+  const offlineSavedCount = useMemo(
+    () => tracks.filter((item) => statusesById[item.id] === "saved").length,
+    [tracks, statusesById]
+  );
+  const allTracksSavedOffline = tracks.length > 0 && offlineSavedCount === tracks.length;
 
   const candidateLibraryTracks = useMemo(() => {
     const q = trackFilter.trim().toLowerCase();
@@ -237,6 +258,33 @@ export function PlaylistDetailView({
     }
   }
 
+  async function handleSavePlaylistOffline() {
+    if (tracks.length === 0 || downloadingPlaylist) {
+      return;
+    }
+    setActionError(null);
+    setOfflineNotice(null);
+    setDownloadingPlaylist(true);
+    try {
+      const summary = await savePlaylistOffline(tracks);
+      if (summary.failedCount > 0) {
+        setActionError(
+          `Đã lưu ${summary.savedCount} bài hát, ${summary.failedCount} bài tải thất bại.`
+        );
+      } else if (summary.savedCount > 0) {
+        setOfflineNotice(
+          `Đã lưu ${summary.savedCount} bài hát để nghe offline${
+            summary.skippedCount > 0 ? ` (bỏ qua ${summary.skippedCount} bài đã có)` : ""
+          }.`
+        );
+      } else {
+        setOfflineNotice("Tất cả bài hát trong playlist đã được lưu offline.");
+      }
+    } finally {
+      setDownloadingPlaylist(false);
+    }
+  }
+
   return (
     <section aria-label={`Chi tiết playlist ${displayName}`} className="space-y-6">
       <div>
@@ -368,6 +416,33 @@ export function PlaylistDetailView({
                     <span>Phát ngẫu nhiên</span>
                   </button>
 
+                  {isDesktop ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleSavePlaylistOffline()}
+                      disabled={tracks.length === 0 || downloadingPlaylist || allTracksSavedOffline}
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[14px] font-medium text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:min-h-[38px]"
+                    >
+                      {downloadingPlaylist ? (
+                        <Disc3 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : allTracksSavedOffline ? (
+                        <CheckCircle2
+                          className="h-4 w-4 text-[var(--accent-text)]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Download className="h-4 w-4" aria-hidden="true" />
+                      )}
+                      <span>
+                        {downloadingPlaylist
+                          ? `Đang tải (${offlineSavedCount}/${tracks.length})`
+                          : allTracksSavedOffline
+                            ? "Đã lưu offline"
+                            : "Tải cả playlist"}
+                      </span>
+                    </button>
+                  ) : null}
+
                   <button
                     type="button"
                     onClick={() => setShowAddTracks((prev) => !prev)}
@@ -441,6 +516,12 @@ export function PlaylistDetailView({
           </div>
         ) : null}
       </div>
+
+      {offlineNotice ? (
+        <div className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] px-4 py-3 text-[14px] font-medium text-[var(--label)]">
+          {offlineNotice}
+        </div>
+      ) : null}
 
       {detailError || actionError ? (
         <div
@@ -657,6 +738,8 @@ export function PlaylistDetailView({
                   </div>
 
                   <div className="flex shrink-0 items-center gap-0.5">
+                    <OfflineDownloadButton track={track} />
+
                     <button
                       type="button"
                       disabled={!canMoveUp || saving}

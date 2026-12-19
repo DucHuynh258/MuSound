@@ -69,4 +69,37 @@ describe("localLibrary helpers", () => {
     expect(remoteSrc).toBe(`http://localhost:4000/api/tracks/${serverTrack.id}/stream`);
     expect(getStreamUrl).toHaveBeenCalledWith(serverTrack.id);
   });
+
+  it("prioritizes LocalLibrary -> OfflineCache -> online API stream", () => {
+    const convertFileSrc = vi.fn((path: string) => `asset://localhost/${encodeURIComponent(path)}`);
+    const getStreamUrl = vi.fn((id: string) => `http://localhost:4000/api/tracks/${id}/stream`);
+    const offlinePath =
+      "C:\\Users\\User\\AppData\\Roaming\\com.musound.desktop\\offline-cache\\11111111-1111-4111-8111-111111111111.m4a";
+    const getOfflinePath = vi.fn((id: string) => (id === serverTrack.id ? offlinePath : null));
+    const localTrack = toLocalTrack({ ...sampleRecord, id: serverTrack.id, coverPath: null }, convertFileSrc);
+
+    // 1. LocalLibrary wins even when an offline path exists for the same ID
+    expect(
+      resolveTrackAudioSrc(localTrack, { convertFileSrc, getStreamUrl, getOfflinePath })
+    ).toBe(`asset://localhost/${encodeURIComponent(sampleRecord.localPath)}`);
+    expect(getOfflinePath).not.toHaveBeenCalled();
+    expect(getStreamUrl).not.toHaveBeenCalled();
+
+    // 2. OfflineCache wins over online API stream when available
+    expect(
+      resolveTrackAudioSrc(serverTrack, { convertFileSrc, getStreamUrl, getOfflinePath })
+    ).toBe(`asset://localhost/${encodeURIComponent(offlinePath)}`);
+    expect(getOfflinePath).toHaveBeenCalledWith(serverTrack.id);
+    expect(getStreamUrl).not.toHaveBeenCalled();
+
+    // 3. Falls back to online API stream when neither local nor offline copy exists
+    const uncachedTrack: Track = {
+      ...serverTrack,
+      id: "22222222-2222-4222-8222-222222222222",
+    };
+    expect(
+      resolveTrackAudioSrc(uncachedTrack, { convertFileSrc, getStreamUrl, getOfflinePath })
+    ).toBe(`http://localhost:4000/api/tracks/${uncachedTrack.id}/stream`);
+    expect(getStreamUrl).toHaveBeenCalledWith(uncachedTrack.id);
+  });
 });

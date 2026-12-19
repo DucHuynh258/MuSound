@@ -6,6 +6,7 @@ export interface AudioFallbackDeps {
   probeStream: (trackId: string) => Promise<StreamProbeResult>;
   activateIframeFallback: (reason?: string) => void;
   setPlaybackError: (message: string | null) => void;
+  isOfflineMode?: boolean;
 }
 
 const DEFAULT_FALLBACK_REASON =
@@ -13,6 +14,8 @@ const DEFAULT_FALLBACK_REASON =
 const DEFAULT_AUDIO_ERROR = "Không thể phát tệp âm thanh này. Vui lòng thử lại.";
 const LOCAL_AUDIO_ERROR =
   "Không thể phát tệp nhạc trên máy. Vui lòng kiểm tra tệp còn tồn tại.";
+const OFFLINE_AUDIO_ERROR =
+  "Không thể phát tệp âm thanh offline. Vui lòng kiểm tra kết nối hoặc tải lại bài hát.";
 
 /**
  * Inspects an HTML5 <audio> error for the active track and switches YouTube tracks
@@ -25,6 +28,11 @@ export async function resolveAudioErrorFallback(
 ): Promise<void> {
   if (isLocalTrack(track)) {
     deps.setPlaybackError(LOCAL_AUDIO_ERROR);
+    return;
+  }
+
+  if (deps.isOfflineMode) {
+    deps.setPlaybackError(OFFLINE_AUDIO_ERROR);
     return;
   }
 
