@@ -235,41 +235,57 @@ describe("YouTubeMusicProvider direct stream LRU cache & lightweight download fo
     expect(refreshed.map((c) => c.sourceId)).toEqual(["rel-1", "rel-2"]);
   });
 
-  it("passes --js-runtimes node to yt-dlp for resolveUrl, getDirectStreamUrl, and downloadLightweightAudio", async () => {
-    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-js-runtime-"));
-    tempDirs.push(workDir);
-    const seenArgs: string[][] = [];
+  it("retries openStreamProxy up to 3 attempts on fresh uncached upstream 403s and throws after exhausting retries", async () => {
+    let extractCalls = 0;
+    const originalFetch = globalThis.fetch;
 
-    const provider = new YouTubeMusicProvider({
-      runYtDlp: async (args) => {
-        seenArgs.push(args);
-        if (args.includes("after_move:filepath")) {
-          const template = args[args.indexOf("-o") + 1] ?? "";
-          const actualPath = template.replace("%(ext)s", "m4a");
-          await fsp.mkdir(path.dirname(actualPath), { recursive: true });
-          await fsp.writeFile(actualPath, Buffer.from("AUDIO", "utf8"));
-          return `${actualPath}\n`;
-        }
-        return JSON.stringify({
-          id: "vid123",
-          title: "Test Track",
-          channel: "Test Artist",
-          duration: 120,
-          url: "https://cdn.example.test/vid123.m4a",
-          ext: "m4a",
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("attempt-3")) {
+        return new Response("AUDIO-BYTES", {
+          status: 200,
+          headers: { "content-type": "audio/mp4", "content-length": "11" },
         });
-      },
-    });
+      }
+      return new Response("Forbidden", { status: 403 });
+    }) as typeof fetch;
 
-    await provider.resolveUrl("https://www.youtube.com/watch?v=vid123");
-    await provider.getDirectStreamUrl("vid123");
-    await provider.downloadLightweightAudio("vid123", path.join(workDir, "audio"));
+    try {
+      const succeedingProvider = new YouTubeMusicProvider({
+        streamCacheTtlMs: 60_000,
+        runYtDlp: async () => {
+          extractCalls += 1;
+          return JSON.stringify({
+            url: `https://cdn.example.test/attempt-${extractCalls}.m4a`,
+            ext: "m4a",
+          });
+        },
+      });
 
-    expect(seenArgs).toHaveLength(3);
-    for (const args of seenArgs) {
-      const idx = args.indexOf("--js-runtimes");
-      expect(idx).toBeGreaterThanOrEqual(0);
-      expect(args[idx + 1]).toBe("node");
+      const streamResult = await succeedingProvider.openStreamProxy("uncached123");
+      expect(extractCalls).toBe(3);
+      expect(streamResult.contentType).toBe("audio/mp4");
+      streamResult.cleanup?.();
+      streamResult.stream.destroy();
+
+      let failCalls = 0;
+      const failingProvider = new YouTubeMusicProvider({
+        streamCacheTtlMs: 60_000,
+        runYtDlp: async () => {
+          failCalls += 1;
+          return JSON.stringify({
+            url: `https://cdn.example.test/fail-${failCalls}.m4a`,
+            ext: "m4a",
+          });
+        },
+      });
+
+      await expect(failingProvider.openStreamProxy("always403")).rejects.toBeInstanceOf(
+        StreamUnavailableError
+      );
+      expect(failCalls).toBe(3);
+    } finally {
+      globalThis.fetch = originalFetch;
     }
   });
 

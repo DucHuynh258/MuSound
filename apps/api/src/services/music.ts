@@ -333,8 +333,6 @@ export class YouTubeMusicProvider implements MusicProvider {
       : url.trim();
 
     const stdout = await this.runYtDlp([
-      "--js-runtimes",
-      "node",
       "--dump-single-json",
       "--no-playlist",
       "--no-warnings",
@@ -483,8 +481,6 @@ export class YouTubeMusicProvider implements MusicProvider {
 
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
     const stdout = await this.runYtDlp([
-      "--js-runtimes",
-      "node",
       "-f",
       "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio",
       "--dump-single-json",
@@ -524,12 +520,12 @@ export class YouTubeMusicProvider implements MusicProvider {
   }
 
   async openStreamProxy(sourceId: string): Promise<MusicStreamResult> {
-    let wasCached = this.directStreamCache.has(sourceId);
+    const maxAttempts = 3;
     let direct = await this.getDirectStreamUrl(sourceId);
     let controller = new AbortController();
 
     let upstream: Response | null = null;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       try {
         upstream = await fetch(direct.url, {
           headers: direct.httpHeaders,
@@ -544,8 +540,7 @@ export class YouTubeMusicProvider implements MusicProvider {
       }
 
       this.directStreamCache.delete(sourceId);
-      if (attempt === 0 && wasCached) {
-        wasCached = false;
+      if (attempt < maxAttempts - 1) {
         controller = new AbortController();
         direct = await this.getDirectStreamUrl(sourceId);
         continue;
@@ -598,8 +593,6 @@ export class YouTubeMusicProvider implements MusicProvider {
 
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
     const stdout = await this.runYtDlp([
-      "--js-runtimes",
-      "node",
       "-f",
       "bestaudio[ext=m4a]/bestaudio[abr<=160]/bestaudio",
       "--no-playlist",
