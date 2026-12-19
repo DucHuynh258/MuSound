@@ -165,7 +165,10 @@ export const searchResponseSchema = z.object({
 });
 export type SearchResponse = z.infer<typeof searchResponseSchema>;
 
+export const MAX_IMPORT_PLAYLIST_TRACKS = 100;
+
 const YOUTUBE_VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+const YOUTUBE_PLAYLIST_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const YOUTUBE_HOSTS = new Set([
   "youtube.com",
   "www.youtube.com",
@@ -232,6 +235,54 @@ export const resolveYouTubeInputSchema = z.object({
     }),
 });
 export type ResolveYouTubeInput = z.infer<typeof resolveYouTubeInputSchema>;
+
+/**
+ * Extracts a normalized YouTube playlist ID (`list` query param) from valid
+ * YouTube / YouTube Music URLs, or returns null when absent or invalid.
+ */
+export function extractYouTubePlaylistId(rawUrl: string): string | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!YOUTUBE_HOSTS.has(host)) {
+    return null;
+  }
+
+  const playlistId = parsed.searchParams.get("list")?.trim() ?? "";
+  return YOUTUBE_PLAYLIST_ID_PATTERN.test(playlistId) ? playlistId : null;
+}
+
+export const importYouTubePlaylistInputSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .min(1, "Vui lòng dán đường dẫn playlist YouTube")
+    .refine((val) => extractYouTubePlaylistId(val) !== null, {
+      message:
+        "Đường dẫn playlist YouTube không hợp lệ. Hãy dán link playlist từ YouTube hoặc YouTube Music.",
+    }),
+  name: z
+    .string()
+    .trim()
+    .max(120, "Tên playlist tối đa 120 ký tự")
+    .optional(),
+  targetPlaylistId: z.string().uuid("Mã playlist đích không hợp lệ").optional(),
+});
+export type ImportYouTubePlaylistInput = z.infer<typeof importYouTubePlaylistInputSchema>;
 
 export const playlistSchema = z.object({
   id: z.string().uuid(),
@@ -322,6 +373,14 @@ export const deletePlaylistResponseSchema = z.object({
   id: z.string().uuid(),
 });
 export type DeletePlaylistResponse = z.infer<typeof deletePlaylistResponseSchema>;
+
+export const importYouTubePlaylistResponseSchema = z.object({
+  playlist: playlistDetailSchema,
+  importedCount: z.number().int().nonnegative(),
+  skippedCount: z.number().int().nonnegative(),
+  truncated: z.boolean(),
+});
+export type ImportYouTubePlaylistResponse = z.infer<typeof importYouTubePlaylistResponseSchema>;
 
 export const likedTrackIdsResponseSchema = z.object({
   likedTrackIds: z.array(z.string().uuid()),

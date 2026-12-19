@@ -7,6 +7,8 @@ import {
   DESKTOP_CLIENT_VALUE,
   type DeletePlaylistResponse,
   type HistoryListResponse,
+  type ImportYouTubePlaylistInput,
+  type ImportYouTubePlaylistResponse,
   type LikesListResponse,
   type LoginInput,
   type LogoutResponse,
@@ -337,6 +339,15 @@ export async function reorderPlaylistTracks(
     }
   );
   return res.playlist;
+}
+
+export async function importYouTubePlaylist(
+  input: ImportYouTubePlaylistInput
+): Promise<ImportYouTubePlaylistResponse> {
+  return apiFetch<ImportYouTubePlaylistResponse>("/api/playlists/import-youtube", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 export async function fetchLikes(): Promise<LikesListResponse> {
