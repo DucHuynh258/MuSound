@@ -2,7 +2,14 @@
 
 import type { LoginInput, RegisterInput, User } from "@musound/shared";
 import { create } from "zustand";
-import { ApiError, fetchCurrentUser, loginUser, logoutUser, registerUser } from "../lib/api";
+import {
+  ApiError,
+  clearDesktopAuthToken,
+  fetchCurrentUser,
+  loginUser,
+  logoutUser,
+  registerUser,
+} from "../lib/api";
 
 export type AuthStatus = "idle" | "loading" | "authenticated" | "unauthenticated";
 
@@ -52,6 +59,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         set({ user, status: "authenticated", hydrated: true, error: null });
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
+          clearDesktopAuthToken();
           set({ user: null, status: "unauthenticated", hydrated: true, error: null });
         } else {
           set({

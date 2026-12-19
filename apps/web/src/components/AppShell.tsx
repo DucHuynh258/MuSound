@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 import { type CSSProperties, useEffect, useState } from "react";
 import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
+import { desktopBridge } from "../lib/desktopBridge";
 import { useAuthStore } from "../store/authStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
@@ -66,6 +67,7 @@ export function AppShell() {
   const { loadLikes, loadHistory, reset: resetLibrary } = useLibraryStore();
   const resetPlayer = usePlayerStore((state) => state.reset);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
+  const isPlaying = usePlayerStore((state) => state.isPlaying);
   const resetSearch = useSearchStore((state) => state.reset);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
@@ -80,6 +82,45 @@ export function AppShell() {
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
+
+  useEffect(() => {
+    if (!desktopBridge.isDesktop()) {
+      return;
+    }
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void desktopBridge
+      .onTrayAction((action) => {
+        const player = usePlayerStore.getState();
+        if (action === "toggle-play") {
+          player.togglePlayPause();
+        } else if (action === "next") {
+          player.nextTrack();
+        } else if (action === "prev") {
+          player.prevTrack();
+        }
+      })
+      .then((fn) => {
+        if (disposed) {
+          fn();
+        } else {
+          unlisten = fn;
+        }
+      });
+
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    void desktopBridge.syncTrayState({
+      title: currentTrack?.title ?? null,
+      artist: currentTrack?.artist ?? null,
+      isPlaying,
+    });
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artist, isPlaying]);
 
   useEffect(() => {
     if (hydrated && status === "unauthenticated") {
