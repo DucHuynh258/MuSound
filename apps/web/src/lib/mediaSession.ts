@@ -1,4 +1,4 @@
-import type { Track } from "@musound/shared";
+import type { PlayableTrack } from "./localLibrary";
 
 export interface MediaMetadataInitLike {
   title: string;
@@ -37,7 +37,7 @@ export function getBrowserMediaSession(): MediaSessionLike | null {
 }
 
 export function syncMediaSessionMetadata(
-  track: Track | null,
+  track: PlayableTrack | null,
   session: MediaSessionLike | null = getBrowserMediaSession(),
   createMetadata?: (init: MediaMetadataInitLike) => unknown
 ): void {
@@ -71,7 +71,7 @@ export function syncMediaSessionMetadata(
 
 export function syncMediaSessionPlayback(
   input: {
-    track: Track | null;
+    track: PlayableTrack | null;
     isPlaying: boolean;
     currentTime: number;
     duration: number;

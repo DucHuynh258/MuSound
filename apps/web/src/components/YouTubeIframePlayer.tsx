@@ -2,6 +2,7 @@
 
 import { ChevronDown, ChevronUp, Youtube } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { isLocalTrack } from "../lib/localLibrary";
 import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
 
@@ -192,7 +193,11 @@ export function YouTubeIframePlayer() {
               if (stateCode === playingCode) {
                 setIsPlaying(true);
                 const activeTrack = usePlayerStore.getState().currentTrack;
-                if (activeTrack && recordedTrackIdRef.current !== activeTrack.id) {
+                if (
+                  activeTrack &&
+                  !isLocalTrack(activeTrack) &&
+                  recordedTrackIdRef.current !== activeTrack.id
+                ) {
                   recordedTrackIdRef.current = activeTrack.id;
                   void useLibraryStore
                     .getState()

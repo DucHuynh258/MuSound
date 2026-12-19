@@ -1,12 +1,19 @@
 "use client";
 
 import { useLibraryStore } from "../store/libraryStore";
+import { LocalLibrarySection } from "./LocalLibrarySection";
 import { PlaylistsLibrarySection } from "./PlaylistsLibrarySection";
 import { RecentHistorySection } from "./RecentHistorySection";
 import { TrackCollectionCard } from "./TrackCollectionCard";
 import { TrackList } from "./TrackList";
 
-export type LibrarySectionFilter = "all" | "playlists" | "likes" | "history" | "uploads";
+export type LibrarySectionFilter =
+  | "all"
+  | "playlists"
+  | "likes"
+  | "history"
+  | "uploads"
+  | "local";
 
 interface LibraryViewProps {
   displayName: string;
@@ -14,6 +21,7 @@ interface LibraryViewProps {
   onSectionChange: (section: LibrarySectionFilter) => void;
   onSelectPlaylist: (playlistId: string) => void;
   onExploreSearch: () => void;
+  isDesktop?: boolean;
 }
 
 const SECTION_OPTIONS: { id: LibrarySectionFilter; label: string }[] = [
@@ -30,16 +38,22 @@ export function LibraryView({
   onSectionChange,
   onSelectPlaylist,
   onExploreSearch,
+  isDesktop = false,
 }: LibraryViewProps) {
   const likedTracks = useLibraryStore((state) => state.likedTracks);
   const likesLoading = useLibraryStore((state) => state.likesLoading);
   const likesError = useLibraryStore((state) => state.likesError);
   const loadLikes = useLibraryStore((state) => state.loadLikes);
 
+  const visibleOptions = isDesktop
+    ? [...SECTION_OPTIONS, { id: "local" as const, label: "Nhạc trên máy" }]
+    : SECTION_OPTIONS;
+
   const showPlaylists = section === "all" || section === "playlists";
   const showLikes = section === "all" || section === "likes";
   const showHistory = section === "all" || section === "history";
   const showUploads = section === "all" || section === "uploads";
+  const showLocal = isDesktop && (section === "all" || section === "local");
 
   return (
     <section aria-label="Thư viện" className="space-y-6">
@@ -57,7 +71,7 @@ export function LibraryView({
           aria-label="Lọc mục thư viện"
           className="flex flex-wrap gap-1 rounded-xl bg-[var(--fill-subtle)] p-1 sm:inline-flex"
         >
-          {SECTION_OPTIONS.map((option) => {
+          {visibleOptions.map((option) => {
             const isSelected = section === option.id;
             return (
               <button
@@ -107,6 +121,8 @@ export function LibraryView({
       {showHistory ? <RecentHistorySection onExploreSearch={onExploreSearch} /> : null}
 
       {showUploads ? <TrackList /> : null}
+
+      {showLocal ? <LocalLibrarySection /> : null}
     </section>
   );
 }

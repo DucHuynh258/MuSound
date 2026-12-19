@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronUp, ListMusic, Loader2, Play, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { formatDuration } from "../lib/format";
+import { isLocalTrack } from "../lib/localLibrary";
 import { usePlayerStore } from "../store/playerStore";
 import { TrackArtwork } from "./TrackArtwork";
 
@@ -196,6 +197,7 @@ export function QueueListContent({ variant, onPlayTrackFromQueue }: QueueListCon
                   </div>
                   <p className="truncate text-[12px] text-[var(--label-2)]">
                     {track.artist}
+                    {isLocalTrack(track) ? " · Trên máy" : ""}
                     {track.durationSec > 0 ? ` · ${formatDuration(track.durationSec)}` : ""}
                   </p>
                 </div>

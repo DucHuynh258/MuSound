@@ -8,6 +8,7 @@ import {
 } from "@musound/shared";
 import { create } from "zustand";
 import { fetchRelatedTracks, fetchTrack, triggerTrackCache } from "../lib/api";
+import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
 
 const MAX_NATURAL_PROGRESS_STEP_SEC = 5;
 const CACHE_REFRESH_DELAYS_MS = [4_000, 10_000, 20_000] as const;
@@ -87,7 +88,7 @@ export interface NextTrackOptions {
 }
 
 interface PlayerState {
-  currentTrack: Track | null;
+  currentTrack: PlayableTrack | null;
   isPlaying: boolean;
   currentTime: number;
   duration: number;
@@ -99,7 +100,7 @@ interface PlayerState {
   lastProgressTime: number | null;
   cacheTriggeredTrackIds: string[];
 
-  queue: Track[];
+  queue: PlayableTrack[];
   queueIndex: number;
   isShuffled: boolean;
   repeatMode: RepeatMode;
@@ -110,11 +111,11 @@ interface PlayerState {
   isQueueOpen: boolean;
   isPlayerSheetOpen: boolean;
 
-  playTrack: (track: Track) => void;
-  playNow: (track: Track, queue?: Track[]) => void;
+  playTrack: (track: PlayableTrack) => void;
+  playNow: (track: PlayableTrack, queue?: PlayableTrack[]) => void;
   playQueueIndex: (index: number) => void;
-  enqueue: (track: Track) => void;
-  playNext: (track: Track) => void;
+  enqueue: (track: PlayableTrack) => void;
+  playNext: (track: PlayableTrack) => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
@@ -144,12 +145,12 @@ interface PlayerState {
   setIsPlaying: (playing: boolean) => void;
   setPlaybackError: (message: string | null) => void;
   activateIframeFallback: (reason?: string) => void;
-  updateTrack: (track: Track) => void;
+  updateTrack: (track: PlayableTrack) => void;
   reset: () => void;
 }
 
 const initialState = {
-  currentTrack: null as Track | null,
+  currentTrack: null as PlayableTrack | null,
   isPlaying: false,
   currentTime: 0,
   duration: 0,
@@ -160,7 +161,7 @@ const initialState = {
   activeListenedSeconds: 0,
   lastProgressTime: null as number | null,
   cacheTriggeredTrackIds: [] as string[],
-  queue: [] as Track[],
+  queue: [] as PlayableTrack[],
   queueIndex: -1,
   isShuffled: false,
   repeatMode: "off" as RepeatMode,
@@ -172,7 +173,7 @@ const initialState = {
   isPlayerSheetOpen: false,
 };
 
-function trackActivationState(track: Track) {
+function trackActivationState(track: PlayableTrack) {
   return {
     currentTrack: track,
     isPlaying: true,
@@ -541,10 +542,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       repeatMode === "off" &&
       autoplayEnabled &&
       currentTrack &&
+      !isLocalTrack(currentTrack) &&
       !isFetchingAutoplay
     ) {
       const requestId = ++autoplayRequestSeq;
-      const exclude = Array.from(new Set(queue.map((item) => item.id)));
+      const exclude = Array.from(
+        new Set(queue.filter((item) => !isLocalTrack(item)).map((item) => item.id))
+      );
       const fetchFn = customAutoplayClient?.fetchRelatedTracks ?? fetchRelatedTracks;
 
       set({ isPlaying: false, isFetchingAutoplay: true });

@@ -1,11 +1,11 @@
 "use client";
 
-import type { Track } from "@musound/shared";
 import { Heart } from "lucide-react";
+import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
 import { useLibraryStore } from "../store/libraryStore";
 
 interface LikeButtonProps {
-  track: Track | null;
+  track: PlayableTrack | null;
   variant?: "row" | "desktop-bar" | "mobile-sheet";
   className?: string;
 }
@@ -22,6 +22,10 @@ export function LikeButton({ track, variant = "row", className = "" }: LikeButto
   const likedIds = useLibraryStore((state) => state.likedIds);
   const pendingLikeIds = useLibraryStore((state) => state.pendingLikeIds);
   const toggleLike = useLibraryStore((state) => state.toggleLike);
+
+  if (isLocalTrack(track)) {
+    return null;
+  }
 
   const isLiked = track ? likedIds.has(track.id) : false;
   const isPending = track ? pendingLikeIds.has(track.id) : false;

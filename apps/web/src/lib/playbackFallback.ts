@@ -1,5 +1,6 @@
-import { STREAM_UNAVAILABLE, type Track } from "@musound/shared";
+import { STREAM_UNAVAILABLE } from "@musound/shared";
 import type { StreamProbeResult } from "./api";
+import { type PlayableTrack, isLocalTrack } from "./localLibrary";
 
 export interface AudioFallbackDeps {
   probeStream: (trackId: string) => Promise<StreamProbeResult>;
@@ -10,6 +11,8 @@ export interface AudioFallbackDeps {
 const DEFAULT_FALLBACK_REASON =
   "Luồng trực tiếp tạm thời gián đoạn, đang phát qua trình phát dự phòng YouTube.";
 const DEFAULT_AUDIO_ERROR = "Không thể phát tệp âm thanh này. Vui lòng thử lại.";
+const LOCAL_AUDIO_ERROR =
+  "Không thể phát tệp nhạc trên máy. Vui lòng kiểm tra tệp còn tồn tại.";
 
 /**
  * Inspects an HTML5 <audio> error for the active track and switches YouTube tracks
@@ -17,9 +20,14 @@ const DEFAULT_AUDIO_ERROR = "Không thể phát tệp âm thanh này. Vui lòng 
  * a 5xx server failure, or a network error.
  */
 export async function resolveAudioErrorFallback(
-  track: Track,
+  track: PlayableTrack,
   deps: AudioFallbackDeps
 ): Promise<void> {
+  if (isLocalTrack(track)) {
+    deps.setPlaybackError(LOCAL_AUDIO_ERROR);
+    return;
+  }
+
   if (track.sourceType === "youtube" && track.sourceId) {
     try {
       const probe = await deps.probeStream(track.id);

@@ -1,4 +1,4 @@
-import type { Track } from "@musound/shared";
+import type { PlayableTrack } from "./localLibrary";
 
 export interface RgbColor {
   r: number;
@@ -79,7 +79,7 @@ function hslToRgb(hueDeg: number, satPct: number, lightPct: number): RgbColor {
  * content layer adapts gently to the currently playing track even without CORS canvas access.
  */
 export function deriveTrackAmbientColor(
-  track: Pick<Track, "id" | "title" | "artist" | "thumbnailUrl"> | null
+  track: Pick<PlayableTrack, "id" | "title" | "artist" | "thumbnailUrl"> | null
 ): AmbientColorPalette | null {
   if (!track) {
     return null;
@@ -164,7 +164,7 @@ async function sampleImageAverageColor(imageUrl: string): Promise<RgbColor | nul
  * succeeds, falling back deterministically to metadata-derived color otherwise.
  */
 export async function resolveTrackAmbientColor(
-  track: Pick<Track, "id" | "title" | "artist" | "thumbnailUrl"> | null,
+  track: Pick<PlayableTrack, "id" | "title" | "artist" | "thumbnailUrl"> | null,
   sampleFn: SampleArtworkFn = sampleImageAverageColor
 ): Promise<AmbientColorPalette | null> {
   if (!track) {

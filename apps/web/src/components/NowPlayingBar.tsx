@@ -2,6 +2,7 @@
 
 import { AlertCircle, ListMusic, Pause, Play, Quote, SkipBack, SkipForward } from "lucide-react";
 import { formatDuration } from "../lib/format";
+import { isLocalTrack } from "../lib/localLibrary";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
 import { LikeButton } from "./LikeButton";
@@ -43,6 +44,7 @@ export function NowPlayingBar() {
   const sliderMax = effectiveDuration > 0 ? effectiveDuration : 1;
   const sliderValue = effectiveDuration > 0 ? Math.min(currentTime, effectiveDuration) : 0;
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
+  const currentIsLocal = isLocalTrack(currentTrack);
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-4 left-64 z-20 hidden px-6 min-[900px]:block">
@@ -162,19 +164,35 @@ export function NowPlayingBar() {
 
             <button
               type="button"
+              disabled={currentIsLocal}
               onClick={() => {
+                if (currentIsLocal) {
+                  return;
+                }
                 if (!isLyricsOpen) {
                   setQueueOpen(false);
                 }
                 toggleLyrics();
               }}
-              aria-expanded={isLyricsOpen}
-              aria-label={isLyricsOpen ? "Đóng lời bài hát" : "Mở lời bài hát"}
-              title={isLyricsOpen ? "Đóng lời bài hát" : "Lời bài hát"}
-              className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full transition-colors hover:bg-[var(--fill-subtle)]"
+              aria-expanded={currentIsLocal ? false : isLyricsOpen}
+              aria-label={
+                currentIsLocal
+                  ? "Lời bài hát không khả dụng cho nhạc trên máy"
+                  : isLyricsOpen
+                    ? "Đóng lời bài hát"
+                    : "Mở lời bài hát"
+              }
+              title={
+                currentIsLocal
+                  ? "Lời bài hát không khả dụng cho nhạc trên máy"
+                  : isLyricsOpen
+                    ? "Đóng lời bài hát"
+                    : "Lời bài hát"
+              }
+              className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
               style={{
-                color: isLyricsOpen ? "var(--accent-text)" : "var(--label)",
-                backgroundColor: isLyricsOpen ? "var(--fill-subtle)" : "transparent",
+                color: isLyricsOpen && !currentIsLocal ? "var(--accent-text)" : "var(--label)",
+                backgroundColor: isLyricsOpen && !currentIsLocal ? "var(--fill-subtle)" : "transparent",
               }}
             >
               <Quote className="h-4 w-4 shrink-0" aria-hidden="true" />

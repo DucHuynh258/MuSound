@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { getTrackStreamUrl, probeTrackStream } from "../lib/api";
+import { probeTrackStream } from "../lib/api";
+import { isLocalTrack, resolveTrackAudioSrc } from "../lib/localLibrary";
 import {
   bindMediaSessionHandlers,
   syncMediaSessionMetadata,
@@ -56,7 +57,7 @@ export function AudioController() {
 
     if (loadedTrackIdRef.current !== currentTrack.id) {
       loadedTrackIdRef.current = currentTrack.id;
-      audio.src = getTrackStreamUrl(currentTrack.id);
+      audio.src = resolveTrackAudioSrc(currentTrack);
       audio.load();
     }
 
@@ -107,7 +108,7 @@ export function AudioController() {
   }, [currentTrack]);
 
   useEffect(() => {
-    if (currentTrack) {
+    if (currentTrack && !isLocalTrack(currentTrack)) {
       useLibraryStore.getState().syncTrack(currentTrack);
       if (currentTrack.isCached || currentTrack.cacheStatus === "cached") {
         useTracksStore.getState().upsertTrack(currentTrack);
@@ -172,7 +173,11 @@ export function AudioController() {
           const state = usePlayerStore.getState();
           if (state.playbackMode === "audio") {
             setIsPlaying(true);
-            if (state.currentTrack && recordedTrackIdRef.current !== state.currentTrack.id) {
+            if (
+              state.currentTrack &&
+              !isLocalTrack(state.currentTrack) &&
+              recordedTrackIdRef.current !== state.currentTrack.id
+            ) {
               recordedTrackIdRef.current = state.currentTrack.id;
               void useLibraryStore
                 .getState()

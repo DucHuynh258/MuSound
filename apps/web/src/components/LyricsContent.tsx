@@ -2,6 +2,7 @@
 
 import { AlertCircle, ArrowDown, Loader2, Music2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isLocalTrack } from "../lib/localLibrary";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
 
@@ -101,13 +102,13 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
   }, []);
 
   useEffect(() => {
-    if (!active || !currentTrack) {
+    if (!active || !currentTrack || isLocalTrack(currentTrack)) {
       return;
     }
     setAutoScrollPaused(false);
     lineRefs.current = [];
     void loadLyrics(currentTrack.id);
-  }, [active, currentTrack?.id, loadLyrics]);
+  }, [active, currentTrack?.id, currentTrack?.sourceType, loadLyrics]);
 
   useEffect(() => {
     if (!active) {
@@ -138,6 +139,20 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
         <p className="text-[15px] font-semibold text-[var(--label)]">Chưa phát bài hát nào</p>
         <p className="text-[13px] text-[var(--label-2)]">
           Chọn một bài hát để xem lời bài hát đồng bộ.
+        </p>
+      </div>
+    );
+  }
+
+  if (isLocalTrack(currentTrack)) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+        <Music2 className="h-8 w-8 text-[var(--label-2)] opacity-60" aria-hidden="true" />
+        <p className="text-[15px] font-semibold text-[var(--label)]">
+          Không hỗ trợ lời bài hát cho nhạc trên máy
+        </p>
+        <p className="text-[13px] text-[var(--label-2)]">
+          Bài hát cục bộ phát trực tiếp từ ổ cứng và không gửi truy vấn tới máy chủ tra cứu lời.
         </p>
       </div>
     );
