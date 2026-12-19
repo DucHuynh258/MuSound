@@ -268,6 +268,15 @@ class FakeMusicProvider implements MusicProvider {
       webpageUrl: "https://www.youtube.com/watch?v=fake",
     };
   }
+  async resolvePlaylist() {
+    return {
+      playlistId: "PLfake",
+      title: "Fake Playlist",
+      description: null,
+      entries: [],
+      truncated: false,
+    };
+  }
   async getDirectStreamUrl(): Promise<DirectStreamInfo> {
     return { url: "https://cdn.example.test/fake.m4a", contentType: "audio/mp4" };
   }

@@ -5,8 +5,10 @@ import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import {
+  MAX_IMPORT_PLAYLIST_TRACKS,
   STREAM_UNAVAILABLE,
   type SearchCandidate,
+  extractYouTubePlaylistId,
   extractYouTubeVideoId,
 } from "@musound/shared";
 import { LRUCache } from "lru-cache";
@@ -46,17 +48,28 @@ export interface DownloadedAudioResult {
   filePath?: string;
 }
 
+export interface ResolvedPlaylist {
+  playlistId: string;
+  title: string;
+  description: string | null;
+  entries: SearchCandidate[];
+  truncated: boolean;
+}
+
 export interface MusicProvider {
   search(query: string): Promise<SearchCandidate[]>;
   resolveUrl(url: string): Promise<SearchCandidate>;
+  resolvePlaylist(url: string, maxItems?: number): Promise<ResolvedPlaylist>;
   getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo>;
   openStreamProxy(sourceId: string): Promise<MusicStreamResult>;
   downloadLightweightAudio(sourceId: string, targetPath: string): Promise<DownloadedAudioResult>;
 }
 
 interface YtDlpRawEntry {
+  _type?: unknown;
   id?: unknown;
   title?: unknown;
+  description?: unknown;
   channel?: unknown;
   uploader?: unknown;
   artist?: unknown;
@@ -69,7 +82,29 @@ interface YtDlpRawEntry {
   ext?: unknown;
   filesize?: unknown;
   filesize_approx?: unknown;
+  availability?: unknown;
   http_headers?: Record<string, unknown>;
+}
+
+interface YtDlpRawPlaylist extends YtDlpRawEntry {
+  playlist_count?: unknown;
+  entries?: unknown;
+}
+
+const UNAVAILABLE_PLAYLIST_TITLE_PATTERN = /^\[(private|deleted|unavailable) video\]$/i;
+
+function isUnavailablePlaylistEntry(entry: YtDlpRawEntry): boolean {
+  if (entry._type === "playlist") {
+    return true;
+  }
+  const rawTitle = typeof entry.title === "string" ? entry.title.trim() : "";
+  if (UNAVAILABLE_PLAYLIST_TITLE_PATTERN.test(rawTitle)) {
+    return true;
+  }
+  if (entry.availability === "private") {
+    return true;
+  }
+  return false;
 }
 
 function extToMimeType(ext: unknown): string {
@@ -306,6 +341,80 @@ export class YouTubeMusicProvider implements MusicProvider {
       throw new StreamUnavailableError("Không tìm thấy thông tin bài hát từ đường dẫn YouTube này");
     }
     return normalized;
+  }
+
+  async resolvePlaylist(
+    url: string,
+    maxItems = MAX_IMPORT_PLAYLIST_TRACKS
+  ): Promise<ResolvedPlaylist> {
+    const playlistId = extractYouTubePlaylistId(url);
+    if (!playlistId) {
+      throw new StreamUnavailableError(
+        "Đường dẫn playlist YouTube không hợp lệ. Hãy dán link playlist từ YouTube hoặc YouTube Music."
+      );
+    }
+
+    const safeLimit = Math.max(1, Math.min(Math.floor(maxItems), MAX_IMPORT_PLAYLIST_TRACKS));
+    const targetUrl = `https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}`;
+    const stdout = await this.runYtDlp([
+      "--flat-playlist",
+      "--dump-single-json",
+      "--no-warnings",
+      "--skip-download",
+      "--playlist-end",
+      String(safeLimit + 1),
+      targetUrl,
+    ]);
+
+    let parsed: YtDlpRawPlaylist;
+    try {
+      parsed = JSON.parse(stdout) as YtDlpRawPlaylist;
+    } catch {
+      throw new StreamUnavailableError("Không thể đọc metadata từ playlist YouTube này");
+    }
+
+    if (!parsed || !Array.isArray(parsed.entries)) {
+      throw new StreamUnavailableError("Không tìm thấy danh sách bài hát trong playlist YouTube này");
+    }
+
+    const rawEntries = parsed.entries as YtDlpRawEntry[];
+    const playlistCount =
+      typeof parsed.playlist_count === "number" && Number.isFinite(parsed.playlist_count)
+        ? parsed.playlist_count
+        : null;
+
+    const validEntries: SearchCandidate[] = [];
+    for (const entry of rawEntries) {
+      if (!entry || typeof entry !== "object" || isUnavailablePlaylistEntry(entry)) {
+        continue;
+      }
+      const normalized = normalizeYtDlpCandidate(entry);
+      if (normalized) {
+        validEntries.push(normalized);
+      }
+    }
+
+    const truncated =
+      rawEntries.length > safeLimit ||
+      validEntries.length > safeLimit ||
+      (playlistCount !== null && playlistCount > safeLimit);
+
+    const title =
+      typeof parsed.title === "string" && parsed.title.trim()
+        ? parsed.title.trim()
+        : "Playlist YouTube";
+    const description =
+      typeof parsed.description === "string" && parsed.description.trim()
+        ? parsed.description.trim()
+        : null;
+
+    return {
+      playlistId: typeof parsed.id === "string" && parsed.id.trim() ? parsed.id.trim() : playlistId,
+      title,
+      description,
+      entries: validEntries.slice(0, safeLimit),
+      truncated,
+    };
   }
 
   async getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {

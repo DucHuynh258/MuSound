@@ -105,6 +105,16 @@ class FakeLibraryMusicProvider implements MusicProvider {
     };
   }
 
+  async resolvePlaylist() {
+    return {
+      playlistId: "PL-lib-stub",
+      title: "Stub Playlist",
+      description: null,
+      entries: [],
+      truncated: false,
+    };
+  }
+
   async getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
     return {
       url: `https://cdn.example.test/${sourceId}.m4a`,

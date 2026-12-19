@@ -2,6 +2,8 @@
 
 import type {
   CreatePlaylistInput,
+  ImportYouTubePlaylistInput,
+  ImportYouTubePlaylistResponse,
   Playlist,
   PlaylistDetail,
   UpdatePlaylistInput,
@@ -14,6 +16,7 @@ import {
   deletePlaylist as apiDeletePlaylist,
   fetchPlaylistDetail as apiFetchPlaylistDetail,
   fetchPlaylists as apiFetchPlaylists,
+  importYouTubePlaylist as apiImportYouTubePlaylist,
   removeTrackFromPlaylist as apiRemoveTrackFromPlaylist,
   reorderPlaylistTracks as apiReorderPlaylistTracks,
   updatePlaylist as apiUpdatePlaylist,
@@ -43,6 +46,9 @@ interface PlaylistsState {
     fromIndex: number,
     toIndex: number
   ) => Promise<PlaylistDetail | null>;
+  importYouTubePlaylist: (
+    input: ImportYouTubePlaylistInput
+  ) => Promise<ImportYouTubePlaylistResponse>;
   clearError: () => void;
   reset: () => void;
 }
@@ -310,6 +316,29 @@ export const usePlaylistsStore = create<PlaylistsState>((set, get) => ({
           [playlistId]: currentDetail,
         },
       }));
+      throw error;
+    }
+  },
+
+  importYouTubePlaylist: async (input) => {
+    set({ saving: true, error: null, detailError: null });
+    try {
+      const result = await apiImportYouTubePlaylist(input);
+      set((state) => ({
+        saving: false,
+        loaded: true,
+        error: null,
+        detailError: null,
+        playlists: upsertSummary(state.playlists, toSummary(result.playlist)),
+        detailsById: {
+          ...state.detailsById,
+          [result.playlist.id]: result.playlist,
+        },
+      }));
+      return result;
+    } catch (error) {
+      const message = toErrorMessage(error, "Không thể nhập playlist từ YouTube");
+      set({ saving: false, error: message });
       throw error;
     }
   },

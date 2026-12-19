@@ -393,7 +393,12 @@ export function AppShell() {
             </div>
           </section>
         ) : activeTab === "search" ? (
-          <YouTubeSearchView />
+          <YouTubeSearchView
+            onOpenPlaylist={(playlistId) => {
+              setSelectedPlaylistId(playlistId);
+              setActiveTab("library");
+            }}
+          />
         ) : activeTab === "library" ? (
           selectedPlaylistId ? (
             <PlaylistDetailView

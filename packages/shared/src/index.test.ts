@@ -2,13 +2,17 @@ import { describe, expect, it } from "vitest";
 import {
   ALLOWED_AUDIO_EXTENSIONS,
   CACHE_THRESHOLD_SECONDS,
+  MAX_IMPORT_PLAYLIST_TRACKS,
   MAX_UPLOAD_SIZE_BYTES,
   STREAM_UNAVAILABLE,
   cacheTriggerResponseSchema,
   computeCacheThresholdSec,
+  extractYouTubePlaylistId,
   extractYouTubeVideoId,
   findActiveLyricIndex,
   healthResponseSchema,
+  importYouTubePlaylistInputSchema,
+  importYouTubePlaylistResponseSchema,
   isAllowedAudioExtension,
   lyricLineSchema,
   lyricsSourceSchema,
@@ -149,6 +153,76 @@ describe("shared Zod schemas", () => {
       message: "Không thể trích xuất luồng phát trực tiếp",
     });
     expect(unavailable.code).toBe("STREAM_UNAVAILABLE");
+  });
+
+  it("validates YouTube playlist import constant, URL extractor, and schemas", () => {
+    expect(MAX_IMPORT_PLAYLIST_TRACKS).toBe(100);
+
+    expect(
+      extractYouTubePlaylistId("https://www.youtube.com/playlist?list=PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf")
+    ).toBe("PLrAXtmErZgOeiKm4sgNOknGvNjby9efdf");
+    expect(
+      extractYouTubePlaylistId("https://music.youtube.com/playlist?list=OLAK5uy_nABC123-xyz")
+    ).toBe("OLAK5uy_nABC123-xyz");
+    expect(
+      extractYouTubePlaylistId("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL_abc-123&index=2")
+    ).toBe("PL_abc-123");
+    expect(
+      extractYouTubePlaylistId("https://m.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ")
+    ).toBe("RDdQw4w9WgXcQ");
+    expect(
+      extractYouTubePlaylistId("https://youtu.be/dQw4w9WgXcQ?list=PLxyz789")
+    ).toBe("PLxyz789");
+    expect(extractYouTubePlaylistId("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).toBeNull();
+    expect(extractYouTubePlaylistId("https://www.youtube.com/playlist?list=")).toBeNull();
+    expect(extractYouTubePlaylistId("https://example.com/playlist?list=PL12345")).toBeNull();
+    expect(extractYouTubePlaylistId("not a url")).toBeNull();
+
+    const parsedInput = importYouTubePlaylistInputSchema.parse({
+      url: "https://music.youtube.com/playlist?list=PL12345",
+      name: "  Nhạc Đường Dài  ",
+    });
+    expect(parsedInput).toEqual({
+      url: "https://music.youtube.com/playlist?list=PL12345",
+      name: "Nhạc Đường Dài",
+    });
+    expect(
+      importYouTubePlaylistInputSchema.parse({
+        url: "https://www.youtube.com/playlist?list=PL12345",
+        targetPlaylistId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      }).targetPlaylistId
+    ).toBe("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa");
+    expect(() =>
+      importYouTubePlaylistInputSchema.parse({
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+      })
+    ).toThrow();
+    expect(() =>
+      importYouTubePlaylistInputSchema.parse({
+        url: "https://www.youtube.com/playlist?list=PL12345",
+        targetPlaylistId: "bad-id",
+      })
+    ).toThrow();
+
+    const parsedResponse = importYouTubePlaylistResponseSchema.parse({
+      playlist: {
+        id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+        userId: "99999999-9999-4999-8999-999999999999",
+        name: "Nhạc Đường Dài",
+        description: null,
+        coverUrl: null,
+        trackCount: 0,
+        createdAt: "2026-12-19T00:00:00.000Z",
+        updatedAt: "2026-12-19T00:00:00.000Z",
+        tracks: [],
+      },
+      importedCount: 12,
+      skippedCount: 3,
+      truncated: true,
+    });
+    expect(parsedResponse.importedCount).toBe(12);
+    expect(parsedResponse.skippedCount).toBe(3);
+    expect(parsedResponse.truncated).toBe(true);
   });
 });
 
