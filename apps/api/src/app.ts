@@ -54,7 +54,7 @@ export function createApp(deps: AppDependencies = {}) {
   app.use("/api/auth", createAuthRouter());
   app.use("/api/search", createSearchRouter(musicProvider));
   app.use("/api/tracks", createTracksRouter(storageProvider, musicProvider, cacheManager));
-  app.use("/api/playlists", createPlaylistsRouter(cacheManager));
+  app.use("/api/playlists", createPlaylistsRouter(cacheManager, musicProvider));
   app.use("/api", createLibraryRouter(cacheManager));
 
   return app;
