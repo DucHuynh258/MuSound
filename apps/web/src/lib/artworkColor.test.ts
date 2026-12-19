@@ -1,5 +1,5 @@
 import type { Track } from "@musound/shared";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { deriveTrackAmbientColor, resolveTrackAmbientColor } from "./artworkColor";
 
 const trackA: Track = {
@@ -45,7 +45,11 @@ describe("artworkColor helper", () => {
   });
 
   it("uses sampled artwork RGB when sampling succeeds and falls back deterministically when CORS/sampling fails", async () => {
-    const sampled = await resolveTrackAmbientColor(trackA, async () => ({
+    const corsFriendlyTrack: Track = {
+      ...trackA,
+      thumbnailUrl: "https://cdn.example.com/cover.jpg",
+    };
+    const sampled = await resolveTrackAmbientColor(corsFriendlyTrack, async () => ({
       r: 220,
       g: 48,
       b: 72,
@@ -58,9 +62,27 @@ describe("artworkColor helper", () => {
       glow: "rgba(220, 48, 72, 0.22)",
     });
 
-    const fallback = await resolveTrackAmbientColor(trackA, async () => {
+    const fallback = await resolveTrackAmbientColor(corsFriendlyTrack, async () => {
       throw new Error("Tainted canvas due to CORS");
     });
-    expect(fallback).toEqual(deriveTrackAmbientColor(trackA));
+    expect(fallback).toEqual(deriveTrackAmbientColor(corsFriendlyTrack));
+  });
+
+  it("skips image sampling for known non-CORS YouTube thumbnail hosts", async () => {
+    const sampleFn = vi.fn(async () => ({ r: 10, g: 20, b: 30 }));
+    const nonCorsUrls = [
+      "https://i.ytimg.com/vi_webp/Eq_Z3mtaNxI/maxresdefault.webp",
+      "https://img.youtube.com/vi/abc123/hqdefault.jpg",
+      "https://yt3.ggpht.com/abc123",
+      "https://lh3.googleusercontent.com/abc123",
+    ];
+
+    for (const thumbnailUrl of nonCorsUrls) {
+      const ytTrack: Track = { ...trackA, thumbnailUrl };
+      const palette = await resolveTrackAmbientColor(ytTrack, sampleFn);
+      expect(palette).toEqual(deriveTrackAmbientColor(ytTrack));
+    }
+
+    expect(sampleFn).not.toHaveBeenCalled();
   });
 });

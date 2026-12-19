@@ -159,6 +159,22 @@ async function sampleImageAverageColor(imageUrl: string): Promise<RgbColor | nul
   });
 }
 
+const NON_CORS_IMAGE_HOSTS = new Set([
+  "i.ytimg.com",
+  "img.youtube.com",
+  "yt3.ggpht.com",
+  "lh3.googleusercontent.com",
+]);
+
+function isKnownNonCorsImageUrl(imageUrl: string): boolean {
+  try {
+    const parsed = new URL(imageUrl);
+    return NON_CORS_IMAGE_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Resolves an ambient color palette from a track's artwork when canvas sampling
  * succeeds, falling back deterministically to metadata-derived color otherwise.
@@ -171,7 +187,7 @@ export async function resolveTrackAmbientColor(
     return null;
   }
 
-  if (track.thumbnailUrl) {
+  if (track.thumbnailUrl && !isKnownNonCorsImageUrl(track.thumbnailUrl)) {
     try {
       const sampled = await sampleFn(track.thumbnailUrl);
       if (sampled) {

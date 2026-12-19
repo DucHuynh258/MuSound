@@ -57,6 +57,42 @@ describe("cleanLyricsQuery", () => {
       artist: "Sơn Tùng M-TP",
       durationSec: 233,
     });
+
+    expect(
+      cleanLyricsQuery({
+        title: "EMILY - Pick Anh (Ft. Dangrangto) | Official Visualizer",
+        artist: "BIGDADDY x EMILY",
+        durationSec: 188,
+      })
+    ).toEqual({
+      title: "Pick Anh",
+      artist: "EMILY",
+      durationSec: 188,
+    });
+
+    expect(
+      cleanLyricsQuery({
+        title: "Some Song (feat. Guest A) [ft. Guest B]",
+        artist: "Main Artist",
+        durationSec: 210,
+      })
+    ).toEqual({
+      title: "Some Song",
+      artist: "Main Artist",
+      durationSec: 210,
+    });
+
+    expect(
+      cleanLyricsQuery({
+        title: "Another Song ft. Guest C",
+        artist: "Main Artist",
+        durationSec: 205,
+      })
+    ).toEqual({
+      title: "Another Song",
+      artist: "Main Artist",
+      durationSec: 205,
+    });
   });
 });
 
@@ -177,6 +213,62 @@ describe("LrcLibProvider", () => {
       plainLyrics: null,
       source: "lrclib",
     });
+  });
+
+  it("falls back to /api/search?q=<title> when artist-scoped search returns no match", async () => {
+    const requestedUrls: string[] = [];
+    const fetchFn = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("/api/get?")) {
+        return new Response(null, { status: 404 });
+      }
+      if (url.includes("/api/search?track_name=")) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (url.includes("/api/search?q=Pick+Anh")) {
+        return new Response(
+          JSON.stringify([
+            {
+              duration: 115,
+              instrumental: false,
+              syncedLyrics: "[00:01.00]Wrong song",
+              plainLyrics: "Wrong song",
+            },
+            {
+              duration: 183,
+              instrumental: false,
+              syncedLyrics: null,
+              plainLyrics: "Pick anh di em",
+            },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    });
+
+    const provider = new LrcLibProvider({ fetchFn: fetchFn as typeof fetch });
+    expect(
+      await provider.lookup({
+        title: "EMILY - Pick Anh (Ft. Dangrangto) | Official Visualizer",
+        artist: "BIGDADDY x EMILY",
+        durationSec: 188,
+      })
+    ).toEqual({
+      status: "plain",
+      syncedLyrics: null,
+      plainLyrics: "Pick anh di em",
+      source: "lrclib",
+    });
+
+    expect(requestedUrls.some((url) => url.includes("/api/search?q=Pick+Anh"))).toBe(true);
   });
 
   it("enforces 6s timeout and throws LyricsProviderError on timeout or upstream 5xx", async () => {

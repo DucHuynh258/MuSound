@@ -47,6 +47,11 @@ const YOUTUBE_NOISE_TAG_PATTERN =
 const TRAILING_NOISE_SUFFIX_PATTERN =
   /\s*[-–—]\s*(?:official(?:\s+(?:music\s+)?(?:video|audio|mv|m\/v|lyric(?:s)?(?:\s+video)?))?|lyrics?(?:\s+video)?|audio|mv|m\/v)\s*$/i;
 
+const FEATURING_TAG_PATTERN =
+  /[\(\[\{]\s*(?:ft\.?|feat\.?|featuring)\s+[^\)\]\}]+[\)\]\}]/gi;
+
+const TRAILING_FEATURING_PATTERN = /\s+(?:ft\.?|feat\.?|featuring)\s+.+$/i;
+
 const UNKNOWN_ARTIST_VALUES = new Set([
   "",
   "nghệ sĩ chưa rõ",
@@ -66,15 +71,17 @@ export function cleanLyricsQuery(query: LyricsLookupQuery): LyricsLookupQuery {
   // Strip trailing pipe metadata such as "| Official MV" or "| Album".
   title = title.split("|")[0] ?? title;
 
-  // Repeatedly strip bracketed/parenthetical YouTube noise tags and trailing suffixes.
+  // Repeatedly strip bracketed/parenthetical YouTube noise & featuring tags and trailing suffixes.
   title = title.replace(YOUTUBE_NOISE_TAG_PATTERN, " ");
+  title = title.replace(FEATURING_TAG_PATTERN, " ");
   title = title.replace(TRAILING_NOISE_SUFFIX_PATTERN, " ");
+  title = title.replace(TRAILING_FEATURING_PATTERN, " ");
   title = normalizeWhitespace(title).replace(/^[-–—\s]+|[-–—\s]+$/g, "");
 
-  // When artist metadata is missing/placeholder, recover "Artist - Title" from the title.
+  // Recover "Artist - Title" from YouTube titles (overrides channel name when present).
   const artistMissing = UNKNOWN_ARTIST_VALUES.has(artist.toLowerCase());
   const dashSplit = title.match(/^(.+?)\s+[-–—]\s+(.+)$/);
-  if (artistMissing && dashSplit?.[1] && dashSplit?.[2]) {
+  if (dashSplit?.[1] && dashSplit?.[2]) {
     artist = normalizeWhitespace(dashSplit[1]);
     title = normalizeWhitespace(dashSplit[2]);
   }
@@ -243,6 +250,22 @@ export class LrcLibProvider implements LyricsProvider {
       const best = pickBestSearchCandidate(searched.data as LrcLibRecord[], cleaned.durationSec);
       if (best) {
         return best;
+      }
+    }
+
+    if (cleaned.artist) {
+      const broadParams = new URLSearchParams({ q: cleaned.title });
+      const broadSearched = await this.requestJson(
+        `${this.baseUrl}/api/search?${broadParams.toString()}`
+      );
+      if (broadSearched.status === 200 && Array.isArray(broadSearched.data)) {
+        const best = pickBestSearchCandidate(
+          broadSearched.data as LrcLibRecord[],
+          cleaned.durationSec
+        );
+        if (best) {
+          return best;
+        }
       }
     }
 
