@@ -5,6 +5,7 @@ import {
   handlePlayerShortcutKeyDown,
   type ShortcutTargetLike,
 } from "../lib/playerShortcuts";
+import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
 
 export interface UsePlayerShortcutsOptions {
@@ -64,6 +65,8 @@ export function usePlayerShortcuts(options?: UsePlayerShortcutsOptions) {
           onEscape: () => {
             if (state.isPlayerSheetOpen) {
               state.closePlayerSheet();
+            } else if (useLyricsStore.getState().isOpen) {
+              useLyricsStore.getState().setOpen(false);
             } else if (state.isQueueOpen) {
               state.setQueueOpen(false);
             }

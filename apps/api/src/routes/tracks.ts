@@ -7,6 +7,7 @@ import {
   getAudioExtension,
   getDefaultMimeTypeForExtension,
   resolveYouTubeInputSchema,
+  trackLyricsResponseSchema,
   trackResponseSchema,
   uploadTrackMetadataSchema,
 } from "@musound/shared";
@@ -15,11 +16,17 @@ import { type NextFunction, type Request, type Response, Router } from "express"
 import multer from "multer";
 import { z } from "zod";
 import { db } from "../db/index.js";
-import { tracks } from "../db/schema.js";
+import { trackLyrics, tracks } from "../db/schema.js";
 import { deriveTitleFromFilename, toPublicTrack } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
 import { type CacheManager, createCacheManager } from "../services/cacheManager.js";
 import { recordPlayHistory, shouldRecordStreamHistory } from "../services/history.js";
+import {
+  type LyricsProvider,
+  createLyricsProvider,
+  isNotFoundLyricsExpired,
+  toPublicTrackLyrics,
+} from "../services/lyrics.js";
 import { type MusicProvider, StreamUnavailableError } from "../services/music.js";
 import {
   DEFAULT_SIGNED_URL_EXPIRES_SEC,
@@ -86,11 +93,13 @@ function handleSingleUpload(req: Request, res: Response, next: NextFunction): vo
 export function createTracksRouter(
   storageProvider: StorageProvider,
   musicProvider: MusicProvider,
-  cacheManager?: CacheManager
+  cacheManager?: CacheManager,
+  lyricsProvider?: LyricsProvider
 ): Router {
   const router = Router();
   const resolvedCacheManager =
     cacheManager ?? createCacheManager({ storageProvider, musicProvider });
+  const resolvedLyricsProvider = lyricsProvider ?? createLyricsProvider();
 
   router.get("/", requireAuth, async (req, res) => {
     if (!db) {
@@ -484,6 +493,102 @@ export function createTracksRouter(
     });
 
     streamResult.stream.pipe(res);
+  });
+
+  router.get("/:id/lyrics", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const parsedId = trackIdParamSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      res.status(400).json({ error: "Mã bài hát không hợp lệ", code: "INVALID_TRACK_ID" });
+      return;
+    }
+
+    const [track] = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.id, parsedId.data))
+      .limit(1);
+
+    if (!track) {
+      res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
+      return;
+    }
+
+    if (track.sourceType === "upload" && track.uploadedBy !== req.user!.id) {
+      res.status(403).json({
+        error: "Bạn không có quyền truy cập bài hát này",
+        code: "FORBIDDEN",
+      });
+      return;
+    }
+
+    const [cached] = await db
+      .select()
+      .from(trackLyrics)
+      .where(eq(trackLyrics.trackId, track.id))
+      .limit(1);
+
+    if (cached && !isNotFoundLyricsExpired(cached)) {
+      res.status(200).json(trackLyricsResponseSchema.parse({ lyrics: toPublicTrackLyrics(cached) }));
+      return;
+    }
+
+    let lookupResult;
+    try {
+      lookupResult = await resolvedLyricsProvider.lookup({
+        title: track.title,
+        artist: track.artist,
+        durationSec: track.durationSec,
+      });
+    } catch {
+      res.status(503).json({
+        error: "Không thể tải lời bài hát lúc này",
+        code: "LYRICS_UNAVAILABLE",
+      });
+      return;
+    }
+
+    const fetchedAt = new Date();
+    const [saved] = await db
+      .insert(trackLyrics)
+      .values({
+        trackId: track.id,
+        status: lookupResult.status,
+        syncedLyrics: lookupResult.syncedLyrics,
+        plainLyrics: lookupResult.plainLyrics,
+        source: lookupResult.source,
+        fetchedAt,
+      })
+      .onConflictDoUpdate({
+        target: trackLyrics.trackId,
+        set: {
+          status: lookupResult.status,
+          syncedLyrics: lookupResult.syncedLyrics,
+          plainLyrics: lookupResult.plainLyrics,
+          source: lookupResult.source,
+          fetchedAt,
+        },
+      })
+      .returning();
+
+    res.status(200).json(
+      trackLyricsResponseSchema.parse({
+        lyrics: toPublicTrackLyrics(
+          saved ?? {
+            trackId: track.id,
+            status: lookupResult.status,
+            syncedLyrics: lookupResult.syncedLyrics,
+            plainLyrics: lookupResult.plainLyrics,
+            source: lookupResult.source,
+            fetchedAt,
+          }
+        ),
+      })
+    );
   });
 
   router.get("/:id", requireAuth, async (req, res) => {

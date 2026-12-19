@@ -19,6 +19,8 @@ import type {
   ToggleLikeResponse,
   Track,
   TrackListResponse,
+  TrackLyrics,
+  TrackLyricsResponse,
   TrackResponse,
   UpdatePlaylistInput,
   UploadTrackResponse,
@@ -132,6 +134,16 @@ export async function fetchTrack(trackId: string): Promise<Track> {
     method: "GET",
   });
   return res.track;
+}
+
+export async function fetchTrackLyrics(trackId: string): Promise<TrackLyrics> {
+  const res = await apiFetch<TrackLyricsResponse>(
+    `/api/tracks/${encodeURIComponent(trackId)}/lyrics`,
+    {
+      method: "GET",
+    }
+  );
+  return res.lyrics;
 }
 
 export async function triggerTrackCache(trackId: string): Promise<CacheTriggerResponse> {

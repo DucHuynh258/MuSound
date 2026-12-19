@@ -7,14 +7,21 @@ import {
   cacheTriggerResponseSchema,
   computeCacheThresholdSec,
   extractYouTubeVideoId,
+  findActiveLyricIndex,
   healthResponseSchema,
   isAllowedAudioExtension,
+  lyricLineSchema,
+  lyricsSourceSchema,
+  lyricsStatusSchema,
+  parseLrc,
   registerInputSchema,
   resolveYouTubeInputSchema,
   searchCandidateSchema,
   searchResponseSchema,
   streamUnavailableErrorSchema,
   trackListResponseSchema,
+  trackLyricsResponseSchema,
+  trackLyricsSchema,
   trackResponseSchema,
   uploadTrackMetadataSchema,
   uploadTrackResponseSchema,
@@ -142,5 +149,81 @@ describe("shared Zod schemas", () => {
       message: "Không thể trích xuất luồng phát trực tiếp",
     });
     expect(unavailable.code).toBe("STREAM_UNAVAILABLE");
+  });
+});
+
+describe("parseLrc", () => {
+  it("parses timestamps, expands multi-timestamp lines, skips metadata/blanks, and sorts ascending", () => {
+    const raw = [
+      "[ar:Sơn Tùng M-TP]",
+      "[ti:Nơi Này Có Anh]",
+      "[offset:0]",
+      "[01:05.5]Đoạn điệp khúc lặp lại",
+      "[00:12.34][00:45.125]Cùng anh đi qua bao sóng gió",
+      "[00:20]",
+      "[00:22.00]   ",
+      "Dòng không có mốc thời gian",
+    ].join("\r\n");
+
+    expect(parseLrc(raw)).toEqual([
+      { timeSec: 12.34, text: "Cùng anh đi qua bao sóng gió" },
+      { timeSec: 45.125, text: "Cùng anh đi qua bao sóng gió" },
+      { timeSec: 65.5, text: "Đoạn điệp khúc lặp lại" },
+    ]);
+    expect(parseLrc("")).toEqual([]);
+    expect(parseLrc(null)).toEqual([]);
+    expect(parseLrc(undefined)).toEqual([]);
+  });
+});
+
+describe("findActiveLyricIndex", () => {
+  const sampleLines = [
+    { timeSec: 5, text: "Dòng 1" },
+    { timeSec: 12.5, text: "Dòng 2" },
+    { timeSec: 20, text: "Dòng 3" },
+  ];
+
+  it("returns -1 for empty lines, non-finite time, or before first line", () => {
+    expect(findActiveLyricIndex([], 10)).toBe(-1);
+    expect(findActiveLyricIndex(sampleLines, Number.NaN)).toBe(-1);
+    expect(findActiveLyricIndex(sampleLines, 4.99)).toBe(-1);
+  });
+
+  it("returns the index of the latest line whose timestamp is <= currentTimeSec", () => {
+    expect(findActiveLyricIndex(sampleLines, 5)).toBe(0);
+    expect(findActiveLyricIndex(sampleLines, 12.4)).toBe(0);
+    expect(findActiveLyricIndex(sampleLines, 12.5)).toBe(1);
+    expect(findActiveLyricIndex(sampleLines, 19.99)).toBe(1);
+    expect(findActiveLyricIndex(sampleLines, 20)).toBe(2);
+    expect(findActiveLyricIndex(sampleLines, 999)).toBe(2);
+  });
+});
+
+describe("lyrics schemas", () => {
+  it("validates all 4 lyrics statuses and response payload", () => {
+    expect(lyricsStatusSchema.options).toEqual(["synced", "plain", "instrumental", "not_found"]);
+    expect(lyricsSourceSchema.parse("lrclib")).toBe("lrclib");
+    expect(lyricLineSchema.parse({ timeSec: 12.5, text: "Xin chào" })).toEqual({
+      timeSec: 12.5,
+      text: "Xin chào",
+    });
+
+    const synced = trackLyricsSchema.parse({
+      trackId: "11111111-1111-4111-8111-111111111111",
+      status: "synced",
+      syncedLyrics: "[00:05.00]Xin chào",
+      plainLyrics: "Xin chào",
+      lines: [{ timeSec: 5, text: "Xin chào" }],
+      source: "lrclib",
+      fetchedAt: "2026-12-19T00:00:00.000Z",
+    });
+    expect(trackLyricsResponseSchema.parse({ lyrics: synced }).lyrics.status).toBe("synced");
+
+    expect(() =>
+      trackLyricsSchema.parse({
+        ...synced,
+        status: "unknown",
+      })
+    ).toThrow();
   });
 });

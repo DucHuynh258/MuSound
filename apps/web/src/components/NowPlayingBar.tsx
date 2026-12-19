@@ -1,7 +1,8 @@
 "use client";
 
-import { AlertCircle, ListMusic, Pause, Play, SkipBack, SkipForward } from "lucide-react";
+import { AlertCircle, ListMusic, Pause, Play, Quote, SkipBack, SkipForward } from "lucide-react";
 import { formatDuration } from "../lib/format";
+import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
 import { LikeButton } from "./LikeButton";
 import {
@@ -24,6 +25,7 @@ export function NowPlayingBar() {
   const volume = usePlayerStore((state) => state.volume);
   const isMuted = usePlayerStore((state) => state.isMuted);
   const isQueueOpen = usePlayerStore((state) => state.isQueueOpen);
+  const isLyricsOpen = useLyricsStore((state) => state.isOpen);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const prevTrack = usePlayerStore((state) => state.prevTrack);
   const nextTrack = usePlayerStore((state) => state.nextTrack);
@@ -33,6 +35,9 @@ export function NowPlayingBar() {
   const setVolume = usePlayerStore((state) => state.setVolume);
   const toggleMute = usePlayerStore((state) => state.toggleMute);
   const toggleQueue = usePlayerStore((state) => state.toggleQueue);
+  const setQueueOpen = usePlayerStore((state) => state.setQueueOpen);
+  const toggleLyrics = useLyricsStore((state) => state.toggle);
+  const setLyricsOpen = useLyricsStore((state) => state.setOpen);
 
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
   const sliderMax = effectiveDuration > 0 ? effectiveDuration : 1;
@@ -157,7 +162,32 @@ export function NowPlayingBar() {
 
             <button
               type="button"
-              onClick={toggleQueue}
+              onClick={() => {
+                if (!isLyricsOpen) {
+                  setQueueOpen(false);
+                }
+                toggleLyrics();
+              }}
+              aria-expanded={isLyricsOpen}
+              aria-label={isLyricsOpen ? "Đóng lời bài hát" : "Mở lời bài hát"}
+              title={isLyricsOpen ? "Đóng lời bài hát" : "Lời bài hát"}
+              className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full transition-colors hover:bg-[var(--fill-subtle)]"
+              style={{
+                color: isLyricsOpen ? "var(--accent-text)" : "var(--label)",
+                backgroundColor: isLyricsOpen ? "var(--fill-subtle)" : "transparent",
+              }}
+            >
+              <Quote className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                if (!isQueueOpen) {
+                  setLyricsOpen(false);
+                }
+                toggleQueue();
+              }}
               aria-expanded={isQueueOpen}
               aria-label={isQueueOpen ? "Đóng hàng đợi" : "Mở hàng đợi"}
               className="relative flex h-8 min-h-[28px] min-w-[28px] items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors hover:bg-[var(--fill-subtle)]"
