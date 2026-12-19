@@ -10,6 +10,7 @@ import { createPlaylistsRouter } from "./routes/playlists.js";
 import { createSearchRouter } from "./routes/search.js";
 import { createTracksRouter } from "./routes/tracks.js";
 import { type CacheManager, createCacheManager } from "./services/cacheManager.js";
+import { type LyricsProvider, createLyricsProvider } from "./services/lyrics.js";
 import { type MusicProvider, createMusicProvider } from "./services/music.js";
 import { type StorageProvider, createStorageProvider } from "./services/storage.js";
 
@@ -17,6 +18,7 @@ export interface AppDependencies {
   storageProvider?: StorageProvider;
   musicProvider?: MusicProvider;
   cacheManager?: CacheManager;
+  lyricsProvider?: LyricsProvider;
 }
 
 export function createApp(deps: AppDependencies = {}) {
@@ -25,6 +27,7 @@ export function createApp(deps: AppDependencies = {}) {
   const musicProvider = deps.musicProvider ?? createMusicProvider(env);
   const cacheManager =
     deps.cacheManager ?? createCacheManager({ storageProvider, musicProvider });
+  const lyricsProvider = deps.lyricsProvider ?? createLyricsProvider();
 
   app.locals.cacheManager = cacheManager;
 
@@ -53,7 +56,10 @@ export function createApp(deps: AppDependencies = {}) {
 
   app.use("/api/auth", createAuthRouter());
   app.use("/api/search", createSearchRouter(musicProvider));
-  app.use("/api/tracks", createTracksRouter(storageProvider, musicProvider, cacheManager));
+  app.use(
+    "/api/tracks",
+    createTracksRouter(storageProvider, musicProvider, cacheManager, lyricsProvider)
+  );
   app.use("/api/playlists", createPlaylistsRouter(cacheManager, musicProvider));
   app.use("/api", createLibraryRouter(cacheManager));
 

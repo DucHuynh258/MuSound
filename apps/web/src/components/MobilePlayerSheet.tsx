@@ -6,6 +6,7 @@ import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { formatDuration } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
 import { LikeButton } from "./LikeButton";
+import { LyricsContent } from "./LyricsContent";
 import {
   MuteToggleButton,
   RepeatCycleButton,
@@ -14,7 +15,7 @@ import {
 import { QueueListContent } from "./QueueListContent";
 import { TrackArtwork } from "./TrackArtwork";
 
-type SheetTab = "now-playing" | "queue";
+type SheetTab = "now-playing" | "lyrics" | "queue";
 
 export function MobilePlayerSheet() {
   const isPlayerSheetOpen = usePlayerStore((state) => state.isPlayerSheetOpen);
@@ -85,14 +86,14 @@ export function MobilePlayerSheet() {
           <div
             role="tablist"
             aria-label="Chế độ xem trình phát"
-            className="grid grid-cols-2 rounded-xl bg-[var(--fill-subtle)] p-1"
+            className="grid grid-cols-3 rounded-xl bg-[var(--fill-subtle)] p-1"
           >
             <button
               type="button"
               role="tab"
               aria-selected={activeTab === "now-playing"}
               onClick={() => setActiveTab("now-playing")}
-              className="min-h-[36px] rounded-lg px-3.5 text-[13px] transition-colors"
+              className="min-h-[36px] rounded-lg px-2.5 text-[12px] transition-colors"
               style={{
                 backgroundColor: activeTab === "now-playing" ? "var(--bg-cell)" : "transparent",
                 color: activeTab === "now-playing" ? "var(--label)" : "var(--label-2)",
@@ -104,9 +105,23 @@ export function MobilePlayerSheet() {
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === "lyrics"}
+              onClick={() => setActiveTab("lyrics")}
+              className="min-h-[36px] rounded-lg px-2.5 text-[12px] transition-colors"
+              style={{
+                backgroundColor: activeTab === "lyrics" ? "var(--bg-cell)" : "transparent",
+                color: activeTab === "lyrics" ? "var(--label)" : "var(--label-2)",
+                fontWeight: activeTab === "lyrics" ? 600 : 500,
+              }}
+            >
+              Lời bài hát
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === "queue"}
               onClick={() => setActiveTab("queue")}
-              className="min-h-[36px] rounded-lg px-3.5 text-[13px] transition-colors"
+              className="min-h-[36px] rounded-lg px-2.5 text-[12px] transition-colors"
               style={{
                 backgroundColor: activeTab === "queue" ? "var(--bg-cell)" : "transparent",
                 color: activeTab === "queue" ? "var(--label)" : "var(--label-2)",
@@ -121,7 +136,11 @@ export function MobilePlayerSheet() {
         </div>
       </div>
 
-      {activeTab === "queue" ? (
+      {activeTab === "lyrics" ? (
+        <div role="tabpanel" aria-label="Lời bài hát" className="flex min-h-0 flex-1 flex-col">
+          <LyricsContent variant="mobile" active={isPlayerSheetOpen && activeTab === "lyrics"} />
+        </div>
+      ) : activeTab === "queue" ? (
         <div role="tabpanel" aria-label="Hàng đợi" className="flex min-h-0 flex-1 flex-col">
           <QueueListContent variant="mobile" />
         </div>

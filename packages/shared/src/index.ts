@@ -441,3 +441,103 @@ export const healthResponseSchema = z.object({
   timestamp: z.string(),
 });
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
+
+export const lyricsStatusSchema = z.enum(["synced", "plain", "instrumental", "not_found"]);
+export type LyricsStatus = z.infer<typeof lyricsStatusSchema>;
+
+export const lyricsSourceSchema = z.enum(["lrclib"]);
+export type LyricsSource = z.infer<typeof lyricsSourceSchema>;
+
+export const lyricLineSchema = z.object({
+  timeSec: z.number().nonnegative(),
+  text: z.string(),
+});
+export type LyricLine = z.infer<typeof lyricLineSchema>;
+
+export const trackLyricsSchema = z.object({
+  trackId: z.string().uuid(),
+  status: lyricsStatusSchema,
+  syncedLyrics: z.string().nullable(),
+  plainLyrics: z.string().nullable(),
+  lines: z.array(lyricLineSchema),
+  source: lyricsSourceSchema,
+  fetchedAt: z.string(),
+});
+export type TrackLyrics = z.infer<typeof trackLyricsSchema>;
+
+export const trackLyricsResponseSchema = z.object({
+  lyrics: trackLyricsSchema,
+});
+export type TrackLyricsResponse = z.infer<typeof trackLyricsResponseSchema>;
+
+const LRC_TIMESTAMP_PATTERN = /\[(\d{1,3}):(\d{2})(?:\.(\d{1,3}))?\]/g;
+
+/**
+ * Parses LRC-formatted synced lyrics into timestamp-sorted lyric lines.
+ * Expands multi-timestamp lines and skips metadata tags and blank lines.
+ */
+export function parseLrc(rawLrc: string | null | undefined): LyricLine[] {
+  if (!rawLrc) {
+    return [];
+  }
+
+  const lines: LyricLine[] = [];
+  for (const rawLine of rawLrc.split(/\r?\n/)) {
+    const matches = [...rawLine.matchAll(LRC_TIMESTAMP_PATTERN)];
+    if (matches.length === 0) {
+      continue;
+    }
+
+    const text = rawLine.replace(LRC_TIMESTAMP_PATTERN, "").trim();
+    if (!text) {
+      continue;
+    }
+
+    for (const match of matches) {
+      const minutes = Number(match[1]);
+      const seconds = Number(match[2]);
+      const fractionRaw = match[3];
+      const fraction = fractionRaw ? Number(`0.${fractionRaw}`) : 0;
+      if (!Number.isFinite(minutes) || !Number.isFinite(seconds) || !Number.isFinite(fraction)) {
+        continue;
+      }
+      const timeSec = Math.round((minutes * 60 + seconds + fraction) * 1000) / 1000;
+      lines.push({ timeSec, text });
+    }
+  }
+
+  lines.sort((a, b) => a.timeSec - b.timeSec);
+  return lines;
+}
+
+/**
+ * Finds the index of the active lyric line for the given playback position (seconds).
+ * Returns -1 when there are no lines or playback is before the first timestamp.
+ */
+export function findActiveLyricIndex(
+  lines: readonly LyricLine[],
+  currentTimeSec: number
+): number {
+  if (lines.length === 0 || !Number.isFinite(currentTimeSec)) {
+    return -1;
+  }
+  if (currentTimeSec < lines[0]!.timeSec) {
+    return -1;
+  }
+
+  let low = 0;
+  let high = lines.length - 1;
+  let active = 0;
+
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    if (lines[mid]!.timeSec <= currentTimeSec) {
+      active = mid;
+      low = mid + 1;
+    } else {
+      high = mid - 1;
+    }
+  }
+
+  return active;
+}

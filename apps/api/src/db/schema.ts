@@ -1,4 +1,4 @@
-import type { CacheStatus, TrackSourceType } from "@musound/shared";
+import type { CacheStatus, LyricsSource, LyricsStatus, TrackSourceType } from "@musound/shared";
 import { index, integer, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
@@ -98,3 +98,17 @@ export const playHistory = pgTable(
 
 export type PlayHistoryRow = typeof playHistory.$inferSelect;
 export type NewPlayHistoryRow = typeof playHistory.$inferInsert;
+
+export const trackLyrics = pgTable("track_lyrics", {
+  trackId: uuid("track_id")
+    .primaryKey()
+    .references(() => tracks.id, { onDelete: "cascade" }),
+  status: text("status").$type<LyricsStatus>().notNull(),
+  syncedLyrics: text("synced_lyrics"),
+  plainLyrics: text("plain_lyrics"),
+  source: text("source").$type<LyricsSource>().default("lrclib").notNull(),
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type TrackLyricsRow = typeof trackLyrics.$inferSelect;
+export type NewTrackLyricsRow = typeof trackLyrics.$inferInsert;

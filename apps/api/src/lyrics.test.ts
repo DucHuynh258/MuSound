@@ -1,0 +1,561 @@
+import { randomUUID } from "node:crypto";
+import { Readable } from "node:stream";
+import { trackLyricsResponseSchema } from "@musound/shared";
+import { eq, inArray } from "drizzle-orm";
+import request from "supertest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { createApp } from "./app.js";
+import { db, pool } from "./db/index.js";
+import { trackLyrics, tracks, users } from "./db/schema.js";
+import {
+  DEFAULT_LRCLIB_TIMEOUT_MS,
+  LYRICS_NOT_FOUND_TTL_MS,
+  LrcLibProvider,
+  LyricsProviderError,
+  type LyricsLookupQuery,
+  type LyricsLookupResult,
+  type LyricsProvider,
+  cleanLyricsQuery,
+} from "./services/lyrics.js";
+import type { DownloadedAudioResult, DirectStreamInfo, MusicProvider, MusicStreamResult } from "./services/music.js";
+import type { PutObjectInput, StorageProvider, StorageStreamResult, StoredObjectStat } from "./services/storage.js";
+
+describe("cleanLyricsQuery", () => {
+  it("strips YouTube junk suffixes, topic channel markers, and recovers Artist - Title", () => {
+    expect(
+      cleanLyricsQuery({
+        title: "Nơi Này Có Anh (Official Music Video) [4K] | Sơn Tùng M-TP",
+        artist: "Sơn Tùng M-TP - Topic",
+        durationSec: 278,
+      })
+    ).toEqual({
+      title: "Nơi Này Có Anh",
+      artist: "Sơn Tùng M-TP",
+      durationSec: 278,
+    });
+
+    expect(
+      cleanLyricsQuery({
+        title: "Hoàng Dũng - Nàng Thơ [Official MV] (Lyrics Video)",
+        artist: "Nghệ sĩ chưa rõ",
+        durationSec: 254,
+      })
+    ).toEqual({
+      title: "Nàng Thơ",
+      artist: "Hoàng Dũng",
+      durationSec: 254,
+    });
+
+    expect(
+      cleanLyricsQuery({
+        title: "Lạc Trôi (Vietsub + Engsub) - Official Audio",
+        artist: "Sơn Tùng M-TP",
+        durationSec: 233,
+      })
+    ).toEqual({
+      title: "Lạc Trôi",
+      artist: "Sơn Tùng M-TP",
+      durationSec: 233,
+    });
+  });
+});
+
+describe("LrcLibProvider", () => {
+  it("prefers exact /api/get lookup and maps synced, plain, and instrumental records", async () => {
+    const requestedUrls: string[] = [];
+    const fetchFn = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("track_name=Synced")) {
+        return new Response(
+          JSON.stringify({
+            instrumental: false,
+            syncedLyrics: "[00:01.00]Hello",
+            plainLyrics: "Hello",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      if (url.includes("track_name=Plain")) {
+        return new Response(
+          JSON.stringify({
+            instrumental: false,
+            syncedLyrics: null,
+            plainLyrics: "Line one\nLine two",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          instrumental: true,
+          syncedLyrics: null,
+          plainLyrics: null,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    });
+
+    const provider = new LrcLibProvider({ fetchFn: fetchFn as typeof fetch });
+
+    expect(
+      await provider.lookup({
+        title: "Synced (Official MV)",
+        artist: "Artist - Topic",
+        durationSec: 200,
+      })
+    ).toEqual({
+      status: "synced",
+      syncedLyrics: "[00:01.00]Hello",
+      plainLyrics: "Hello",
+      source: "lrclib",
+    });
+
+    expect(
+      await provider.lookup({ title: "Plain", artist: "Artist", durationSec: 180 })
+    ).toEqual({
+      status: "plain",
+      syncedLyrics: null,
+      plainLyrics: "Line one\nLine two",
+      source: "lrclib",
+    });
+
+    expect(
+      await provider.lookup({ title: "Inst", artist: "Artist", durationSec: 150 })
+    ).toEqual({
+      status: "instrumental",
+      syncedLyrics: null,
+      plainLyrics: null,
+      source: "lrclib",
+    });
+
+    expect(requestedUrls).toHaveLength(3);
+    expect(requestedUrls[0]).toContain("/api/get?");
+    expect(requestedUrls[0]).toContain("duration=200");
+  });
+
+  it("falls back to /api/search picking closest duration within 5s and prefers synced on ties", async () => {
+    const fetchFn = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("/api/get?")) {
+        return new Response(null, { status: 404 });
+      }
+      if (url.includes("track_name=CloseMatch")) {
+        return new Response(
+          JSON.stringify([
+            { duration: 204, instrumental: false, syncedLyrics: "[00:01.00]Farther", plainLyrics: "Farther" },
+            { duration: 202, instrumental: false, syncedLyrics: null, plainLyrics: "Plain tie" },
+            { duration: 198, instrumental: false, syncedLyrics: "[00:01.00]Synced tie", plainLyrics: "Synced tie" },
+          ]),
+          { status: 200, headers: { "content-type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify([
+          { duration: 206, instrumental: false, syncedLyrics: "[00:01.00]Too far", plainLyrics: "Too far" },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    });
+
+    const provider = new LrcLibProvider({ fetchFn: fetchFn as typeof fetch });
+
+    expect(
+      await provider.lookup({ title: "CloseMatch", artist: "Artist", durationSec: 200 })
+    ).toEqual({
+      status: "synced",
+      syncedLyrics: "[00:01.00]Synced tie",
+      plainLyrics: "Synced tie",
+      source: "lrclib",
+    });
+
+    expect(
+      await provider.lookup({ title: "TooFar", artist: "Artist", durationSec: 200 })
+    ).toEqual({
+      status: "not_found",
+      syncedLyrics: null,
+      plainLyrics: null,
+      source: "lrclib",
+    });
+  });
+
+  it("enforces 6s timeout and throws LyricsProviderError on timeout or upstream 5xx", async () => {
+    expect(DEFAULT_LRCLIB_TIMEOUT_MS).toBe(6_000);
+
+    vi.useFakeTimers();
+    try {
+      const slowFetch = vi.fn(
+        (_input: string | URL | Request, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => {
+              const abortErr = new Error("aborted");
+              abortErr.name = "AbortError";
+              reject(abortErr);
+            });
+          })
+      );
+
+      const slowProvider = new LrcLibProvider({ fetchFn: slowFetch as typeof fetch });
+      const pending = slowProvider.lookup({ title: "Slow", artist: "Artist", durationSec: 120 });
+      const assertion = expect(pending).rejects.toMatchObject({
+        name: "LyricsProviderError",
+        code: "LYRICS_TIMEOUT",
+      });
+      await vi.advanceTimersByTimeAsync(6_000);
+      await assertion;
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const failingProvider = new LrcLibProvider({
+      fetchFn: vi.fn(async () => new Response("boom", { status: 503 })) as typeof fetch,
+    });
+    await expect(
+      failingProvider.lookup({ title: "Down", artist: "Artist", durationSec: 120 })
+    ).rejects.toBeInstanceOf(LyricsProviderError);
+  });
+});
+
+class InMemoryStorageProvider implements StorageProvider {
+  readonly mode = "local" as const;
+  readonly objects = new Map<string, { data: Buffer; contentType: string }>();
+
+  async putObject(input: PutObjectInput): Promise<void> {
+    const data = Buffer.isBuffer(input.body) ? Buffer.from(input.body) : Buffer.alloc(0);
+    this.objects.set(input.key, { data, contentType: input.contentType });
+  }
+  async exists(key: string): Promise<boolean> {
+    return this.objects.has(key);
+  }
+  async deleteObject(key: string): Promise<void> {
+    this.objects.delete(key);
+  }
+  async getSignedReadUrl(): Promise<string | null> {
+    return null;
+  }
+  async statObject(key: string): Promise<StoredObjectStat | null> {
+    const obj = this.objects.get(key);
+    return obj ? { size: obj.data.length, contentType: obj.contentType } : null;
+  }
+  async openReadStream(key: string): Promise<StorageStreamResult> {
+    const obj = this.objects.get(key);
+    if (!obj) {
+      throw new Error(`Missing object: ${key}`);
+    }
+    return {
+      stream: Readable.from(obj.data),
+      contentLength: obj.data.length,
+      totalSize: obj.data.length,
+      start: 0,
+      end: Math.max(obj.data.length - 1, 0),
+      isRange: false,
+      contentType: obj.contentType,
+    };
+  }
+}
+
+class FakeMusicProvider implements MusicProvider {
+  async search() {
+    return [];
+  }
+  async getRelated() {
+    return [];
+  }
+  async resolveUrl() {
+    return {
+      sourceId: "fake",
+      title: "Fake",
+      artist: "Fake",
+      durationSec: 120,
+      thumbnailUrl: null,
+      webpageUrl: "https://www.youtube.com/watch?v=fake",
+    };
+  }
+  async resolvePlaylist() {
+    return {
+      playlistId: "PLfake",
+      title: "Fake Playlist",
+      description: null,
+      entries: [],
+      truncated: false,
+    };
+  }
+  async getDirectStreamUrl(): Promise<DirectStreamInfo> {
+    return { url: "https://cdn.example.test/fake.m4a", contentType: "audio/mp4" };
+  }
+  async openStreamProxy(): Promise<MusicStreamResult> {
+    const buf = Buffer.from("AUDIO", "utf8");
+    return { stream: Readable.from(buf), contentType: "audio/mp4", contentLength: buf.length };
+  }
+  async downloadLightweightAudio(): Promise<DownloadedAudioResult> {
+    return { mimeType: "audio/mp4", fileSizeBytes: 5 };
+  }
+}
+
+class FakeLyricsProvider implements LyricsProvider {
+  calls: LyricsLookupQuery[] = [];
+  results = new Map<string, LyricsLookupResult | Error>();
+
+  async lookup(query: LyricsLookupQuery): Promise<LyricsLookupResult> {
+    this.calls.push(query);
+    const configured = this.results.get(query.title);
+    if (configured instanceof Error) {
+      throw configured;
+    }
+    return (
+      configured ?? {
+        status: "not_found",
+        syncedLyrics: null,
+        plainLyrics: null,
+        source: "lrclib",
+      }
+    );
+  }
+}
+
+describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
+  const createdEmails: string[] = [];
+  const createdTrackIds: string[] = [];
+
+  async function registerAgent(app: ReturnType<typeof createApp>, label: string) {
+    const email = `lyrics-test-${label}-${randomUUID()}@example.com`;
+    createdEmails.push(email);
+    const agent = request.agent(app);
+    const res = await agent.post("/api/auth/register").send({
+      email,
+      password: "secret-password",
+      displayName: `Lyrics ${label}`,
+    });
+    expect(res.status).toBe(201);
+    return { agent, userId: res.body.user.id as string };
+  }
+
+  async function insertTrack(overrides: Partial<typeof tracks.$inferInsert> = {}) {
+    const [row] = await db!
+      .insert(tracks)
+      .values({
+        sourceType: "youtube",
+        sourceId: `lyr-${randomUUID().replace(/-/g, "").slice(0, 12)}`,
+        title: `Song ${randomUUID().slice(0, 6)}`,
+        artist: "Sơn Tùng M-TP",
+        durationSec: 220,
+        cacheStatus: "none",
+        ...overrides,
+      })
+      .returning();
+    createdTrackIds.push(row!.id);
+    return row!;
+  }
+
+  afterEach(async () => {
+    if (db && createdTrackIds.length > 0) {
+      await db.delete(tracks).where(inArray(tracks.id, createdTrackIds));
+      createdTrackIds.length = 0;
+    }
+    if (db && createdEmails.length > 0) {
+      await db.delete(users).where(inArray(users.email, createdEmails));
+      createdEmails.length = 0;
+    }
+  });
+
+  afterAll(async () => {
+    if (pool) {
+      await pool.end();
+    }
+  });
+
+  it("enforces authentication, UUID validation, 404 for missing tracks, and upload ownership", async () => {
+    const lyricsProvider = new FakeLyricsProvider();
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: new FakeMusicProvider(),
+      lyricsProvider,
+    });
+
+    const unauth = await request(app).get(`/api/tracks/${randomUUID()}/lyrics`);
+    expect(unauth.status).toBe(401);
+
+    const { agent: alice, userId: aliceId } = await registerAgent(app, "alice");
+    const { agent: bob } = await registerAgent(app, "bob");
+
+    expect((await alice.get("/api/tracks/not-a-uuid/lyrics")).status).toBe(400);
+    expect((await alice.get(`/api/tracks/${randomUUID()}/lyrics`)).status).toBe(404);
+
+    const aliceUpload = await insertTrack({
+      sourceType: "upload",
+      sourceId: null,
+      uploadedBy: aliceId,
+      storageKey: `uploads/${aliceId}/demo.mp3`,
+      cacheStatus: "cached",
+    });
+
+    expect((await bob.get(`/api/tracks/${aliceUpload.id}/lyrics`)).status).toBe(403);
+    expect(lyricsProvider.calls).toHaveLength(0);
+  });
+
+  it("caches all 4 lyrics statuses in PostgreSQL and shares cache across users without re-calling provider", async () => {
+    const lyricsProvider = new FakeLyricsProvider();
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: new FakeMusicProvider(),
+      lyricsProvider,
+    });
+    const { agent: alice } = await registerAgent(app, "cache-alice");
+    const { agent: bob } = await registerAgent(app, "cache-bob");
+
+    const syncedTrack = await insertTrack({ title: `Synced-${randomUUID().slice(0, 6)}` });
+    const plainTrack = await insertTrack({ title: `Plain-${randomUUID().slice(0, 6)}` });
+    const instTrack = await insertTrack({ title: `Inst-${randomUUID().slice(0, 6)}` });
+    const missingTrack = await insertTrack({ title: `Missing-${randomUUID().slice(0, 6)}` });
+
+    lyricsProvider.results.set(syncedTrack.title, {
+      status: "synced",
+      syncedLyrics: "[00:10.00]Câu một\n[00:05.00]Mở đầu",
+      plainLyrics: "Mở đầu\nCâu một",
+      source: "lrclib",
+    });
+    lyricsProvider.results.set(plainTrack.title, {
+      status: "plain",
+      syncedLyrics: null,
+      plainLyrics: "Lời thường không timestamp",
+      source: "lrclib",
+    });
+    lyricsProvider.results.set(instTrack.title, {
+      status: "instrumental",
+      syncedLyrics: null,
+      plainLyrics: null,
+      source: "lrclib",
+    });
+
+    const syncedRes = await alice.get(`/api/tracks/${syncedTrack.id}/lyrics`);
+    expect(syncedRes.status).toBe(200);
+    const parsedSynced = trackLyricsResponseSchema.parse(syncedRes.body).lyrics;
+    expect(parsedSynced.status).toBe("synced");
+    expect(parsedSynced.lines).toEqual([
+      { timeSec: 5, text: "Mở đầu" },
+      { timeSec: 10, text: "Câu một" },
+    ]);
+
+    // Second user hits shared DB cache without invoking provider again
+    const bobSyncedRes = await bob.get(`/api/tracks/${syncedTrack.id}/lyrics`);
+    expect(bobSyncedRes.status).toBe(200);
+    expect(bobSyncedRes.body).toEqual(syncedRes.body);
+
+    const plainRes = await alice.get(`/api/tracks/${plainTrack.id}/lyrics`);
+    expect(trackLyricsResponseSchema.parse(plainRes.body).lyrics).toMatchObject({
+      status: "plain",
+      plainLyrics: "Lời thường không timestamp",
+      lines: [],
+    });
+
+    const instRes = await alice.get(`/api/tracks/${instTrack.id}/lyrics`);
+    expect(trackLyricsResponseSchema.parse(instRes.body).lyrics).toMatchObject({
+      status: "instrumental",
+      lines: [],
+    });
+
+    const missingRes = await alice.get(`/api/tracks/${missingTrack.id}/lyrics`);
+    expect(trackLyricsResponseSchema.parse(missingRes.body).lyrics).toMatchObject({
+      status: "not_found",
+      lines: [],
+    });
+    // Repeat request within 7 days uses cached not_found row
+    const missingAgain = await bob.get(`/api/tracks/${missingTrack.id}/lyrics`);
+    expect(missingAgain.status).toBe(200);
+    expect(lyricsProvider.calls).toHaveLength(4);
+  });
+
+  it("re-queries provider when cached not_found is older than 7 days", async () => {
+    const lyricsProvider = new FakeLyricsProvider();
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: new FakeMusicProvider(),
+      lyricsProvider,
+    });
+    const { agent } = await registerAgent(app, "expiry");
+    const track = await insertTrack({ title: `Expired-${randomUUID().slice(0, 6)}` });
+
+    await db!.insert(trackLyrics).values({
+      trackId: track.id,
+      status: "not_found",
+      syncedLyrics: null,
+      plainLyrics: null,
+      source: "lrclib",
+      fetchedAt: new Date(Date.now() - LYRICS_NOT_FOUND_TTL_MS - 60_000),
+    });
+
+    lyricsProvider.results.set(track.title, {
+      status: "synced",
+      syncedLyrics: "[00:02.00]Đã có lời mới",
+      plainLyrics: "Đã có lời mới",
+      source: "lrclib",
+    });
+
+    const res = await agent.get(`/api/tracks/${track.id}/lyrics`);
+    expect(res.status).toBe(200);
+    const lyrics = trackLyricsResponseSchema.parse(res.body).lyrics;
+    expect(lyrics.status).toBe("synced");
+    expect(lyrics.lines).toEqual([{ timeSec: 2, text: "Đã có lời mới" }]);
+    expect(lyricsProvider.calls).toHaveLength(1);
+  });
+
+  it("returns 503 LYRICS_UNAVAILABLE on provider error/timeout without caching not_found or breaking streaming", async () => {
+    const lyricsProvider = new FakeLyricsProvider();
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: new FakeMusicProvider(),
+      lyricsProvider,
+    });
+    const { agent } = await registerAgent(app, "error");
+    const track = await insertTrack({ title: `Timeout-${randomUUID().slice(0, 6)}` });
+
+    lyricsProvider.results.set(
+      track.title,
+      new LyricsProviderError("LRCLIB timeout", "LYRICS_TIMEOUT")
+    );
+
+    const failRes = await agent.get(`/api/tracks/${track.id}/lyrics`);
+    expect(failRes.status).toBe(503);
+    expect(failRes.body.code).toBe("LYRICS_UNAVAILABLE");
+
+    // Transient failure must not be cached as not_found
+    const cachedRows = await db!
+      .select()
+      .from(trackLyrics)
+      .where(eq(trackLyrics.trackId, track.id));
+    expect(cachedRows).toHaveLength(0);
+
+    // Track streaming still works independently
+    const streamRes = await agent.get(`/api/tracks/${track.id}/stream`);
+    expect(streamRes.status).toBe(200);
+    expect(Buffer.from(streamRes.body).toString("utf8")).toBe("AUDIO");
+  });
+
+  it("cascades delete from tracks to track_lyrics", async () => {
+    const lyricsProvider = new FakeLyricsProvider();
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: new FakeMusicProvider(),
+      lyricsProvider,
+    });
+    const { agent } = await registerAgent(app, "cascade");
+    const track = await insertTrack({ title: `Cascade-${randomUUID().slice(0, 6)}` });
+
+    lyricsProvider.results.set(track.title, {
+      status: "plain",
+      syncedLyrics: null,
+      plainLyrics: "Sẽ tự xóa theo track",
+      source: "lrclib",
+    });
+
+    const res = await agent.get(`/api/tracks/${track.id}/lyrics`);
+    expect(res.status).toBe(200);
+
+    await db!.delete(tracks).where(eq(tracks.id, track.id));
+    const remaining = await db!
+      .select()
+      .from(trackLyrics)
+      .where(eq(trackLyrics.trackId, track.id));
+    expect(remaining).toHaveLength(0);
+  });
+});

@@ -18,6 +18,7 @@ import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { useAuthStore } from "../store/authStore";
 import { useLibraryStore } from "../store/libraryStore";
+import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { useSearchStore } from "../store/searchStore";
@@ -25,6 +26,7 @@ import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
 import { type LibrarySectionFilter, LibraryView } from "./LibraryView";
+import { LyricsDrawer } from "./LyricsDrawer";
 import { MobileMiniPlayer } from "./MobileMiniPlayer";
 import { MobilePlayerSheet } from "./MobilePlayerSheet";
 import { NowPlayingBar } from "./NowPlayingBar";
@@ -64,6 +66,7 @@ export function AppShell() {
   const loadPlaylists = usePlaylistsStore((state) => state.loadPlaylists);
   const resetPlaylists = usePlaylistsStore((state) => state.reset);
   const { loadLikes, loadHistory, reset: resetLibrary } = useLibraryStore();
+  const resetLyrics = useLyricsStore((state) => state.reset);
   const resetPlayer = usePlayerStore((state) => state.reset);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const resetSearch = useSearchStore((state) => state.reset);
@@ -100,6 +103,7 @@ export function AppShell() {
     setLoggingOut(true);
     try {
       resetPlayer();
+      resetLyrics();
       resetSearch();
       resetTracks();
       resetPlaylists();
@@ -453,6 +457,7 @@ export function AppShell() {
 
       <AudioController />
       <NowPlayingBar />
+      <LyricsDrawer />
       <QueueDrawer />
       <MobileMiniPlayer />
       <MobilePlayerSheet />
