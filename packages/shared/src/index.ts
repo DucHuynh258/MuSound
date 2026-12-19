@@ -135,6 +135,16 @@ export const trackListResponseSchema = z.object({
 });
 export type TrackListResponse = z.infer<typeof trackListResponseSchema>;
 
+export const relatedTracksSourceSchema = z.enum(["youtube_radio", "library_fallback", "mixed"]);
+export type RelatedTracksSource = z.infer<typeof relatedTracksSourceSchema>;
+
+export const relatedTracksResponseSchema = z.object({
+  seedTrackId: z.string().uuid(),
+  source: relatedTracksSourceSchema,
+  tracks: z.array(trackSchema),
+});
+export type RelatedTracksResponse = z.infer<typeof relatedTracksResponseSchema>;
+
 export const STREAM_UNAVAILABLE = "STREAM_UNAVAILABLE" as const;
 
 export const streamUnavailableErrorSchema = z.object({

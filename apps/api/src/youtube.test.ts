@@ -104,6 +104,10 @@ class FakeMusicProvider implements MusicProvider {
     };
   }
 
+  async getRelated() {
+    return [];
+  }
+
   async getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
     return {
       url: `https://cdn.example.test/${sourceId}.m4a`,

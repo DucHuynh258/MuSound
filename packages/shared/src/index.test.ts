@@ -10,6 +10,8 @@ import {
   healthResponseSchema,
   isAllowedAudioExtension,
   registerInputSchema,
+  relatedTracksResponseSchema,
+  relatedTracksSourceSchema,
   resolveYouTubeInputSchema,
   searchCandidateSchema,
   searchResponseSchema,
@@ -142,5 +144,44 @@ describe("shared Zod schemas", () => {
       message: "Không thể trích xuất luồng phát trực tiếp",
     });
     expect(unavailable.code).toBe("STREAM_UNAVAILABLE");
+  });
+
+  it("validates related tracks autoplay response schema and allowed sources", () => {
+    expect(relatedTracksSourceSchema.parse("youtube_radio")).toBe("youtube_radio");
+    expect(relatedTracksSourceSchema.parse("library_fallback")).toBe("library_fallback");
+    expect(relatedTracksSourceSchema.parse("mixed")).toBe("mixed");
+    expect(() => relatedTracksSourceSchema.parse("invalid_source")).toThrow();
+
+    const parsed = relatedTracksResponseSchema.parse({
+      seedTrackId: "11111111-1111-4111-8111-111111111111",
+      source: "youtube_radio",
+      tracks: [
+        {
+          id: "22222222-2222-4222-8222-222222222222",
+          sourceType: "youtube",
+          sourceId: "rel01",
+          title: "Bài gợi ý",
+          artist: "Ca sĩ Demo",
+          durationSec: 215,
+          thumbnailUrl: "https://i.ytimg.com/vi/rel01/hqdefault.jpg",
+          cacheStatus: "none",
+          isCached: false,
+          mimeType: null,
+          fileSizeBytes: null,
+          createdAt: "2026-12-19T00:00:00.000Z",
+        },
+      ],
+    });
+    expect(parsed.seedTrackId).toBe("11111111-1111-4111-8111-111111111111");
+    expect(parsed.source).toBe("youtube_radio");
+    expect(parsed.tracks).toHaveLength(1);
+
+    expect(() =>
+      relatedTracksResponseSchema.parse({
+        seedTrackId: "not-a-uuid",
+        source: "youtube_radio",
+        tracks: [],
+      })
+    ).toThrow();
   });
 });

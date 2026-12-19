@@ -1,11 +1,19 @@
 "use client";
 
-import { type CacheTriggerResponse, type Track, computeCacheThresholdSec } from "@musound/shared";
+import {
+  type CacheTriggerResponse,
+  type RelatedTracksResponse,
+  type Track,
+  computeCacheThresholdSec,
+} from "@musound/shared";
 import { create } from "zustand";
-import { fetchTrack, triggerTrackCache } from "../lib/api";
+import { fetchRelatedTracks, fetchTrack, triggerTrackCache } from "../lib/api";
 
 const MAX_NATURAL_PROGRESS_STEP_SEC = 5;
 const CACHE_REFRESH_DELAYS_MS = [4_000, 10_000, 20_000] as const;
+const AUTOPLAY_FETCH_LIMIT = 10;
+
+export const AUTOPLAY_STORAGE_KEY = "musound:autoplay-enabled";
 
 export interface PlayerCacheClient {
   triggerTrackCache?: (trackId: string) => Promise<CacheTriggerResponse>;
@@ -13,11 +21,50 @@ export interface PlayerCacheClient {
   onTrackRefreshed?: (track: Track) => void;
 }
 
+export interface PlayerAutoplayClient {
+  fetchRelatedTracks: (
+    trackId: string,
+    options?: { exclude?: string[]; limit?: number }
+  ) => Promise<RelatedTracksResponse>;
+}
+
 let customCacheClient: PlayerCacheClient | null = null;
+let customAutoplayClient: PlayerAutoplayClient | null = null;
+let autoplayRequestSeq = 0;
 const pendingRefreshTimers = new Set<ReturnType<typeof setTimeout>>();
 
 export function setPlayerCacheClient(client: PlayerCacheClient | null): void {
   customCacheClient = client;
+}
+
+export function setPlayerAutoplayClient(client: PlayerAutoplayClient | null): void {
+  customAutoplayClient = client;
+}
+
+function readPersistedAutoplay(): boolean {
+  if (typeof window === "undefined") {
+    return true;
+  }
+  try {
+    return window.localStorage.getItem(AUTOPLAY_STORAGE_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+function writePersistedAutoplay(enabled: boolean): void {
+  if (typeof window === "undefined") {
+    return;
+  }
+  try {
+    window.localStorage.setItem(AUTOPLAY_STORAGE_KEY, String(enabled));
+  } catch {
+    // Ignore storage quota or access errors
+  }
+}
+
+function cancelInFlightAutoplay(): void {
+  autoplayRequestSeq += 1;
 }
 
 function clearPendingRefreshTimers(): void {
@@ -56,6 +103,8 @@ interface PlayerState {
   queueIndex: number;
   isShuffled: boolean;
   repeatMode: RepeatMode;
+  autoplayEnabled: boolean;
+  isFetchingAutoplay: boolean;
   volume: number;
   isMuted: boolean;
   isQueueOpen: boolean;
@@ -72,6 +121,8 @@ interface PlayerState {
 
   toggleShuffle: () => void;
   cycleRepeatMode: () => void;
+  toggleAutoplay: () => void;
+  setAutoplayEnabled: (enabled: boolean) => void;
   nextTrack: (options?: NextTrackOptions) => void;
   prevTrack: () => void;
   handleTrackEnded: () => void;
@@ -113,6 +164,8 @@ const initialState = {
   queueIndex: -1,
   isShuffled: false,
   repeatMode: "off" as RepeatMode,
+  autoplayEnabled: true,
+  isFetchingAutoplay: false,
   volume: 1,
   isMuted: false,
   isQueueOpen: false,
@@ -207,12 +260,15 @@ const NEXT_REPEAT_MODE: Record<RepeatMode, RepeatMode> = {
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
   ...initialState,
+  autoplayEnabled: readPersistedAutoplay(),
 
   playTrack: (track) => {
+    cancelInFlightAutoplay();
     const { currentTrack, queue } = get();
     if (currentTrack?.id === track.id) {
       set({
         isPlaying: true,
+        isFetchingAutoplay: false,
         playbackError: null,
         playbackMode: "audio",
         fallbackReason: null,
@@ -224,6 +280,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (existingIndex >= 0) {
       set({
         queueIndex: existingIndex,
+        isFetchingAutoplay: false,
         ...trackActivationState(queue[existingIndex]),
       });
       return;
@@ -232,11 +289,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       queue: [track],
       queueIndex: 0,
+      isFetchingAutoplay: false,
       ...trackActivationState(track),
     });
   },
 
   playNow: (track, queue) => {
+    cancelInFlightAutoplay();
     if (queue && queue.length > 0) {
       const nextQueue = [...queue];
       let index = nextQueue.findIndex((item) => item.id === track.id);
@@ -247,6 +306,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       set({
         queue: nextQueue,
         queueIndex: index,
+        isFetchingAutoplay: false,
         ...trackActivationState(nextQueue[index]),
       });
       return;
@@ -255,6 +315,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     set({
       queue: [track],
       queueIndex: 0,
+      isFetchingAutoplay: false,
       ...trackActivationState(track),
     });
   },
@@ -264,8 +325,10 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
     if (index < 0 || index >= queue.length) {
       return;
     }
+    cancelInFlightAutoplay();
     set({
       queueIndex: index,
+      isFetchingAutoplay: false,
       ...trackActivationState(queue[index]),
     });
   },
@@ -363,11 +426,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   clearQueue: () => {
+    cancelInFlightAutoplay();
     set({
       queue: [],
       queueIndex: -1,
       currentTrack: null,
       isPlaying: false,
+      isFetchingAutoplay: false,
       currentTime: 0,
       duration: 0,
       seekRequest: null,
@@ -386,8 +451,32 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       repeatMode: NEXT_REPEAT_MODE[state.repeatMode],
     })),
 
+  toggleAutoplay: () => {
+    const next = !get().autoplayEnabled;
+    get().setAutoplayEnabled(next);
+  },
+
+  setAutoplayEnabled: (enabled) => {
+    writePersistedAutoplay(enabled);
+    if (!enabled) {
+      cancelInFlightAutoplay();
+      set({ autoplayEnabled: false, isFetchingAutoplay: false });
+      return;
+    }
+    set({ autoplayEnabled: true });
+  },
+
   nextTrack: (options) => {
-    const { queue, queueIndex, isShuffled, repeatMode, currentTrack, seekRequest } = get();
+    const {
+      queue,
+      queueIndex,
+      isShuffled,
+      repeatMode,
+      autoplayEnabled,
+      isFetchingAutoplay,
+      currentTrack,
+      seekRequest,
+    } = get();
     if (queue.length === 0) {
       if (options?.fromEnded) {
         set({ isPlaying: false });
@@ -444,6 +533,51 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           ...trackActivationState(targetTrack),
         });
       }
+      return;
+    }
+
+    if (
+      options?.fromEnded &&
+      repeatMode === "off" &&
+      autoplayEnabled &&
+      currentTrack &&
+      !isFetchingAutoplay
+    ) {
+      const requestId = ++autoplayRequestSeq;
+      const exclude = Array.from(new Set(queue.map((item) => item.id)));
+      const fetchFn = customAutoplayClient?.fetchRelatedTracks ?? fetchRelatedTracks;
+
+      set({ isPlaying: false, isFetchingAutoplay: true });
+
+      void fetchFn(currentTrack.id, { exclude, limit: AUTOPLAY_FETCH_LIMIT })
+        .then((response) => {
+          if (requestId !== autoplayRequestSeq) {
+            return;
+          }
+          const currentQueue = get().queue;
+          const existingIds = new Set(currentQueue.map((item) => item.id));
+          const suggestions = (response?.tracks ?? []).filter(
+            (track) => !existingIds.has(track.id)
+          );
+          if (suggestions.length === 0) {
+            set({ isFetchingAutoplay: false, isPlaying: false });
+            return;
+          }
+          const nextIndex = currentQueue.length;
+          const nextSuggestedTrack = suggestions[0];
+          set({
+            queue: [...currentQueue, ...suggestions],
+            queueIndex: nextIndex,
+            isFetchingAutoplay: false,
+            ...trackActivationState(nextSuggestedTrack),
+          });
+        })
+        .catch(() => {
+          if (requestId !== autoplayRequestSeq) {
+            return;
+          }
+          set({ isFetchingAutoplay: false, isPlaying: false });
+        });
       return;
     }
 
@@ -641,6 +775,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   reset: () => {
     clearPendingRefreshTimers();
-    set({ ...initialState });
+    cancelInFlightAutoplay();
+    set({ ...initialState, autoplayEnabled: readPersistedAutoplay() });
   },
 }));
