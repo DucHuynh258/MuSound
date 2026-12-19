@@ -1,9 +1,10 @@
 "use client";
 
-import { AlertCircle, ChevronRight, Disc3, ListMusic, Plus, RefreshCw } from "lucide-react";
+import { AlertCircle, ChevronRight, Disc3, Download, ListMusic, Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
+import { ImportYouTubePlaylistDialog } from "./ImportYouTubePlaylistDialog";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 
 interface PlaylistsLibrarySectionProps {
@@ -16,6 +17,7 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
   const error = usePlaylistsStore((state) => state.error);
   const loadPlaylists = usePlaylistsStore((state) => state.loadPlaylists);
   const [showCreate, setShowCreate] = useState(false);
+  const [showImport, setShowImport] = useState(false);
 
   return (
     <section
@@ -44,6 +46,15 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
               className={`h-4 w-4 ${loadingList ? "animate-spin" : ""}`}
               aria-hidden="true"
             />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowImport(true)}
+            className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-3.5 text-[14px] font-semibold text-[var(--label)] transition-opacity hover:opacity-85 min-[900px]:min-h-[34px] min-[900px]:text-[13px]"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            <span>Nhập từ YouTube</span>
           </button>
 
           <button
@@ -155,6 +166,12 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
           ))}
         </ul>
       )}
+
+      <ImportYouTubePlaylistDialog
+        open={showImport}
+        onClose={() => setShowImport(false)}
+        onOpenPlaylist={(playlistId) => onSelectPlaylist(playlistId)}
+      />
     </section>
   );
 }

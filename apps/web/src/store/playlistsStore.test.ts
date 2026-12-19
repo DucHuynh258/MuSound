@@ -1,4 +1,9 @@
-import type { Playlist, PlaylistDetail, PlaylistTrack } from "@musound/shared";
+import type {
+  ImportYouTubePlaylistResponse,
+  Playlist,
+  PlaylistDetail,
+  PlaylistTrack,
+} from "@musound/shared";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../lib/api";
 import * as api from "../lib/api";
@@ -16,6 +21,7 @@ vi.mock("../lib/api", async (importOriginal) => {
     addTrackToPlaylist: vi.fn(),
     removeTrackFromPlaylist: vi.fn(),
     reorderPlaylistTracks: vi.fn(),
+    importYouTubePlaylist: vi.fn(),
   };
 });
 
@@ -157,5 +163,51 @@ describe("playlistsStore (ApiClient seam)", () => {
     await expect(
       usePlaylistsStore.getState().addTrackToPlaylist(basePlaylist.id, track1.id)
     ).rejects.toThrow("Bài hát này đã có trong playlist");
+  });
+
+  it("imports a YouTube playlist into store state and surfaces API errors", async () => {
+    const importedDetail: PlaylistDetail = {
+      ...basePlaylist,
+      id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+      name: "Nhập từ YouTube",
+      coverUrl: track1.thumbnailUrl,
+      trackCount: 1,
+      tracks: [track1],
+    };
+    const response: ImportYouTubePlaylistResponse = {
+      playlist: importedDetail,
+      importedCount: 1,
+      skippedCount: 2,
+      truncated: true,
+    };
+
+    vi.mocked(api.importYouTubePlaylist).mockResolvedValueOnce(response);
+    const result = await usePlaylistsStore.getState().importYouTubePlaylist({
+      url: "https://www.youtube.com/playlist?list=PL_TEST",
+      name: "Nhập từ YouTube",
+    });
+
+    expect(api.importYouTubePlaylist).toHaveBeenCalledWith({
+      url: "https://www.youtube.com/playlist?list=PL_TEST",
+      name: "Nhập từ YouTube",
+    });
+    expect(result).toEqual(response);
+    expect(usePlaylistsStore.getState().playlists[0]?.id).toBe(importedDetail.id);
+    expect(usePlaylistsStore.getState().playlists[0]?.trackCount).toBe(1);
+    expect(usePlaylistsStore.getState().detailsById[importedDetail.id]?.tracks).toEqual([track1]);
+    expect(usePlaylistsStore.getState().saving).toBe(false);
+
+    vi.mocked(api.importYouTubePlaylist).mockRejectedValueOnce(
+      new ApiError("Đường dẫn playlist YouTube không hợp lệ", 400, {
+        code: "VALIDATION_ERROR",
+      })
+    );
+    await expect(
+      usePlaylistsStore.getState().importYouTubePlaylist({
+        url: "https://example.com/bad",
+      })
+    ).rejects.toThrow("Đường dẫn playlist YouTube không hợp lệ");
+    expect(usePlaylistsStore.getState().error).toBe("Đường dẫn playlist YouTube không hợp lệ");
+    expect(usePlaylistsStore.getState().saving).toBe(false);
   });
 });

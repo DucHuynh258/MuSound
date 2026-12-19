@@ -1,11 +1,16 @@
 "use client";
 
-import { type SearchCandidate, extractYouTubeVideoId } from "@musound/shared";
-import { AlertCircle, Disc3, Link2, Pause, Play, Search, X } from "lucide-react";
+import {
+  type SearchCandidate,
+  extractYouTubePlaylistId,
+  extractYouTubeVideoId,
+} from "@musound/shared";
+import { AlertCircle, Disc3, Link2, ListPlus, Pause, Play, Search, X } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { formatDuration } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
 import { useSearchStore } from "../store/searchStore";
+import { ImportYouTubePlaylistDialog } from "./ImportYouTubePlaylistDialog";
 import { PlaylistPickerButton } from "./PlaylistPickerButton";
 
 function CandidateThumbnail({ url, title }: { url: string | null; title: string }) {
@@ -30,7 +35,11 @@ function CandidateThumbnail({ url, title }: { url: string | null; title: string 
   );
 }
 
-export function YouTubeSearchView() {
+interface YouTubeSearchViewProps {
+  onOpenPlaylist?: (playlistId: string) => void;
+}
+
+export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {}) {
   const {
     query,
     candidates,
@@ -51,7 +60,11 @@ export function YouTubeSearchView() {
   const playTrack = usePlayerStore((state) => state.playTrack);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
 
+  const [showImportDialog, setShowImportDialog] = useState(false);
+
   const detectedVideoId = extractYouTubeVideoId(query);
+  const detectedPlaylistId = extractYouTubePlaylistId(query);
+  const isPlaylistOnlyUrl = Boolean(detectedPlaylistId && !detectedVideoId);
   const isSubmitting = searching || resolvingUrl;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -71,6 +84,11 @@ export function YouTubeSearchView() {
       } catch {
         // Error state is managed by searchStore
       }
+      return;
+    }
+
+    if (extractYouTubePlaylistId(trimmed)) {
+      setShowImportDialog(true);
       return;
     }
 
@@ -157,6 +175,11 @@ export function YouTubeSearchView() {
                 <Link2 className="h-4 w-4" aria-hidden="true" />
                 <span>Phát từ link</span>
               </>
+            ) : isPlaylistOnlyUrl ? (
+              <>
+                <ListPlus className="h-4 w-4" aria-hidden="true" />
+                <span>Nhập playlist</span>
+              </>
             ) : (
               <>
                 <Search className="h-4 w-4" aria-hidden="true" />
@@ -171,6 +194,27 @@ export function YouTubeSearchView() {
             <Link2 className="h-3.5 w-3.5 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
             <span>Đã nhận diện đường dẫn YouTube — bấm &ldquo;Phát từ link&rdquo; để nghe ngay.</span>
           </p>
+        ) : null}
+
+        {detectedPlaylistId ? (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 py-2.5">
+            <div className="flex min-w-0 items-center gap-2 text-[13px] text-[var(--label)]">
+              <ListPlus
+                className="h-4 w-4 shrink-0 text-[var(--accent-text)]"
+                aria-hidden="true"
+              />
+              <span>
+                Phát hiện đường dẫn playlist YouTube — bạn có thể nhập cả danh sách vào thư viện.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowImportDialog(true)}
+              className="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--fill-subtle)] px-3 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85 min-[900px]:min-h-[32px]"
+            >
+              <span>Nhập playlist</span>
+            </button>
+          </div>
         ) : null}
 
         {error ? (
@@ -321,6 +365,13 @@ export function YouTubeSearchView() {
           </ul>
         )}
       </section>
+
+      <ImportYouTubePlaylistDialog
+        open={showImportDialog}
+        onClose={() => setShowImportDialog(false)}
+        initialUrl={query.trim()}
+        onOpenPlaylist={onOpenPlaylist}
+      />
     </section>
   );
 }

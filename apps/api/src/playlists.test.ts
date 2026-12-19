@@ -3,7 +3,10 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import {
+  MAX_IMPORT_PLAYLIST_TRACKS,
+  STREAM_UNAVAILABLE,
   deletePlaylistResponseSchema,
+  importYouTubePlaylistResponseSchema,
   playlistDetailResponseSchema,
   playlistResponseSchema,
   playlistsListResponseSchema,
@@ -15,11 +18,13 @@ import { createApp } from "./app.js";
 import { db, pool } from "./db/index.js";
 import { playlists, tracks, users } from "./db/schema.js";
 import { createCacheManager } from "./services/cacheManager.js";
-import type {
-  DirectStreamInfo,
-  DownloadedAudioResult,
-  MusicProvider,
-  MusicStreamResult,
+import {
+  type DirectStreamInfo,
+  type DownloadedAudioResult,
+  type MusicProvider,
+  type MusicStreamResult,
+  type ResolvedPlaylist,
+  StreamUnavailableError,
 } from "./services/music.js";
 import type {
   PutObjectInput,
@@ -82,6 +87,9 @@ class InMemoryStorageProvider implements StorageProvider {
 
 class FakePlaylistMusicProvider implements MusicProvider {
   downloadCalls: string[] = [];
+  resolvePlaylistCalls: Array<{ url: string; maxItems?: number }> = [];
+  playlistFixtures = new Map<string, ResolvedPlaylist>();
+  failPlaylistUrls = new Set<string>();
 
   async search() {
     return [];
@@ -98,6 +106,19 @@ class FakePlaylistMusicProvider implements MusicProvider {
       thumbnailUrl: `https://i.ytimg.com/vi/${sourceId}/hqdefault.jpg`,
       webpageUrl: `https://www.youtube.com/watch?v=${sourceId}`,
     };
+  }
+
+  async resolvePlaylist(url: string, maxItems?: number): Promise<ResolvedPlaylist> {
+    this.resolvePlaylistCalls.push({ url, maxItems });
+    if (this.failPlaylistUrls.has(url)) {
+      throw new StreamUnavailableError("Không thể đọc playlist YouTube lúc này");
+    }
+    const listId = new URL(url).searchParams.get("list") ?? "";
+    const fixture = this.playlistFixtures.get(listId);
+    if (!fixture) {
+      throw new StreamUnavailableError("Không tìm thấy playlist");
+    }
+    return fixture;
   }
 
   async getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
@@ -469,5 +490,210 @@ describe("Playlists API (/api/playlists HTTP seam)", () => {
 
     // Removing a track not in playlist -> 404
     expect((await alice.delete(`/api/playlists/${playlist.id}/tracks/${t1.id}`)).status).toBe(404);
+  }, 30000);
+
+  it("imports a YouTube playlist into a new or existing playlist, skips duplicates, preserves order, caps at 100, and skips bulk background caching", async () => {
+    const fakeStorage = new InMemoryStorageProvider();
+    const fakeMusic = new FakePlaylistMusicProvider();
+    const cacheManager = createCacheManager({
+      storageProvider: fakeStorage,
+      musicProvider: fakeMusic,
+    });
+    const app = createApp({
+      storageProvider: fakeStorage,
+      musicProvider: fakeMusic,
+      cacheManager,
+    });
+
+    const uniqueSuffix = randomUUID().replace(/-/g, "").slice(0, 8);
+    const srcA = `impA_${uniqueSuffix}`;
+    const srcB = `impB_${uniqueSuffix}`;
+    const srcC = `impC_${uniqueSuffix}`;
+    const srcD = `impD_${uniqueSuffix}`;
+
+    const mkEntry = (sourceId: string, title: string, durationSec = 190) => ({
+      sourceId,
+      title,
+      artist: "Nghệ sĩ Nhập",
+      durationSec,
+      thumbnailUrl: `https://i.ytimg.com/vi/${sourceId}/hqdefault.jpg`,
+      webpageUrl: `https://www.youtube.com/watch?v=${sourceId}`,
+    });
+
+    // Unauthenticated rejected
+    expect(
+      (
+        await request(app)
+          .post("/api/playlists/import-youtube")
+          .send({ url: "https://www.youtube.com/playlist?list=PL_IMPORT_1" })
+      ).status
+    ).toBe(401);
+
+    const { agent: alice } = await registerUser(app, "alice-import");
+    const { agent: bob } = await registerUser(app, "bob-import");
+
+    // Invalid URL rejected without hitting musicProvider
+    const badUrlRes = await alice
+      .post("/api/playlists/import-youtube")
+      .send({ url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ" });
+    expect(badUrlRes.status).toBe(400);
+    expect(fakeMusic.resolvePlaylistCalls).toHaveLength(0);
+
+    // Pre-existing cached track matching srcA should be reused (and keep cacheStatus/storageKey)
+    const existingTrack = await insertTrack({
+      sourceType: "youtube",
+      sourceId: srcA,
+      title: "Bài A cũ",
+      artist: "Ca sĩ cũ",
+      durationSec: 215,
+      cacheStatus: "cached",
+      storageKey: `tracks/youtube/${srcA}.m4a`,
+    });
+
+    const bobPlaylistRes = await bob.post("/api/playlists").send({ name: "Playlist Bob" });
+    const bobPlaylist = playlistResponseSchema.parse(bobPlaylistRes.body).playlist;
+    createdPlaylistIds.push(bobPlaylist.id);
+
+    // Foreign targetPlaylistId -> 403 before calling musicProvider
+    const forbiddenTargetRes = await alice.post("/api/playlists/import-youtube").send({
+      url: "https://www.youtube.com/playlist?list=PL_IMPORT_1",
+      targetPlaylistId: bobPlaylist.id,
+    });
+    expect(forbiddenTargetRes.status).toBe(403);
+    expect(fakeMusic.resolvePlaylistCalls).toHaveLength(0);
+
+    // Non-existent targetPlaylistId -> 404 before calling musicProvider
+    const missingTargetRes = await alice.post("/api/playlists/import-youtube").send({
+      url: "https://www.youtube.com/playlist?list=PL_IMPORT_1",
+      targetPlaylistId: randomUUID(),
+    });
+    expect(missingTargetRes.status).toBe(404);
+    expect(fakeMusic.resolvePlaylistCalls).toHaveLength(0);
+
+    // Provider failure -> 503 STREAM_UNAVAILABLE
+    const failUrl = "https://www.youtube.com/playlist?list=PL_FAIL";
+    fakeMusic.failPlaylistUrls.add(failUrl);
+    const failRes = await alice.post("/api/playlists/import-youtube").send({ url: failUrl });
+    expect(failRes.status).toBe(503);
+    expect(failRes.body.code).toBe(STREAM_UNAVAILABLE);
+
+    // Import into a NEW playlist with duplicate srcA inside batch (srcB, srcA, srcB, srcC)
+    fakeMusic.playlistFixtures.set("PL_IMPORT_NEW", {
+      playlistId: "PL_IMPORT_NEW",
+      title: "Tuyển tập YouTube gốc",
+      description: "Mô tả từ YouTube",
+      entries: [
+        mkEntry(srcB, "Bài B", 180),
+        mkEntry(srcA, "Bài A mới", 0), // duration 0 must not overwrite existing 215
+        mkEntry(srcB, "Bài B trùng", 180),
+        mkEntry(srcC, "Bài C", 220),
+      ],
+      truncated: false,
+    });
+
+    const createImportRes = await alice.post("/api/playlists/import-youtube").send({
+      url: "https://music.youtube.com/playlist?list=PL_IMPORT_NEW",
+    });
+    expect(createImportRes.status).toBe(201);
+    const createImport = importYouTubePlaylistResponseSchema.parse(createImportRes.body);
+    createdPlaylistIds.push(createImport.playlist.id);
+    for (const track of createImport.playlist.tracks) {
+      if (!createdTrackIds.includes(track.id)) {
+        createdTrackIds.push(track.id);
+      }
+    }
+
+    expect(createImport.playlist.name).toBe("Tuyển tập YouTube gốc");
+    expect(createImport.playlist.description).toBe("Mô tả từ YouTube");
+    expect(createImport.importedCount).toBe(3);
+    expect(createImport.skippedCount).toBe(1);
+    expect(createImport.truncated).toBe(false);
+    expect(createImport.playlist.tracks.map((t) => [t.sourceId, t.position])).toEqual([
+      [srcB, 0],
+      [srcA, 1],
+      [srcC, 2],
+    ]);
+
+    // Existing track row reused and cacheStatus/storageKey/durationSec preserved
+    const reusedTrack = createImport.playlist.tracks.find((t) => t.sourceId === srcA);
+    expect(reusedTrack?.id).toBe(existingTrack.id);
+    expect(reusedTrack?.cacheStatus).toBe("cached");
+    expect(reusedTrack?.isCached).toBe(true);
+    expect(reusedTrack?.durationSec).toBe(215);
+
+    // NO bulk background cache triggered for uncached tracks (srcB, srcC)
+    expect(fakeMusic.downloadCalls).toEqual([]);
+    expect(cacheManager.isCaching(createImport.playlist.tracks[0]!.id)).toBe(false);
+
+    // Append into EXISTING playlist (custom name ignored, skips srcA & srcC already in playlist, adds srcD)
+    fakeMusic.playlistFixtures.set("PL_IMPORT_APPEND", {
+      playlistId: "PL_IMPORT_APPEND",
+      title: "Không ghi đè tên",
+      description: null,
+      entries: [
+        mkEntry(srcC, "Bài C", 220),
+        mkEntry(srcD, "Bài D", 240),
+        mkEntry(srcA, "Bài A", 215),
+        mkEntry(srcD, "Bài D lặp", 240),
+      ],
+      truncated: false,
+    });
+
+    const appendRes = await alice.post("/api/playlists/import-youtube").send({
+      url: "https://www.youtube.com/playlist?list=PL_IMPORT_APPEND",
+      name: "Tên không dùng",
+      targetPlaylistId: createImport.playlist.id,
+    });
+    expect(appendRes.status).toBe(200);
+    const appendImport = importYouTubePlaylistResponseSchema.parse(appendRes.body);
+    for (const track of appendImport.playlist.tracks) {
+      if (!createdTrackIds.includes(track.id)) {
+        createdTrackIds.push(track.id);
+      }
+    }
+    expect(appendImport.playlist.name).toBe("Tuyển tập YouTube gốc");
+    expect(appendImport.importedCount).toBe(1);
+    expect(appendImport.skippedCount).toBe(3);
+    expect(appendImport.truncated).toBe(false);
+    expect(appendImport.playlist.tracks.map((t) => [t.sourceId, t.position])).toEqual([
+      [srcB, 0],
+      [srcA, 1],
+      [srcC, 2],
+      [srcD, 3],
+    ]);
+    expect(fakeMusic.downloadCalls).toEqual([]);
+
+    // 100-track cap and truncated flag
+    const largeEntries = Array.from({ length: MAX_IMPORT_PLAYLIST_TRACKS + 5 }, (_, idx) =>
+      mkEntry(`cap_${uniqueSuffix}_${idx}`, `Bài ${idx + 1}`, 180)
+    );
+    fakeMusic.playlistFixtures.set("PL_IMPORT_CAP", {
+      playlistId: "PL_IMPORT_CAP",
+      title: "Playlist 105 bài",
+      description: null,
+      entries: largeEntries,
+      truncated: false,
+    });
+
+    const capRes = await alice.post("/api/playlists/import-youtube").send({
+      url: "https://www.youtube.com/playlist?list=PL_IMPORT_CAP",
+      name: "Playlist Giới Hạn",
+    });
+    expect(capRes.status).toBe(201);
+    const capImport = importYouTubePlaylistResponseSchema.parse(capRes.body);
+    createdPlaylistIds.push(capImport.playlist.id);
+    for (const track of capImport.playlist.tracks) {
+      if (!createdTrackIds.includes(track.id)) {
+        createdTrackIds.push(track.id);
+      }
+    }
+    expect(capImport.playlist.name).toBe("Playlist Giới Hạn");
+    expect(capImport.importedCount).toBe(MAX_IMPORT_PLAYLIST_TRACKS);
+    expect(capImport.skippedCount).toBe(0);
+    expect(capImport.truncated).toBe(true);
+    expect(capImport.playlist.trackCount).toBe(MAX_IMPORT_PLAYLIST_TRACKS);
+    expect(capImport.playlist.tracks[0]?.sourceId).toBe(`cap_${uniqueSuffix}_0`);
+    expect(capImport.playlist.tracks[99]?.sourceId).toBe(`cap_${uniqueSuffix}_99`);
+    expect(fakeMusic.downloadCalls).toEqual([]);
   }, 30000);
 });
