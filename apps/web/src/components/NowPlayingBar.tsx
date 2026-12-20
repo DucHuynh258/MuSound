@@ -1,7 +1,6 @@
 "use client";
 
 import { AlertCircle, ListMusic, Pause, Play, Quote, SkipBack, SkipForward } from "lucide-react";
-import { formatDuration } from "../lib/format";
 import { isLocalTrack } from "../lib/localLibrary";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
@@ -13,6 +12,8 @@ import {
   ShuffleToggleButton,
 } from "./PlayerControlPrimitives";
 import { TrackArtwork } from "./TrackArtwork";
+import { VolumeSlider } from "./VolumeSlider";
+import { WaveformScrubber } from "./WaveformScrubber";
 
 export function NowPlayingBar() {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
@@ -42,8 +43,6 @@ export function NowPlayingBar() {
   const setLyricsOpen = useLyricsStore((state) => state.setOpen);
 
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
-  const sliderMax = effectiveDuration > 0 ? effectiveDuration : 1;
-  const sliderValue = effectiveDuration > 0 ? Math.min(currentTime, effectiveDuration) : 0;
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const currentIsLocal = isLocalTrack(currentTrack);
 
@@ -122,25 +121,16 @@ export function NowPlayingBar() {
               />
             </div>
 
-            <div className="flex w-full items-center gap-2">
-              <span className="w-10 text-right text-[11px] tabular-nums text-[var(--label-2)]">
-                {formatDuration(currentTime)}
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={sliderMax}
-                step={0.5}
-                value={sliderValue}
-                disabled={!currentTrack || effectiveDuration <= 0}
-                onChange={(event) => seekTo(Number(event.target.value))}
-                aria-label="Tua thời gian phát"
-                className="h-1.5 flex-1 cursor-pointer accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
-              />
-              <span className="w-10 text-[11px] tabular-nums text-[var(--label-2)]">
-                {formatDuration(effectiveDuration)}
-              </span>
-            </div>
+            <WaveformScrubber
+              trackId={currentTrack?.id}
+              currentTime={currentTime}
+              duration={effectiveDuration}
+              onSeek={seekTo}
+              disabled={!currentTrack || effectiveDuration <= 0}
+              theme="adaptive"
+              timeLayout="inline"
+              size="compact"
+            />
           </div>
 
           {/* Volume + Queue Drawer trigger */}
@@ -152,15 +142,12 @@ export function NowPlayingBar() {
                 onClick={toggleMute}
                 sizeClass="h-8 w-8 min-h-[28px] min-w-[28px]"
               />
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
+              <VolumeSlider
                 value={isMuted ? 0 : volume}
-                onChange={(event) => setVolume(Number(event.target.value))}
-                aria-label="Âm lượng"
-                className="h-1.5 w-20 cursor-pointer accent-[var(--accent)]"
+                onChange={setVolume}
+                theme="adaptive"
+                size="compact"
+                className="w-20"
               />
             </div>
 
