@@ -38,6 +38,7 @@ import { LyricsDrawer } from "./LyricsDrawer";
 import { MobileMiniPlayer } from "./MobileMiniPlayer";
 import { MobilePlayerSheet } from "./MobilePlayerSheet";
 import { NowPlayingBar } from "./NowPlayingBar";
+import { NowPlayingOverlay } from "./NowPlayingOverlay";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { PlaylistDetailView } from "./PlaylistDetailView";
 import { QueueDrawer } from "./QueueDrawer";
@@ -700,6 +701,7 @@ export function AppShell() {
       <QueueDrawer />
       <MobileMiniPlayer />
       <MobilePlayerSheet />
+      <NowPlayingOverlay />
       <ToastViewport />
 
       {/* Tab Bar Mobile (< 900px) — Floating functional layer (Liquid Glass) */}

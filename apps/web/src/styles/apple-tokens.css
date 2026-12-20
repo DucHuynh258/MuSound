@@ -72,6 +72,21 @@
   backdrop-filter: blur(24px) saturate(180%);
 }
 
+/* Scoped dark-canvas tokens for immersive Now Playing panels (contrast >= 4.5:1 over dark scrim) */
+.np-immersive {
+  --label: #ffffff;
+  --label-2: rgba(255, 255, 255, 0.8);
+  --fill-subtle: rgba(255, 255, 255, 0.14);
+  --separator: rgba(255, 255, 255, 0.16);
+  --accent: #ff375f;
+  --accent-fill: #d61a40;
+  --accent-text: #ff99ac;
+  --danger-bg: rgba(58, 20, 26, 0.9);
+  --danger-border: rgba(255, 138, 154, 0.4);
+  --danger-text: #ffb0be;
+  color: var(--label);
+}
+
 .apple-press {
   transition:
     transform var(--duration-fast) var(--ease-apple),
@@ -185,9 +200,23 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+
+  .np-backdrop-reduced {
+    background: #141416 !important;
+  }
+
+  .np-backdrop-reduced .np-backdrop-layer {
+    display: none !important;
+  }
 }
 
 @media (prefers-contrast: more) {
+  .np-immersive {
+    --label-2: rgba(255, 255, 255, 0.9);
+    --fill-subtle: rgba(255, 255, 255, 0.22);
+    --separator: rgba(255, 255, 255, 0.36);
+  }
+
   :root {
     --separator: rgba(60, 60, 67, 0.36);
     --label-2: rgba(44, 44, 48, 0.88);

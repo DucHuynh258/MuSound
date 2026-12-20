@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   handlePlayerShortcutKeyDown,
   isEditableShortcutTarget,
+  resolvePlayerEscapeAction,
   type ShortcutEventLike,
   type ShortcutTargetLike,
 } from "./playerShortcuts";
@@ -148,5 +149,52 @@ describe("playerShortcuts", () => {
     expect(actions.setVolume).not.toHaveBeenCalled();
     expect(actions.toggleMute).not.toHaveBeenCalled();
     expect(actions.focusSearch).not.toHaveBeenCalled();
+  });
+
+  it("prioritizes closing full-screen Now Playing before mobile sheet, lyrics, and queue on Escape", () => {
+    expect(
+      resolvePlayerEscapeAction({
+        isNowPlayingOpen: true,
+        isPlayerSheetOpen: true,
+        isLyricsOpen: true,
+        isQueueOpen: true,
+      })
+    ).toBe("close-now-playing");
+
+    expect(
+      resolvePlayerEscapeAction({
+        isNowPlayingOpen: false,
+        isPlayerSheetOpen: true,
+        isLyricsOpen: true,
+        isQueueOpen: true,
+      })
+    ).toBe("close-player-sheet");
+
+    expect(
+      resolvePlayerEscapeAction({
+        isNowPlayingOpen: false,
+        isPlayerSheetOpen: false,
+        isLyricsOpen: true,
+        isQueueOpen: true,
+      })
+    ).toBe("close-lyrics");
+
+    expect(
+      resolvePlayerEscapeAction({
+        isNowPlayingOpen: false,
+        isPlayerSheetOpen: false,
+        isLyricsOpen: false,
+        isQueueOpen: true,
+      })
+    ).toBe("close-queue");
+
+    expect(
+      resolvePlayerEscapeAction({
+        isNowPlayingOpen: false,
+        isPlayerSheetOpen: false,
+        isLyricsOpen: false,
+        isQueueOpen: false,
+      })
+    ).toBeNull();
   });
 });
