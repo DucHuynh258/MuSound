@@ -22,6 +22,7 @@ import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { desktopBridge } from "../lib/desktopBridge";
+import { clearHomeRecommendationsCache } from "../lib/homeRecommendations";
 import { useAuthStore } from "../store/authStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { useLocalLibraryStore } from "../store/localLibraryStore";
@@ -33,6 +34,7 @@ import { useSearchStore } from "../store/searchStore";
 import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
+import { HomeView } from "./HomeView";
 import { type LibrarySectionFilter, LibraryView } from "./LibraryView";
 import { LyricsDrawer } from "./LyricsDrawer";
 import { MobileMiniPlayer } from "./MobileMiniPlayer";
@@ -41,10 +43,7 @@ import { NowPlayingBar } from "./NowPlayingBar";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { PlaylistDetailView } from "./PlaylistDetailView";
 import { QueueDrawer } from "./QueueDrawer";
-import { RecentHistorySection } from "./RecentHistorySection";
 import { ToastViewport } from "./ToastViewport";
-import { TrackList } from "./TrackList";
-import { TrackUploadCard } from "./TrackUploadCard";
 import { YouTubeSearchView } from "./YouTubeSearchView";
 
 type ActiveTab = "home" | "search" | "library" | "account";
@@ -193,6 +192,7 @@ export function AppShell() {
       resetTracks();
       resetPlaylists();
       resetLibrary();
+      clearHomeRecommendationsCache();
       await logout();
       router.replace("/login");
     } finally {
@@ -656,41 +656,31 @@ export function AppShell() {
             />
           )
         ) : (
-          <div className="space-y-6">
-            <header className="flex items-start justify-between gap-4">
-              <div>
-                <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">
-                  Trang chủ
-                </h1>
-                <p className="mt-1 text-[14px] text-[var(--label-2)]">
-                  Xin chào, <span className="font-medium text-[var(--label)]">{displayName}</span>
-                </p>
-              </div>
-
-              {/* Mobile quick account access (< 900px) */}
-              <button
-                type="button"
-                onClick={() => setActiveTab("account")}
-                aria-label={`Tài khoản ${displayName}`}
-                className="flex min-h-[44px] items-center gap-2 rounded-full border border-[var(--separator)] bg-[var(--bg-cell)] px-3 text-[13px] font-medium text-[var(--label)] min-[900px]:hidden"
-              >
-                <span
-                  aria-hidden="true"
-                  className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--fill-subtle)] text-[12px] font-semibold"
-                >
-                  {initial}
-                </span>
-                <span className="max-w-[110px] truncate">{displayName}</span>
-              </button>
-            </header>
-
-            <RecentHistorySection
-              maxItems={8}
-              onExploreSearch={() => setActiveTab("search")}
-            />
-            <TrackUploadCard />
-            <TrackList />
-          </div>
+          <HomeView
+            displayName={displayName}
+            initial={initial}
+            onOpenAccount={() => setActiveTab("account")}
+            onExploreSearch={() => setActiveTab("search")}
+            onOpenLibrary={() => {
+              setSelectedPlaylistId(null);
+              setLibrarySection("all");
+              setActiveTab("library");
+            }}
+            onOpenLikes={() => {
+              setSelectedPlaylistId(null);
+              setLibrarySection("likes");
+              setActiveTab("library");
+            }}
+            onOpenHistory={() => {
+              setSelectedPlaylistId(null);
+              setLibrarySection("history");
+              setActiveTab("library");
+            }}
+            onSelectPlaylist={(playlistId) => {
+              setSelectedPlaylistId(playlistId);
+              setActiveTab("library");
+            }}
+          />
         )}
       </main>
 
