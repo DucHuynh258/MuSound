@@ -7,8 +7,10 @@ import {
 } from "@musound/shared";
 import { AlertCircle, CheckCircle2, Disc3, Link2, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { ApiError } from "../lib/api";
 import { usePlaylistsStore } from "../store/playlistsStore";
+import { Portal } from "./Portal";
 
 type ImportTargetMode = "new" | "existing";
 
@@ -40,6 +42,7 @@ export function ImportYouTubePlaylistDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportYouTubePlaylistResponse | null>(null);
+  const dialogPresence = useAnimatedPresence(open, { durationMs: 340 });
 
   useEffect(() => {
     if (!open) {
@@ -79,7 +82,7 @@ export function ImportYouTubePlaylistDialog({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [open, submitting, clearError, onClose]);
 
-  if (!open) {
+  if (!dialogPresence.shouldRender) {
     return null;
   }
 
@@ -133,17 +136,28 @@ export function ImportYouTubePlaylistDialog({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 min-[900px]:items-center min-[900px]:p-4"
-      onClick={handleClose}
-    >
+    <Portal>
       <div
-        role="dialog"
-        aria-modal="true"
-        aria-label="Nhập playlist từ YouTube"
-        onClick={(event) => event.stopPropagation()}
-        className="apple-glass flex max-h-[85dvh] w-full flex-col rounded-t-3xl border border-[var(--separator)] p-5 min-[900px]:max-w-md min-[900px]:rounded-2xl"
+        aria-hidden={!dialogPresence.isVisible || undefined}
+        className={`apple-transition-sheet fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 min-[900px]:items-center min-[900px]:p-4 ${
+          dialogPresence.isVisible ? "opacity-100" : "pointer-events-none opacity-0"
+        }`}
+        onClick={(event) => {
+          event.stopPropagation();
+          handleClose();
+        }}
       >
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Nhập playlist từ YouTube"
+          onClick={(event) => event.stopPropagation()}
+          className={`apple-glass apple-transition-sheet flex max-h-[85dvh] w-full flex-col rounded-t-3xl border border-[var(--separator)] p-5 min-[900px]:max-w-md min-[900px]:rounded-2xl ${
+            dialogPresence.isVisible
+              ? "translate-y-0 scale-100 opacity-100 min-[900px]:translate-y-0 min-[900px]:scale-100"
+              : "translate-y-8 opacity-0 min-[900px]:translate-y-2 min-[900px]:scale-[0.96]"
+          }`}
+        >
         <div className="flex items-start justify-between gap-3 border-b border-[var(--separator)] pb-3">
           <div className="min-w-0">
             <h3 className="text-[17px] font-semibold text-[var(--label)]">
@@ -158,7 +172,7 @@ export function ImportYouTubePlaylistDialog({
             onClick={handleClose}
             disabled={submitting}
             aria-label="Đóng hộp thoại nhập playlist"
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--fill-subtle)] text-[var(--label)] transition-opacity hover:opacity-80 disabled:opacity-50 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+            className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--fill-subtle)] text-[var(--label)] hover:opacity-80 disabled:opacity-50 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -206,7 +220,7 @@ export function ImportYouTubePlaylistDialog({
                     onClose();
                     onOpenPlaylist(id);
                   }}
-                  className="flex min-h-[44px] flex-1 items-center justify-center rounded-xl px-4 text-[14px] font-semibold text-white transition-opacity hover:opacity-95 min-[900px]:min-h-[38px]"
+                  className="apple-press flex min-h-[44px] flex-1 items-center justify-center rounded-xl px-4 text-[14px] font-semibold text-white hover:opacity-95 min-[900px]:min-h-[38px]"
                   style={{ backgroundColor: "var(--accent-fill)" }}
                 >
                   Mở playlist
@@ -215,7 +229,7 @@ export function ImportYouTubePlaylistDialog({
               <button
                 type="button"
                 onClick={handleClose}
-                className="flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-medium text-[var(--label)] transition-opacity hover:opacity-85 min-[900px]:min-h-[38px]"
+                className="apple-press flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-medium text-[var(--label)] hover:opacity-85 min-[900px]:min-h-[38px]"
               >
                 Đóng
               </button>
@@ -377,7 +391,7 @@ export function ImportYouTubePlaylistDialog({
               <button
                 type="submit"
                 disabled={submitting || (mode === "existing" && playlists.length === 0)}
-                className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-4 text-[14px] font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:min-h-[38px]"
+                className="apple-press flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-4 text-[14px] font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:min-h-[38px]"
                 style={{ backgroundColor: "var(--accent-fill)" }}
               >
                 {submitting ? (
@@ -393,7 +407,7 @@ export function ImportYouTubePlaylistDialog({
                 type="button"
                 onClick={handleClose}
                 disabled={submitting}
-                className="flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-medium text-[var(--label)] transition-opacity hover:opacity-85 disabled:opacity-50 min-[900px]:min-h-[38px]"
+                className="apple-press flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-medium text-[var(--label)] hover:opacity-85 disabled:opacity-50 min-[900px]:min-h-[38px]"
               >
                 Hủy
               </button>
@@ -401,6 +415,7 @@ export function ImportYouTubePlaylistDialog({
           </form>
         )}
       </div>
-    </div>
+      </div>
+    </Portal>
   );
 }

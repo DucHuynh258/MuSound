@@ -3,10 +3,12 @@
 import type { Playlist, Track } from "@musound/shared";
 import { AlertCircle, Check, Disc3, FolderPlus, ListMusic, Plus, X } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { ApiError } from "../lib/api";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
 import { PlaylistArtwork } from "./PlaylistArtwork";
+import { Portal } from "./Portal";
 
 interface PlaylistPickerButtonProps {
   trackTitle: string;
@@ -31,6 +33,7 @@ export function PlaylistPickerButton({
   const [addingPlaylistId, setAddingPlaylistId] = useState<string | null>(null);
   const [addedPlaylistId, setAddedPlaylistId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const dialogPresence = useAnimatedPresence(open, { durationMs: 340 });
 
   useEffect(() => {
     if (open && !loaded) {
@@ -84,7 +87,8 @@ export function PlaylistPickerButton({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => {
+        onClick={(event) => {
+          event.stopPropagation();
           setError(null);
           setAddedPlaylistId(null);
           setShowCreateForm(false);
@@ -92,23 +96,34 @@ export function PlaylistPickerButton({
         }}
         title="Thêm vào playlist"
         aria-label={`Thêm ${trackTitle} vào playlist`}
-        className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:opacity-50 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+        className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:opacity-50 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
       >
         <FolderPlus className="h-4 w-4" aria-hidden="true" />
       </button>
 
-      {open ? (
-        <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 min-[900px]:items-center min-[900px]:p-4"
-          onClick={() => setOpen(false)}
-        >
+      {dialogPresence.shouldRender ? (
+        <Portal>
           <div
-            role="dialog"
-            aria-modal="true"
-            aria-label={`Thêm ${trackTitle} vào playlist`}
-            onClick={(event) => event.stopPropagation()}
-            className="apple-glass flex max-h-[80dvh] w-full flex-col rounded-t-3xl border border-[var(--separator)] p-5 min-[900px]:max-w-md min-[900px]:rounded-2xl"
+            aria-hidden={!dialogPresence.isVisible || undefined}
+            className={`apple-transition-sheet fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 min-[900px]:items-center min-[900px]:p-4 ${
+              dialogPresence.isVisible ? "opacity-100" : "pointer-events-none opacity-0"
+            }`}
+            onClick={(event) => {
+              event.stopPropagation();
+              setOpen(false);
+            }}
           >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`Thêm ${trackTitle} vào playlist`}
+              onClick={(event) => event.stopPropagation()}
+              className={`apple-glass apple-transition-sheet flex max-h-[80dvh] w-full flex-col rounded-t-3xl border border-[var(--separator)] p-5 min-[900px]:max-w-md min-[900px]:rounded-2xl ${
+                dialogPresence.isVisible
+                  ? "translate-y-0 scale-100 opacity-100 min-[900px]:translate-y-0 min-[900px]:scale-100"
+                  : "translate-y-8 opacity-0 min-[900px]:translate-y-2 min-[900px]:scale-[0.96]"
+              }`}
+            >
             <div className="flex items-start justify-between gap-3 border-b border-[var(--separator)] pb-3">
               <div className="min-w-0">
                 <h3 className="text-[17px] font-semibold text-[var(--label)]">
@@ -120,7 +135,7 @@ export function PlaylistPickerButton({
                 type="button"
                 onClick={() => setOpen(false)}
                 aria-label="Đóng hộp thoại thêm vào playlist"
-                className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--fill-subtle)] text-[var(--label)] transition-opacity hover:opacity-80 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+                className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full bg-[var(--fill-subtle)] text-[var(--label)] hover:opacity-80 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -157,7 +172,7 @@ export function PlaylistPickerButton({
                 <button
                   type="button"
                   onClick={() => setShowCreateForm(true)}
-                  className="flex min-h-[44px] w-full items-center gap-3 rounded-xl border border-dashed border-[var(--separator)] px-3 py-2 text-left text-[14px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--fill-subtle)]"
+                  className="apple-press flex min-h-[44px] w-full items-center gap-3 rounded-xl border border-dashed border-[var(--separator)] px-3 py-2 text-left text-[14px] font-semibold text-[var(--accent-text)] hover:bg-[var(--fill-subtle)]"
                 >
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--fill-subtle)]">
                     <Plus className="h-4 w-4" aria-hidden="true" />
@@ -190,7 +205,7 @@ export function PlaylistPickerButton({
                           type="button"
                           disabled={Boolean(addingPlaylistId)}
                           onClick={() => void handleSelectPlaylist(playlist)}
-                          className="flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-[var(--separator)] bg-[var(--bg-cell)] px-3 py-2 text-left transition-colors hover:bg-[var(--fill-subtle)] disabled:opacity-60"
+                          className="apple-row flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl border border-[var(--separator)] bg-[var(--bg-cell)] px-3 py-2 text-left disabled:opacity-60"
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-3">
                             <PlaylistArtwork
@@ -233,7 +248,8 @@ export function PlaylistPickerButton({
               )}
             </div>
           </div>
-        </div>
+          </div>
+        </Portal>
       ) : null}
     </>
   );
