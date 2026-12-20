@@ -1,0 +1,141 @@
+import type { RelatedTracksResponse, Track } from "@musound/shared";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PlayableTrack } from "./localLibrary";
+import {
+  HOME_RECOMMENDATIONS_LIMIT,
+  clearHomeRecommendationsCache,
+  getCachedHomeRecommendations,
+  loadHomeRecommendations,
+  pickRecommendationSeedTrack,
+} from "./homeRecommendations";
+
+function makeTrack(id: string, title: string, overrides: Partial<Track> = {}): Track {
+  return {
+    id,
+    sourceType: "youtube",
+    sourceId: `yt-${id.slice(0, 6)}`,
+    title,
+    artist: "Ca sĩ Demo",
+    durationSec: 210,
+    thumbnailUrl: null,
+    cacheStatus: "none",
+    isCached: false,
+    mimeType: null,
+    fileSizeBytes: null,
+    createdAt: "2026-12-18T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function makeLocalTrack(id: string, title: string): PlayableTrack {
+  return {
+    ...makeTrack(id, title),
+    sourceType: "local",
+    sourceId: null,
+    localPath: "C:\\Music\\song.mp3",
+    folderPath: "C:\\Music",
+    coverPath: null,
+  };
+}
+
+describe("homeRecommendations", () => {
+  const trackA = makeTrack("11111111-1111-4111-8111-111111111111", "Bài A");
+  const trackB = makeTrack("22222222-2222-4222-8222-222222222222", "Bài B");
+  const trackC = makeTrack("33333333-3333-4333-8333-333333333333", "Bài C");
+  const localTrack = makeLocalTrack("44444444-4444-4444-8444-444444444444", "Nhạc máy");
+
+  afterEach(() => {
+    clearHomeRecommendationsCache();
+    vi.restoreAllMocks();
+  });
+
+  it("picks most recent non-local history track, falling back to first non-local liked track", () => {
+    expect(pickRecommendationSeedTrack([localTrack, trackA], [trackB])).toEqual(trackA);
+    expect(pickRecommendationSeedTrack([localTrack], [localTrack, trackB])).toEqual(trackB);
+    expect(pickRecommendationSeedTrack([], [trackB])).toEqual(trackB);
+    expect(pickRecommendationSeedTrack([localTrack], [localTrack])).toBeNull();
+    expect(pickRecommendationSeedTrack([], [])).toBeNull();
+  });
+
+  it("caches related tracks per seedTrackId across calls and caches empty results", async () => {
+    const fetcher = vi.fn(
+      async (_seedId: string, _options?: { limit?: number }): Promise<RelatedTracksResponse> => ({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [trackB, trackC],
+      })
+    );
+
+    const first = await loadHomeRecommendations(trackA.id, fetcher);
+    const second = await loadHomeRecommendations(trackA.id, fetcher);
+
+    expect(first).toEqual([trackB, trackC]);
+    expect(second).toEqual([trackB, trackC]);
+    expect(getCachedHomeRecommendations(trackA.id)).toEqual([trackB, trackC]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(fetcher).toHaveBeenCalledWith(trackA.id, { limit: HOME_RECOMMENDATIONS_LIMIT });
+
+    const emptyFetcher = vi.fn(
+      async (_seedId: string): Promise<RelatedTracksResponse> => ({
+        seedTrackId: trackB.id,
+        source: "youtube_radio",
+        tracks: [],
+      })
+    );
+    expect(await loadHomeRecommendations(trackB.id, emptyFetcher)).toEqual([]);
+    expect(await loadHomeRecommendations(trackB.id, emptyFetcher)).toEqual([]);
+    expect(emptyFetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("deduplicates concurrent in-flight requests for the same seedTrackId", async () => {
+    let resolvePending!: (value: RelatedTracksResponse) => void;
+    const fetcher = vi.fn(
+      () =>
+        new Promise<RelatedTracksResponse>((resolve) => {
+          resolvePending = resolve;
+        })
+    );
+
+    const p1 = loadHomeRecommendations(trackA.id, fetcher);
+    const p2 = loadHomeRecommendations(trackA.id, fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    resolvePending({ seedTrackId: trackA.id, source: "youtube_radio", tracks: [trackB] });
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual([trackB]);
+    expect(r2).toEqual([trackB]);
+  });
+
+  it("does not cache rejected requests so a later visit can retry", async () => {
+    const fetcher = vi
+      .fn<
+        (seedId: string, options?: { limit?: number }) => Promise<RelatedTracksResponse>
+      >()
+      .mockRejectedValueOnce(new Error("Network error"))
+      .mockResolvedValueOnce({ seedTrackId: trackA.id, source: "youtube_radio", tracks: [trackC] });
+
+    await expect(loadHomeRecommendations(trackA.id, fetcher)).rejects.toThrow("Network error");
+    expect(getCachedHomeRecommendations(trackA.id)).toBeUndefined();
+
+    const retried = await loadHomeRecommendations(trackA.id, fetcher);
+    expect(retried).toEqual([trackC]);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears cached results when clearHomeRecommendationsCache is called", async () => {
+    const fetcher = vi.fn(
+      async (): Promise<RelatedTracksResponse> => ({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [trackB],
+      })
+    );
+
+    await loadHomeRecommendations(trackA.id, fetcher);
+    clearHomeRecommendationsCache();
+    expect(getCachedHomeRecommendations(trackA.id)).toBeUndefined();
+
+    await loadHomeRecommendations(trackA.id, fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+});
