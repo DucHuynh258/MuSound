@@ -58,13 +58,21 @@ describe("playerStore local track support", () => {
     usePlayerStore.getState().playNow(localTrack, [localTrack, serverTrack]);
     expect(usePlayerStore.getState().currentTrack).toEqual(localTrack);
     expect(usePlayerStore.getState().queue).toEqual([localTrack, serverTrack]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().historyStack).toEqual([]);
     expect(usePlayerStore.getState().isPlaying).toBe(true);
 
     usePlayerStore.getState().nextTrack();
     expect(usePlayerStore.getState().currentTrack).toEqual(serverTrack);
+    expect(usePlayerStore.getState().queue).toEqual([serverTrack]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().historyStack).toEqual([localTrack]);
 
     usePlayerStore.getState().prevTrack();
     expect(usePlayerStore.getState().currentTrack).toEqual(localTrack);
+    expect(usePlayerStore.getState().queue).toEqual([localTrack, serverTrack]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().historyStack).toEqual([]);
   });
 
   it("never triggers background caching when listening to a local track past threshold", () => {
