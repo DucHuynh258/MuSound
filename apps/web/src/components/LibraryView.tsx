@@ -7,6 +7,7 @@ import { PlaylistsLibrarySection } from "./PlaylistsLibrarySection";
 import { RecentHistorySection } from "./RecentHistorySection";
 import { TrackCollectionCard } from "./TrackCollectionCard";
 import { TrackList } from "./TrackList";
+import { TrackUploadCard } from "./TrackUploadCard";
 
 export type LibrarySectionFilter =
   | "all"
@@ -136,7 +137,12 @@ export function LibraryView({
 
       {showHistory ? <RecentHistorySection onExploreSearch={onExploreSearch} /> : null}
 
-      {showUploads ? <TrackList /> : null}
+      {showUploads ? (
+        <>
+          <TrackUploadCard />
+          <TrackList />
+        </>
+      ) : null}
 
       {showOffline ? <OfflineCacheSection /> : null}
 

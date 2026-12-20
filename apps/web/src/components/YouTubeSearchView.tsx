@@ -5,33 +5,91 @@ import {
   extractYouTubePlaylistId,
   extractYouTubeVideoId,
 } from "@musound/shared";
-import { AlertCircle, Disc3, Link2, ListPlus, Pause, Play, Search, X } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import {
+  AlertCircle,
+  Check,
+  Disc3,
+  Download,
+  Heart,
+  Link2,
+  ListEnd,
+  ListPlus,
+  Pause,
+  Play,
+  Search,
+  X,
+} from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { desktopBridge } from "../lib/desktopBridge";
 import { formatDuration } from "../lib/format";
+import { useLibraryStore } from "../store/libraryStore";
+import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
-import { useSearchStore } from "../store/searchStore";
+import { findYouTubeTrackBySourceId, useSearchStore } from "../store/searchStore";
+import { useToastStore } from "../store/toastStore";
+import { useTracksStore } from "../store/tracksStore";
 import { ImportYouTubePlaylistDialog } from "./ImportYouTubePlaylistDialog";
+import { LikeButton } from "./LikeButton";
+import { OfflineDownloadButton } from "./OfflineDownloadButton";
+import { PlayingEqualizer } from "./PlayingEqualizer";
 import { PlaylistPickerButton } from "./PlaylistPickerButton";
 
-function CandidateThumbnail({ url, title }: { url: string | null; title: string }) {
+type CandidateActionKind = "play" | "like" | "offline" | "next" | "end";
+
+function CandidateThumbnail({
+  url,
+  title,
+  isCurrent,
+  isRowPlaying,
+  isLoading,
+}: {
+  url: string | null;
+  title: string;
+  isCurrent: boolean;
+  isRowPlaying: boolean;
+  isLoading: boolean;
+}) {
   const [failed, setFailed] = useState(false);
 
-  if (!url || failed) {
-    return (
-      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)]">
-        <Disc3 className="h-5 w-5 text-[var(--label-2)]" aria-hidden="true" />
-      </div>
-    );
-  }
-
   return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={url}
-      alt={`Ảnh bìa ${title}`}
-      onError={() => setFailed(true)}
-      className="h-12 w-12 shrink-0 rounded-xl border border-[var(--separator)] object-cover"
-    />
+    <div className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)]">
+      {!url || failed ? (
+        <Disc3 className="h-5 w-5 text-[var(--label-2)]" aria-hidden="true" />
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={url}
+          alt={`Ảnh bìa ${title}`}
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+          loading="lazy"
+        />
+      )}
+
+      <span
+        aria-hidden="true"
+        className={`apple-transition-fade absolute inset-0 flex items-center justify-center bg-black/50 text-white ${
+          isLoading || isCurrent
+            ? "opacity-100"
+            : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+        }`}
+      >
+        {isLoading ? (
+          <Disc3 className="h-4 w-4 animate-spin" />
+        ) : isRowPlaying ? (
+          <>
+            <PlayingEqualizer
+              isPlaying
+              theme="immersive"
+              className="group-hover:hidden group-focus-within:hidden"
+            />
+            <Pause className="hidden h-4 w-4 fill-current group-hover:block group-focus-within:block" />
+          </>
+        ) : (
+          <Play className="h-4 w-4 translate-x-[0.5px] fill-current" />
+        )}
+      </span>
+    </div>
   );
 }
 
@@ -47,25 +105,84 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
     hasSearched,
     searching,
     resolvingUrl,
-    resolvingSourceId,
+    resolvingSourceIds,
+    resolvedTracksBySourceId,
     error,
     setQuery,
     search,
+    resolveCandidate,
     resolveUrl,
     clearError,
   } = useSearchStore();
 
+  const tracks = useTracksStore((state) => state.tracks);
+  const likedTracks = useLibraryStore((state) => state.likedTracks);
+  const historyTracks = useLibraryStore((state) => state.historyTracks);
+  const likedIds = useLibraryStore((state) => state.likedIds);
+  const offlineStatusesById = useOfflineStore((state) => state.statusesById);
+
   const currentTrack = usePlayerStore((state) => state.currentTrack);
+  const queue = usePlayerStore((state) => state.queue);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const playTrack = usePlayerStore((state) => state.playTrack);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
+  const playNext = usePlayerStore((state) => state.playNext);
+  const enqueue = usePlayerStore((state) => state.enqueue);
 
   const [showImportDialog, setShowImportDialog] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(false);
+  const [pendingActionByKey, setPendingActionByKey] = useState<Record<string, boolean>>({});
+  const [queuedFeedback, setQueuedFeedback] = useState<{
+    sourceId: string;
+    kind: "next" | "end";
+  } | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setIsDesktop(desktopBridge.isDesktop());
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current) {
+        clearTimeout(feedbackTimerRef.current);
+      }
+    };
+  }, []);
 
   const detectedVideoId = extractYouTubeVideoId(query);
   const detectedPlaylistId = extractYouTubePlaylistId(query);
   const isPlaylistOnlyUrl = Boolean(detectedPlaylistId && !detectedVideoId);
   const isSubmitting = searching || resolvingUrl;
+
+  function setActionPending(sourceId: string, kind: CandidateActionKind, active: boolean) {
+    const key = `${sourceId}:${kind}`;
+    setPendingActionByKey((prev) => {
+      if (Boolean(prev[key]) === active) {
+        return prev;
+      }
+      if (!active) {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: true };
+    });
+  }
+
+  function isActionPending(sourceId: string, kind: CandidateActionKind): boolean {
+    return Boolean(pendingActionByKey[`${sourceId}:${kind}`]);
+  }
+
+  function flashQueuedFeedback(sourceId: string, kind: "next" | "end") {
+    setQueuedFeedback({ sourceId, kind });
+    if (feedbackTimerRef.current) {
+      clearTimeout(feedbackTimerRef.current);
+    }
+    feedbackTimerRef.current = setTimeout(() => {
+      setQueuedFeedback(null);
+    }, 1500);
+  }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -104,11 +221,93 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
       return;
     }
 
+    setActionPending(candidate.sourceId, "play", true);
     try {
-      const track = await resolveUrl(candidate.webpageUrl, candidate.sourceId);
+      const track = await resolveCandidate(candidate);
       playTrack(track);
     } catch {
-      // Error state is managed by searchStore
+      useToastStore
+        .getState()
+        .showToast("Không thể mở bài hát YouTube này", { tone: "error" });
+    } finally {
+      setActionPending(candidate.sourceId, "play", false);
+    }
+  }
+
+  async function handleLikeUnresolvedCandidate(candidate: SearchCandidate) {
+    setActionPending(candidate.sourceId, "like", true);
+    try {
+      const track = await resolveCandidate(candidate);
+      const libraryState = useLibraryStore.getState();
+      if (!libraryState.likedIds.has(track.id)) {
+        useToastStore.getState().showToast("Đã thêm vào Yêu thích", { tone: "success" });
+        await libraryState.toggleLike(track);
+        const afterState = useLibraryStore.getState();
+        if (afterState.likesError && !afterState.likedIds.has(track.id)) {
+          useToastStore
+            .getState()
+            .showToast("Không thể cập nhật Yêu thích", { tone: "error" });
+        }
+      } else {
+        useToastStore.getState().showToast("Bài hát đã có trong Yêu thích");
+      }
+    } catch {
+      useToastStore
+        .getState()
+        .showToast("Không thể mở bài hát YouTube này", { tone: "error" });
+    } finally {
+      setActionPending(candidate.sourceId, "like", false);
+    }
+  }
+
+  async function handleDownloadUnresolvedCandidate(candidate: SearchCandidate) {
+    setActionPending(candidate.sourceId, "offline", true);
+    try {
+      const track = await resolveCandidate(candidate);
+      const offlineState = useOfflineStore.getState();
+      const existingStatus = offlineState.statusesById[track.id];
+      if (existingStatus === "saved") {
+        useToastStore.getState().showToast("Bài hát đã được lưu offline");
+        return;
+      }
+      if (existingStatus === "downloading") {
+        useToastStore.getState().showToast(`Đang tải offline "${track.title}"`);
+        return;
+      }
+      useToastStore.getState().showToast(`Đang tải offline "${track.title}"`);
+      const ok = await offlineState.saveTrackOffline(track);
+      if (ok) {
+        useToastStore.getState().showToast("Đã lưu nghe offline", { tone: "success" });
+      } else if (useOfflineStore.getState().statusesById[track.id] === "error") {
+        useToastStore.getState().showToast("Lưu offline thất bại", { tone: "error" });
+      }
+    } catch {
+      useToastStore
+        .getState()
+        .showToast("Không thể mở bài hát YouTube này", { tone: "error" });
+    } finally {
+      setActionPending(candidate.sourceId, "offline", false);
+    }
+  }
+
+  async function handleQueueCandidate(candidate: SearchCandidate, kind: "next" | "end") {
+    setActionPending(candidate.sourceId, kind, true);
+    try {
+      const track = await resolveCandidate(candidate);
+      if (kind === "next") {
+        playNext(track);
+        useToastStore.getState().showToast("Đã thêm vào phát tiếp theo");
+      } else {
+        enqueue(track);
+        useToastStore.getState().showToast("Đã thêm vào hàng đợi");
+      }
+      flashQueuedFeedback(candidate.sourceId, kind);
+    } catch {
+      useToastStore
+        .getState()
+        .showToast("Không thể mở bài hát YouTube này", { tone: "error" });
+    } finally {
+      setActionPending(candidate.sourceId, kind, false);
     }
   }
 
@@ -152,7 +351,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                   clearError();
                 }}
                 aria-label="Xóa từ khóa tìm kiếm"
-                className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:right-1 min-[900px]:h-9 min-[900px]:w-9"
+                className="apple-press absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:right-1 min-[900px]:h-9 min-[900px]:w-9"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
@@ -162,7 +361,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
           <button
             type="submit"
             disabled={isSubmitting}
-            className="flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:min-h-[40px]"
+            className="apple-press flex min-h-[44px] shrink-0 items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:min-h-[40px]"
             style={{ backgroundColor: "var(--accent-fill)" }}
           >
             {isSubmitting ? (
@@ -210,7 +409,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
             <button
               type="button"
               onClick={() => setShowImportDialog(true)}
-              className="flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--fill-subtle)] px-3 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85 min-[900px]:min-h-[32px]"
+              className="apple-press flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--fill-subtle)] px-3 text-[13px] font-semibold text-[var(--accent-text)] hover:opacity-85 min-[900px]:min-h-[32px]"
             >
               <span>Nhập playlist</span>
             </button>
@@ -234,7 +433,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
             <button
               type="button"
               onClick={() => void search(query)}
-              className="min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
+              className="apple-press min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
             >
               Thử lại
             </button>
@@ -289,17 +488,68 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                 currentTrack?.sourceType === "youtube" &&
                 currentTrack.sourceId === candidate.sourceId;
               const isRowPlaying = isCurrent && isPlaying;
-              const isResolving = resolvingSourceId === candidate.sourceId;
+              const resolvedTrack = findYouTubeTrackBySourceId(candidate.sourceId, {
+                resolvedTracksBySourceId,
+                tracks,
+                likedTracks,
+                historyTracks,
+                currentTrack,
+                queue,
+              });
+              const isLiked = resolvedTrack ? likedIds.has(resolvedTrack.id) : false;
+              const offlineStatus = resolvedTrack
+                ? (offlineStatusesById[resolvedTrack.id] ?? "idle")
+                : "idle";
+              const isOfflineActive =
+                offlineStatus === "saved" ||
+                offlineStatus === "downloading" ||
+                offlineStatus === "error";
+
+              const playPending = isActionPending(candidate.sourceId, "play");
+              const likePending = isActionPending(candidate.sourceId, "like");
+              const offlinePending = isActionPending(candidate.sourceId, "offline");
+              const nextPending = isActionPending(candidate.sourceId, "next");
+              const endPending = isActionPending(candidate.sourceId, "end");
+              const isRowResolving = resolvingSourceIds.includes(candidate.sourceId);
+
+              const nextAdded =
+                queuedFeedback?.sourceId === candidate.sourceId && queuedFeedback.kind === "next";
+              const endAdded =
+                queuedFeedback?.sourceId === candidate.sourceId && queuedFeedback.kind === "end";
               const durationLabel =
                 candidate.durationSec > 0 ? formatDuration(candidate.durationSec) : null;
+
+              const desktopSoftClass =
+                "opacity-100 min-[900px]:opacity-65 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:opacity-100";
 
               return (
                 <li
                   key={candidate.sourceId}
-                  className="flex items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-[var(--fill-subtle)] sm:px-5"
+                  onClick={() => void handlePlayCandidate(candidate)}
+                  aria-busy={isRowResolving || undefined}
+                  className="apple-row group flex flex-col gap-1.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-5"
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <CandidateThumbnail url={candidate.thumbnailUrl} title={candidate.title} />
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label={
+                      isRowPlaying ? `Tạm dừng ${candidate.title}` : `Phát ${candidate.title}`
+                    }
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        void handlePlayCandidate(candidate);
+                      }
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                  >
+                    <CandidateThumbnail
+                      url={candidate.thumbnailUrl}
+                      title={candidate.title}
+                      isCurrent={isCurrent}
+                      isRowPlaying={isRowPlaying}
+                      isLoading={playPending}
+                    />
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
@@ -310,9 +560,12 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                           {candidate.title}
                         </p>
                         {isCurrent ? (
-                          <span className="shrink-0 rounded-md bg-[var(--fill-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]">
-                            {isRowPlaying ? "Đang phát" : "Tạm dừng"}
-                          </span>
+                          <>
+                            <PlayingEqualizer isPlaying={isRowPlaying} className="shrink-0" />
+                            <span className="sr-only">
+                              {isRowPlaying ? "Đang phát" : "Tạm dừng"}
+                            </span>
+                          </>
                         ) : null}
                       </div>
                       <p className="truncate text-[13px] text-[var(--label-2)]">
@@ -322,40 +575,124 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1.5">
-                    <PlaylistPickerButton
-                      trackTitle={candidate.title}
-                      resolveTrack={() => resolveUrl(candidate.webpageUrl, candidate.sourceId)}
-                      disabled={Boolean(resolvingSourceId)}
-                    />
+                  <div
+                    className="flex shrink-0 items-center justify-end gap-0.5 pl-[60px] sm:gap-1 sm:pl-0"
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {resolvedTrack ? (
+                      <LikeButton
+                        track={resolvedTrack}
+                        variant="row"
+                        className={isLiked ? "opacity-100" : desktopSoftClass}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={likePending}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void handleLikeUnresolvedCandidate(candidate);
+                        }}
+                        aria-label={`Yêu thích ${candidate.title}`}
+                        aria-pressed={false}
+                        title="Yêu thích"
+                        className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
+                          likePending ? "opacity-100" : desktopSoftClass
+                        }`}
+                      >
+                        {likePending ? (
+                          <Disc3 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        ) : (
+                          <Heart className="h-4 w-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    )}
+
+                    <span className={`inline-flex transition-opacity ${desktopSoftClass}`}>
+                      <PlaylistPickerButton
+                        trackTitle={candidate.title}
+                        trackId={resolvedTrack?.id}
+                        resolveTrack={
+                          resolvedTrack ? undefined : () => resolveCandidate(candidate)
+                        }
+                      />
+                    </span>
+
+                    {isDesktop ? (
+                      resolvedTrack ? (
+                        <span
+                          className={`inline-flex transition-opacity ${
+                            isOfflineActive ? "opacity-100" : desktopSoftClass
+                          }`}
+                        >
+                          <OfflineDownloadButton track={resolvedTrack} />
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={offlinePending}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            void handleDownloadUnresolvedCandidate(candidate);
+                          }}
+                          aria-label={`Lưu offline ${candidate.title}`}
+                          title="Lưu nghe offline"
+                          className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
+                            offlinePending ? "opacity-100" : desktopSoftClass
+                          }`}
+                        >
+                          {offlinePending ? (
+                            <Disc3 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Download className="h-4 w-4" aria-hidden="true" />
+                          )}
+                        </button>
+                      )
+                    ) : null}
 
                     <button
                       type="button"
-                      onClick={() => void handlePlayCandidate(candidate)}
-                      disabled={Boolean(resolvingSourceId)}
-                      aria-label={
-                        isRowPlaying ? `Tạm dừng ${candidate.title}` : `Phát ${candidate.title}`
-                      }
-                      className="flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3 text-[13px] font-semibold text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:opacity-60 min-[900px]:min-h-[34px] min-[900px]:min-w-[34px]"
+                      disabled={nextPending}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleQueueCandidate(candidate, "next");
+                      }}
+                      title="Phát tiếp theo"
+                      aria-label={`Phát tiếp theo ${candidate.title}`}
+                      className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
+                        nextPending || nextAdded ? "opacity-100" : desktopSoftClass
+                      }`}
+                      style={{ color: nextAdded ? "var(--accent-text)" : undefined }}
                     >
-                      {isResolving ? (
-                        <>
-                          <Disc3 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                          <span className="hidden sm:inline">Đang mở...</span>
-                        </>
-                      ) : isRowPlaying ? (
-                        <>
-                          <Pause
-                            className="h-4 w-4 fill-current text-[var(--accent-text)]"
-                            aria-hidden="true"
-                          />
-                          <span className="hidden sm:inline">Tạm dừng</span>
-                        </>
+                      {nextPending ? (
+                        <Disc3 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : nextAdded ? (
+                        <Check className="h-4 w-4" aria-hidden="true" />
                       ) : (
-                        <>
-                          <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                          <span className="hidden sm:inline">Phát</span>
-                        </>
+                        <ListPlus className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={endPending}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleQueueCandidate(candidate, "end");
+                      }}
+                      title="Thêm vào hàng đợi"
+                      aria-label={`Thêm ${candidate.title} vào hàng đợi`}
+                      className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
+                        endPending || endAdded ? "opacity-100" : desktopSoftClass
+                      }`}
+                      style={{ color: endAdded ? "var(--accent-text)" : undefined }}
+                    >
+                      {endPending ? (
+                        <Disc3 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      ) : endAdded ? (
+                        <Check className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <ListEnd className="h-4 w-4" aria-hidden="true" />
                       )}
                     </button>
                   </div>
