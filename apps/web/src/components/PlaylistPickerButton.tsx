@@ -2,8 +2,9 @@
 
 import type { Playlist, Track } from "@musound/shared";
 import { AlertCircle, Check, Disc3, FolderPlus, ListMusic, Plus, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
+import { useDialogA11y } from "../hooks/useDialogA11y";
 import { ApiError } from "../lib/api";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
@@ -36,6 +37,11 @@ export function PlaylistPickerButton({
   const [addedPlaylistId, setAddedPlaylistId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dialogPresence = useAnimatedPresence(open, { durationMs: 340 });
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  const handleClose = useCallback(() => {
+    setOpen(false);
+  }, []);
 
   useEffect(() => {
     if (open && !loaded) {
@@ -43,20 +49,11 @@ export function PlaylistPickerButton({
     }
   }, [open, loaded, loadPlaylists]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown, true);
-    return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [open]);
+  useDialogA11y({
+    open,
+    onClose: handleClose,
+    containerRef: dialogRef,
+  });
 
   async function handleSelectPlaylist(playlist: Playlist) {
     setError(null);
@@ -122,7 +119,9 @@ export function PlaylistPickerButton({
             }}
           >
             <div
+              ref={dialogRef}
               role="dialog"
+              tabIndex={-1}
               aria-modal="true"
               aria-label={`Thêm ${trackTitle} vào playlist`}
               onClick={(event) => event.stopPropagation()}

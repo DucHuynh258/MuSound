@@ -114,7 +114,7 @@ export function LocalLibrarySection() {
             disabled={busy || folders.length === 0}
             onClick={() => void rescanLibrary()}
             aria-label="Quét lại thư viện nhạc trên máy"
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3 text-[13px] font-medium text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="apple-press inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3 text-[13px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${scanning ? "animate-spin" : ""}`} aria-hidden="true" />
             <span>Quét lại</span>
@@ -124,7 +124,7 @@ export function LocalLibrarySection() {
             type="button"
             disabled={busy}
             onClick={() => void pickAndAddFolder()}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 text-[13px] font-semibold text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="apple-press inline-flex min-h-[36px] items-center gap-1.5 rounded-xl px-3.5 text-[13px] font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
             style={{ backgroundColor: "var(--accent-fill)" }}
           >
             <FolderPlus className="h-4 w-4" aria-hidden="true" />
@@ -180,7 +180,7 @@ export function LocalLibrarySection() {
                     onClick={() => void rescanLibrary(folder)}
                     title="Quét lại thư mục này"
                     aria-label={`Quét lại thư mục ${folderDisplayName(folder)}`}
-                    className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:opacity-50"
+                    className="apple-press flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:opacity-50"
                   >
                     <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -190,7 +190,7 @@ export function LocalLibrarySection() {
                     onClick={() => void removeFolder(folder)}
                     title="Gỡ khỏi MuSound (không xóa tệp trên ổ cứng)"
                     aria-label={`Xóa thư mục ${folderDisplayName(folder)}`}
-                    className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)] disabled:opacity-50"
+                    className="apple-press flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)] disabled:opacity-50"
                   >
                     <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
@@ -219,7 +219,7 @@ export function LocalLibrarySection() {
             type="button"
             disabled={busy}
             onClick={() => void pickAndAddFolder()}
-            className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85 disabled:opacity-50"
+            className="apple-press mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-semibold text-[var(--accent-text)] hover:opacity-85 disabled:opacity-50"
           >
             <FolderPlus className="h-4 w-4" aria-hidden="true" />
             <span>Thêm thư mục đầu tiên</span>
@@ -363,13 +363,13 @@ export function LocalLibrarySection() {
                       <ListEnd className="h-4 w-4" aria-hidden="true" />
                     )}
                   </button>
-
-                  {durationLabel ? (
-                    <span className="ml-1 hidden w-11 text-right text-[13px] tabular-nums text-[var(--label-2)] sm:inline-block">
-                      {durationLabel}
-                    </span>
-                  ) : null}
                 </div>
+
+                {durationLabel ? (
+                  <span className="ml-1 hidden w-11 shrink-0 text-right text-[13px] tabular-nums text-[var(--label-2)] sm:inline-block">
+                    {durationLabel}
+                  </span>
+                ) : null}
               </li>
             );
           })}

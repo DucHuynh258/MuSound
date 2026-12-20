@@ -641,10 +641,12 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
           }
           const currentQueue = get().queue;
           const currentHistory = get().historyStack;
+          const currentRecent = get().recentlyPlayedTrackIds;
           const finishedTrack = currentQueue[0] ?? get().currentTrack;
           const existingIds = new Set([
             ...currentQueue.map((item) => item.id),
             ...currentHistory.map((item) => item.id),
+            ...currentRecent,
           ]);
           const suggestions = (response?.tracks ?? []).filter(
             (track) => !existingIds.has(track.id)

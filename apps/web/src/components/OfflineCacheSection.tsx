@@ -136,7 +136,7 @@ export function OfflineCacheSection() {
               void loadOfflineCache();
             }}
             aria-label="Làm mới danh sách nhạc offline"
-            className="flex h-9 w-9 min-h-[32px] min-w-[32px] items-center justify-center rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:opacity-50"
+            className="apple-press flex h-9 w-9 min-h-[32px] min-w-[32px] items-center justify-center rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:opacity-50"
           >
             <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
           </button>
@@ -148,7 +148,7 @@ export function OfflineCacheSection() {
               setFreedNotice(null);
               setConfirmingClear(true);
             }}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3 text-[13px] font-medium text-[var(--danger-text)] transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="apple-press inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3 text-[13px] font-medium text-[var(--danger-text)] hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Xóa tất cả</span>
@@ -180,7 +180,7 @@ export function OfflineCacheSection() {
               type="button"
               disabled={clearing}
               onClick={() => setConfirmingClear(false)}
-              className="min-h-[36px] rounded-xl bg-[var(--bg-cell)] px-3.5 text-[13px] font-semibold text-[var(--label)] transition-opacity hover:opacity-85"
+              className="apple-press min-h-[36px] rounded-xl bg-[var(--bg-cell)] px-3.5 text-[13px] font-semibold text-[var(--label)] hover:opacity-85"
             >
               Hủy
             </button>
@@ -188,7 +188,7 @@ export function OfflineCacheSection() {
               type="button"
               disabled={clearing}
               onClick={() => void handleConfirmClear()}
-              className="min-h-[36px] rounded-xl px-3.5 text-[13px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+              className="apple-press min-h-[36px] rounded-xl px-3.5 text-[13px] font-semibold text-white hover:opacity-90 disabled:opacity-60"
               style={{ backgroundColor: "var(--accent-fill)" }}
             >
               {clearing ? "Đang dọn..." : "Xác nhận xóa"}
@@ -250,7 +250,7 @@ export function OfflineCacheSection() {
                       <button
                         type="button"
                         onClick={() => void saveTrackOffline(track)}
-                        className="shrink-0 rounded-lg bg-[var(--fill-subtle)] px-2.5 py-1.5 text-[12px] font-semibold text-[var(--accent-text)]"
+                        className="apple-press shrink-0 rounded-lg bg-[var(--fill-subtle)] px-2.5 py-1.5 text-[12px] font-semibold text-[var(--accent-text)] hover:opacity-85"
                       >
                         Thử lại
                       </button>
@@ -430,13 +430,13 @@ export function OfflineCacheSection() {
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
-
-                  {durationLabel ? (
-                    <span className="ml-1 hidden w-11 text-right text-[13px] tabular-nums text-[var(--label-2)] sm:inline-block">
-                      {durationLabel}
-                    </span>
-                  ) : null}
                 </div>
+
+                {durationLabel ? (
+                  <span className="ml-1 hidden w-11 shrink-0 text-right text-[13px] tabular-nums text-[var(--label-2)] sm:inline-block">
+                    {durationLabel}
+                  </span>
+                ) : null}
               </li>
             );
           })}

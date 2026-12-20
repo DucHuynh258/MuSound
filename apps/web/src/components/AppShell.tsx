@@ -227,7 +227,7 @@ export function AppShell() {
           </p>
           <Link
             href="/login"
-            className="mt-5 flex min-h-[44px] w-full items-center justify-center rounded-xl px-4 text-[15px] font-semibold text-white"
+            className="apple-press mt-5 flex min-h-[44px] w-full items-center justify-center rounded-xl px-4 text-[15px] font-semibold text-white hover:opacity-95"
             style={{ backgroundColor: "var(--accent-fill)" }}
           >
             Đi tới đăng nhập
@@ -268,7 +268,7 @@ export function AppShell() {
                   type="button"
                   onClick={() => setActiveTab(item.id)}
                   aria-current={isActive ? "page" : undefined}
-                  className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
+                  className="apple-press flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] hover:bg-[var(--fill-subtle)]"
                   style={{
                     backgroundColor: isActive ? "var(--fill-subtle)" : "transparent",
                     color: isActive ? "var(--accent-text)" : "var(--label)",
@@ -300,7 +300,7 @@ export function AppShell() {
                     setLibrarySection(item.section);
                   }}
                   aria-current={isActive ? "page" : undefined}
-                  className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
+                  className="apple-press flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] hover:bg-[var(--fill-subtle)]"
                   style={{
                     backgroundColor: isActive ? "var(--fill-subtle)" : "transparent",
                     color: isActive ? "var(--accent-text)" : "var(--label)",
@@ -330,7 +330,7 @@ export function AppShell() {
                       ? "page"
                       : undefined
                   }
-                  className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
+                  className="apple-press flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] hover:bg-[var(--fill-subtle)]"
                   style={{
                     backgroundColor:
                       activeTab === "library" && !selectedPlaylistId && librarySection === "offline"
@@ -370,7 +370,7 @@ export function AppShell() {
                       ? "page"
                       : undefined
                   }
-                  className="flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
+                  className="apple-press flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] hover:bg-[var(--fill-subtle)]"
                   style={{
                     backgroundColor:
                       activeTab === "library" && !selectedPlaylistId && librarySection === "local"
@@ -444,7 +444,7 @@ export function AppShell() {
               <button
                 type="button"
                 onClick={() => setShowSidebarCreatePlaylist(true)}
-                className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
+                className="apple-press flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
               >
                 <Plus className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span>Tạo playlist đầu tiên</span>
@@ -463,7 +463,7 @@ export function AppShell() {
                           setActiveTab("library");
                         }}
                         aria-current={isSelected ? "page" : undefined}
-                        className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] transition-colors hover:bg-[var(--fill-subtle)]"
+                        className="apple-press flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] hover:bg-[var(--fill-subtle)]"
                         style={{
                           backgroundColor: isSelected ? "var(--fill-subtle)" : "transparent",
                           color: isSelected ? "var(--accent-text)" : "var(--label)",
@@ -514,7 +514,7 @@ export function AppShell() {
               type="button"
               onClick={handleLogout}
               disabled={loggingOut}
-              className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--fill-subtle)] disabled:opacity-60"
+              className="apple-press flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] font-medium text-[var(--accent-text)] hover:bg-[var(--fill-subtle)] disabled:opacity-60"
             >
               <LogOut className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{loggingOut ? "Đang đăng xuất..." : "Đăng xuất"}</span>
@@ -523,7 +523,7 @@ export function AppShell() {
             <button
               type="button"
               onClick={() => void retryOnline()}
-              className="flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--fill-subtle)]"
+              className="apple-press flex min-h-[36px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[14px] font-medium text-[var(--accent-text)] hover:bg-[var(--fill-subtle)]"
             >
               <RefreshCw className="h-4 w-4 shrink-0" aria-hidden="true" />
               <span>Thử kết nối lại</span>
@@ -566,14 +566,14 @@ export function AppShell() {
               <button
                 type="button"
                 onClick={() => void retryOnline()}
-                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-3.5 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85"
+                className="apple-press inline-flex min-h-[36px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-3.5 text-[13px] font-semibold text-[var(--accent-text)] hover:opacity-85"
               >
                 <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Thử kết nối lại</span>
               </button>
               <Link
                 href="/login"
-                className="inline-flex min-h-[36px] items-center rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[13px] font-medium text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)]"
+                className="apple-press inline-flex min-h-[36px] items-center rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[13px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)]"
               >
                 Đăng nhập
               </Link>
@@ -623,7 +623,7 @@ export function AppShell() {
                   type="button"
                   onClick={handleLogout}
                   disabled={loggingOut}
-                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--fill-subtle)] px-4 text-[15px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85 disabled:opacity-60"
+                  className="apple-press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--fill-subtle)] px-4 text-[15px] font-semibold text-[var(--accent-text)] hover:opacity-85 disabled:opacity-60"
                 >
                   <LogOut className="h-4 w-4" aria-hidden="true" />
                   <span>{loggingOut ? "Đang đăng xuất..." : "Đăng xuất"}</span>
@@ -667,6 +667,11 @@ export function AppShell() {
               setLibrarySection("all");
               setActiveTab("library");
             }}
+            onOpenPlaylists={() => {
+              setSelectedPlaylistId(null);
+              setLibrarySection("playlists");
+              setActiveTab("library");
+            }}
             onOpenLikes={() => {
               setSelectedPlaylistId(null);
               setLibrarySection("likes");
@@ -703,7 +708,7 @@ export function AppShell() {
           type="button"
           onClick={() => setActiveTab("home")}
           aria-current={activeTab === "home" ? "page" : undefined}
-          className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
+          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
           style={{
             color: activeTab === "home" ? "var(--accent-text)" : "var(--label-2)",
             fontWeight: activeTab === "home" ? 600 : 500,
@@ -717,7 +722,7 @@ export function AppShell() {
           type="button"
           onClick={() => setActiveTab("search")}
           aria-current={activeTab === "search" ? "page" : undefined}
-          className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
+          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
           style={{
             color: activeTab === "search" ? "var(--accent-text)" : "var(--label-2)",
             fontWeight: activeTab === "search" ? 600 : 500,
@@ -735,7 +740,7 @@ export function AppShell() {
             setLibrarySection("all");
           }}
           aria-current={activeTab === "library" ? "page" : undefined}
-          className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
+          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
           style={{
             color: activeTab === "library" ? "var(--accent-text)" : "var(--label-2)",
             fontWeight: activeTab === "library" ? 600 : 500,
@@ -749,7 +754,7 @@ export function AppShell() {
           type="button"
           onClick={() => setActiveTab("account")}
           aria-current={activeTab === "account" ? "page" : undefined}
-          className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
+          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
           style={{
             color: activeTab === "account" ? "var(--accent-text)" : "var(--label-2)",
             fontWeight: activeTab === "account" ? 600 : 500,

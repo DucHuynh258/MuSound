@@ -68,7 +68,7 @@ export function OfflineDownloadButton({
         title={`Đang tải offline (${pct}%)`}
         className={`inline-flex h-11 min-w-[44px] items-center justify-center gap-1 rounded-lg px-1.5 text-[11px] font-semibold tabular-nums min-[900px]:h-8 ${
           isImmersive
-            ? "bg-white/15 text-[#ff99ac]"
+            ? "bg-white/15 text-[var(--accent-text)]"
             : "bg-[var(--fill-subtle)] text-[var(--accent-text)]"
         }`}
       >
@@ -90,7 +90,7 @@ export function OfflineDownloadButton({
         title="Đã lưu offline — bấm để xóa"
         className={`apple-press flex cursor-pointer items-center justify-center rounded-lg ${btnSizeClass} ${
           isImmersive
-            ? "text-[#ff7a92] hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+            ? "text-[var(--accent-text)] hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
             : "text-[var(--accent-text)] hover:bg-[var(--fill-subtle)]"
         }`}
       >

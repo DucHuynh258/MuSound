@@ -14,8 +14,9 @@ import {
   SkipBack,
   SkipForward,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
+import { useDialogA11y, useIsDesktopViewport } from "../hooks/useDialogA11y";
 import { isLocalTrack } from "../lib/localLibrary";
 import { usePlayerStore } from "../store/playerStore";
 import { LikeButton } from "./LikeButton";
@@ -64,6 +65,9 @@ export function MobilePlayerSheet() {
 
   const [activeTab, setActiveTab] = useState<SheetTab>("now-playing");
   const sheetPresence = useAnimatedPresence(isPlayerSheetOpen, { durationMs: 340 });
+  const isDesktopViewport = useIsDesktopViewport();
+  const dialogRef = useRef<HTMLElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const currentIsLocal = isLocalTrack(currentTrack);
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
@@ -76,6 +80,14 @@ export function MobilePlayerSheet() {
       setActiveTab("now-playing");
     }
   }, [currentIsLocal, activeTab]);
+
+  useDialogA11y({
+    open: isPlayerSheetOpen,
+    enabled: isDesktopViewport === false,
+    onClose: closePlayerSheet,
+    containerRef: dialogRef,
+    initialFocusRef: closeButtonRef,
+  });
 
   if (!sheetPresence.shouldRender) {
     return null;
@@ -93,7 +105,9 @@ export function MobilePlayerSheet() {
 
   return (
     <section
+      ref={dialogRef}
       role="dialog"
+      tabIndex={-1}
       aria-modal="true"
       aria-label="Trình phát toàn màn hình"
       aria-hidden={!sheetPresence.isVisible || undefined}
@@ -118,6 +132,7 @@ export function MobilePlayerSheet() {
           />
           <div className="flex w-full items-center justify-between gap-2">
             <button
+              ref={closeButtonRef}
               type="button"
               onClick={closePlayerSheet}
               aria-label="Đóng trình phát"
@@ -227,6 +242,7 @@ export function MobilePlayerSheet() {
                   variant="mobile"
                   theme="immersive"
                   hideCurrent
+                  hideAutoplay
                 />
               )}
             </div>

@@ -310,4 +310,38 @@ describe("playerStore Autoplay / Up Next seam", () => {
       limit: 10,
     });
   });
+
+  it("filters out recentlyPlayedTrackIds from Autoplay response even after clearQueue empties historyStack", async () => {
+    const deferred = new Deferred<RelatedTracksResponse>();
+    const fetchRelatedTracks = vi.fn(() => deferred.promise);
+    setPlayerAutoplayClient({ fetchRelatedTracks });
+
+    // Listen to trackA, then clearQueue empties queue + historyStack while preserving recentlyPlayedTrackIds
+    usePlayerStore.getState().playTrack(trackA);
+    usePlayerStore.getState().clearQueue();
+    expect(usePlayerStore.getState().historyStack).toEqual([]);
+    expect(usePlayerStore.getState().recentlyPlayedTrackIds).toContain(trackA.id);
+
+    usePlayerStore.getState().playNow(trackB, [trackB]);
+    usePlayerStore.getState().handleTrackEnded();
+
+    expect(fetchRelatedTracks).toHaveBeenCalledWith(trackB.id, {
+      exclude: [trackB.id, trackA.id],
+      limit: 10,
+    });
+
+    // Server still returns trackA even though historyStack is empty
+    deferred.resolve({
+      seedTrackId: trackB.id,
+      source: "youtube_radio",
+      tracks: [trackA, trackC],
+    });
+    await flushMicrotasks();
+
+    const state = usePlayerStore.getState();
+    expect(state.isFetchingAutoplay).toBe(false);
+    expect(state.queue.map((t) => t.id)).toEqual([trackC.id]);
+    expect(state.currentTrack?.id).toBe(trackC.id);
+    expect(state.isPlaying).toBe(true);
+  });
 });

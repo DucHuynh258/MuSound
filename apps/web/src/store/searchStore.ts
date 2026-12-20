@@ -111,8 +111,23 @@ function toErrorMessage(error: unknown, fallback: string): string {
 const inFlightResolutions = new Map<string, Promise<Track>>();
 let resolutionGeneration = 0;
 
-function removeResolvingSourceId(ids: string[], sourceId: string): string[] {
-  return ids.filter((id) => id !== sourceId);
+function buildSettledQueueState(
+  state: SearchState,
+  sourceId: string | null
+): Pick<SearchState, "resolvingUrl" | "resolvingSourceIds" | "resolvingSourceId"> {
+  if (sourceId === null) {
+    return {
+      resolvingUrl: false,
+      resolvingSourceIds: state.resolvingSourceIds,
+      resolvingSourceId: null,
+    };
+  }
+  const nextIds = state.resolvingSourceIds.filter((id) => id !== sourceId);
+  return {
+    resolvingUrl: state.resolvingUrl,
+    resolvingSourceIds: nextIds,
+    resolvingSourceId: nextIds[nextIds.length - 1] ?? null,
+  };
 }
 
 const initialState = {
@@ -188,30 +203,22 @@ export const useSearchStore = create<SearchState>((set, get) => ({
       try {
         const track = await resolver(candidate.webpageUrl.trim());
         if (gen === resolutionGeneration) {
-          set((state) => {
-            const nextIds = removeResolvingSourceId(state.resolvingSourceIds, sourceId);
-            return {
-              resolvedTracksBySourceId: {
-                ...state.resolvedTracksBySourceId,
-                [sourceId]: track,
-              },
-              resolvingSourceIds: nextIds,
-              resolvingSourceId: nextIds[nextIds.length - 1] ?? null,
-              error: null,
-            };
-          });
+          set((state) => ({
+            ...buildSettledQueueState(state, sourceId),
+            resolvedTracksBySourceId: {
+              ...state.resolvedTracksBySourceId,
+              [sourceId]: track,
+            },
+            error: null,
+          }));
         }
         return track;
       } catch (error) {
         if (gen === resolutionGeneration) {
-          set((state) => {
-            const nextIds = removeResolvingSourceId(state.resolvingSourceIds, sourceId);
-            return {
-              resolvingSourceIds: nextIds,
-              resolvingSourceId: nextIds[nextIds.length - 1] ?? null,
-              error: toErrorMessage(error, "Không thể mở bài hát YouTube này"),
-            };
-          });
+          set((state) => ({
+            ...buildSettledQueueState(state, sourceId),
+            error: toErrorMessage(error, "Không thể mở bài hát YouTube này"),
+          }));
         }
         throw error;
       } finally {
@@ -262,39 +269,21 @@ export const useSearchStore = create<SearchState>((set, get) => ({
         if (gen === resolutionGeneration) {
           const cacheKey =
             sourceId ?? (track.sourceType === "youtube" && track.sourceId ? track.sourceId : null);
-          set((state) => {
-            const nextIds =
-              sourceId === null
-                ? state.resolvingSourceIds
-                : removeResolvingSourceId(state.resolvingSourceIds, sourceId);
-            return {
-              resolvingUrl: sourceId === null ? false : state.resolvingUrl,
-              resolvingSourceIds: nextIds,
-              resolvingSourceId:
-                sourceId === null ? null : (nextIds[nextIds.length - 1] ?? null),
-              resolvedTracksBySourceId: cacheKey
-                ? { ...state.resolvedTracksBySourceId, [cacheKey]: track }
-                : state.resolvedTracksBySourceId,
-              error: null,
-            };
-          });
+          set((state) => ({
+            ...buildSettledQueueState(state, sourceId),
+            resolvedTracksBySourceId: cacheKey
+              ? { ...state.resolvedTracksBySourceId, [cacheKey]: track }
+              : state.resolvedTracksBySourceId,
+            error: null,
+          }));
         }
         return track;
       } catch (error) {
         if (gen === resolutionGeneration) {
-          set((state) => {
-            const nextIds =
-              sourceId === null
-                ? state.resolvingSourceIds
-                : removeResolvingSourceId(state.resolvingSourceIds, sourceId);
-            return {
-              resolvingUrl: sourceId === null ? false : state.resolvingUrl,
-              resolvingSourceIds: nextIds,
-              resolvingSourceId:
-                sourceId === null ? null : (nextIds[nextIds.length - 1] ?? null),
-              error: toErrorMessage(error, "Không thể mở đường dẫn YouTube này"),
-            };
-          });
+          set((state) => ({
+            ...buildSettledQueueState(state, sourceId),
+            error: toErrorMessage(error, "Không thể mở đường dẫn YouTube này"),
+          }));
         }
         throw error;
       } finally {

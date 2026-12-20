@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { clamp01, getRatioFromClientX } from "../lib/slider";
 
 export interface VolumeSliderProps {
   value: number;
@@ -20,18 +21,7 @@ export interface VolumeSliderProps {
 const VOLUME_STEP = 0.05;
 
 function clampVolume(value: number): number {
-  if (!Number.isFinite(value)) {
-    return 0;
-  }
-  return Math.round(Math.min(1, Math.max(0, value)) * 100) / 100;
-}
-
-function getRatioFromClientX(element: HTMLElement, clientX: number): number {
-  const rect = element.getBoundingClientRect();
-  if (rect.width <= 0) {
-    return 0;
-  }
-  return clampVolume((clientX - rect.left) / rect.width);
+  return Math.round(clamp01(value) * 100) / 100;
 }
 
 export function VolumeSlider({
@@ -129,14 +119,14 @@ export function VolumeSlider({
     } catch {
       // Ignore environments where pointer capture is unavailable
     }
-    onChange(getRatioFromClientX(event.currentTarget, event.clientX));
+    onChange(clampVolume(getRatioFromClientX(event.currentTarget, event.clientX).ratio));
   };
 
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (disabled || !isDragging || activePointerIdRef.current !== event.pointerId) {
       return;
     }
-    onChange(getRatioFromClientX(event.currentTarget, event.clientX));
+    onChange(clampVolume(getRatioFromClientX(event.currentTarget, event.clientX).ratio));
   };
 
   const finishPointerDrag = (event: PointerEvent<HTMLDivElement>) => {

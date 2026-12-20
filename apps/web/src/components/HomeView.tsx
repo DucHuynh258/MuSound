@@ -10,7 +10,6 @@ import {
   Pause,
   Play,
   Search,
-  Upload,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getHomeGreeting } from "../lib/homeGreeting";
@@ -23,7 +22,6 @@ import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { useToastStore } from "../store/toastStore";
-import { useTracksStore } from "../store/tracksStore";
 import { PlayingEqualizer } from "./PlayingEqualizer";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
@@ -34,6 +32,7 @@ export interface HomeViewProps {
   onOpenAccount: () => void;
   onExploreSearch: () => void;
   onOpenLibrary: () => void;
+  onOpenPlaylists: () => void;
   onOpenLikes: () => void;
   onOpenHistory: () => void;
   onSelectPlaylist: (playlistId: string) => void;
@@ -246,12 +245,12 @@ interface ShelfCardProps {
   title: string;
   subtitle: string;
   cardAriaLabel: string;
-  playAriaLabel: string;
+  playAriaLabel?: string;
   isCurrent?: boolean;
   isPlaying?: boolean;
   isLoadingPlay?: boolean;
   onCardClick: () => void;
-  onPlayClick: () => void;
+  onPlayClick?: () => void;
 }
 
 function ShelfCard({
@@ -266,31 +265,45 @@ function ShelfCard({
   onCardClick,
   onPlayClick,
 }: ShelfCardProps) {
+  const playBadgeClass = `apple-press absolute bottom-2 right-2 z-10 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white shadow-md min-[900px]:h-10 min-[900px]:w-10 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
+    isCurrent || isLoadingPlay
+      ? "opacity-100 min-[900px]:translate-y-0"
+      : "opacity-100 min-[900px]:translate-y-1 min-[900px]:opacity-0 min-[900px]:group-hover:translate-y-0 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:translate-y-0 min-[900px]:group-focus-within:opacity-100"
+  }`;
+
+  const playIcon = isLoadingPlay ? (
+    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+  ) : isCurrent && isPlaying ? (
+    <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
+  ) : (
+    <Play className="h-4 w-4 translate-x-[1px] fill-current" aria-hidden="true" />
+  );
+
   return (
     <article className="apple-card-interactive group relative flex w-[156px] shrink-0 snap-start flex-col rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-3 sm:w-[172px] min-[900px]:w-[184px]">
       <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-[var(--fill-subtle)]">
         {artwork}
 
-        <button
-          type="button"
-          onClick={onPlayClick}
-          disabled={isLoadingPlay}
-          aria-label={playAriaLabel}
-          className={`apple-press absolute bottom-2 right-2 z-10 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white shadow-md min-[900px]:h-10 min-[900px]:w-10 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
-            isCurrent || isLoadingPlay
-              ? "opacity-100 min-[900px]:translate-y-0"
-              : "opacity-100 min-[900px]:translate-y-1 min-[900px]:opacity-0 min-[900px]:group-hover:translate-y-0 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:translate-y-0 min-[900px]:group-focus-within:opacity-100"
-          }`}
-          style={{ backgroundColor: "var(--accent-fill)" }}
-        >
-          {isLoadingPlay ? (
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          ) : isCurrent && isPlaying ? (
-            <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
-          ) : (
-            <Play className="h-4 w-4 translate-x-[1px] fill-current" aria-hidden="true" />
-          )}
-        </button>
+        {onPlayClick && playAriaLabel ? (
+          <button
+            type="button"
+            onClick={onPlayClick}
+            disabled={isLoadingPlay}
+            aria-label={playAriaLabel}
+            className={playBadgeClass}
+            style={{ backgroundColor: "var(--accent-fill)" }}
+          >
+            {playIcon}
+          </button>
+        ) : (
+          <span
+            aria-hidden="true"
+            className={`pointer-events-none ${playBadgeClass}`}
+            style={{ backgroundColor: "var(--accent-fill)" }}
+          >
+            {playIcon}
+          </span>
+        )}
       </div>
 
       <button
@@ -364,6 +377,7 @@ export function HomeView({
   onOpenAccount,
   onExploreSearch,
   onOpenLibrary,
+  onOpenPlaylists,
   onOpenLikes,
   onOpenHistory,
   onSelectPlaylist,
@@ -385,9 +399,6 @@ export function HomeView({
   const detailsById = usePlaylistsStore((state) => state.detailsById);
   const playlistsLoaded = usePlaylistsStore((state) => state.loaded);
   const loadPlaylistDetail = usePlaylistsStore((state) => state.loadPlaylistDetail);
-
-  const uploadedTracks = useTracksStore((state) => state.tracks);
-  const tracksLoaded = useTracksStore((state) => state.loaded);
 
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
@@ -457,9 +468,8 @@ export function HomeView({
   const hasAnyContent =
     historyTracks.length > 0 ||
     playlists.length > 0 ||
-    likedTracks.length > 0 ||
-    uploadedTracks.length > 0;
-  const allLoaded = historyLoaded && likesLoaded && playlistsLoaded && tracksLoaded;
+    likedTracks.length > 0;
+  const allLoaded = historyLoaded && likesLoaded && playlistsLoaded;
 
   const likedTrackIds = useMemo(
     () => new Set(likedTracks.map((track) => track.id)),
@@ -533,14 +543,6 @@ export function HomeView({
   const visibleHistory = historyTracks.slice(0, MAX_SHELF_ITEMS);
   const visibleLikes = likedTracks.slice(0, MAX_SHELF_ITEMS);
   const showRelatedShelf = relatedLoading || relatedTracks.length > 0;
-  const onlyUploadsExist =
-    !hasAnyContent
-      ? false
-      : quickPicks.length === 0 &&
-        visibleHistory.length === 0 &&
-        playlists.length === 0 &&
-        visibleLikes.length === 0 &&
-        uploadedTracks.length > 0;
 
   return (
     <div className="space-y-8">
@@ -748,45 +750,6 @@ export function HomeView({
             </section>
           ) : null}
 
-          {onlyUploadsExist ? (
-            <section
-              aria-label="Kho nhạc đã tải lên"
-              className="flex flex-col items-start justify-between gap-4 rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-5 sm:flex-row sm:items-center"
-            >
-              <div className="flex items-center gap-3.5">
-                <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-[var(--fill-subtle)] text-[var(--accent-text)]">
-                  <Upload className="h-5 w-5" aria-hidden="true" />
-                </div>
-                <div>
-                  <h2 className="text-[16px] font-semibold text-[var(--label)]">
-                    Bạn đang có {uploadedTracks.length} bài hát trong kho tải lên
-                  </h2>
-                  <p className="mt-0.5 text-[13px] text-[var(--label-2)]">
-                    Nghe nhạc hoặc tìm bài mới trên YouTube để hiển thị gợi ý cá nhân hóa tại đây.
-                  </p>
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => playNow(uploadedTracks[0]!, uploadedTracks)}
-                  className="apple-press inline-flex min-h-[44px] items-center gap-2 rounded-xl px-4 text-[14px] font-semibold text-white hover:opacity-95 min-[900px]:min-h-[36px]"
-                  style={{ backgroundColor: "var(--accent-fill)" }}
-                >
-                  <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                  <span>Phát ngay</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenLibrary}
-                  className="apple-press inline-flex min-h-[44px] items-center rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-semibold text-[var(--label)] hover:opacity-90 min-[900px]:min-h-[36px]"
-                >
-                  Mở Thư viện
-                </button>
-              </div>
-            </section>
-          ) : null}
-
           {visibleHistory.length > 0 ? (
             <HorizontalShelf
               id="home-shelf-history"
@@ -814,9 +777,7 @@ export function HomeView({
                     isCurrent={isCurrent}
                     isPlaying={isItemPlaying}
                     cardAriaLabel={isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
-                    playAriaLabel={isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
                     onCardClick={() => handlePlayTrack(track, historyTracks)}
-                    onPlayClick={() => handlePlayTrack(track, historyTracks)}
                   />
                 );
               })}
@@ -864,11 +825,7 @@ export function HomeView({
                         cardAriaLabel={
                           isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`
                         }
-                        playAriaLabel={
-                          isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`
-                        }
                         onCardClick={() => handlePlayTrack(track, relatedTracks)}
-                        onPlayClick={() => handlePlayTrack(track, relatedTracks)}
                       />
                     );
                   })}
@@ -880,7 +837,7 @@ export function HomeView({
               id="home-shelf-playlists"
               title="Playlist của bạn"
               actionLabel="Xem tất cả"
-              onAction={onOpenLibrary}
+              onAction={onOpenPlaylists}
             >
               {playlists.map((playlist) => {
                 const isCurrent = isPlaylistActive(playlist.id);
@@ -944,9 +901,7 @@ export function HomeView({
                     isCurrent={isCurrent}
                     isPlaying={isItemPlaying}
                     cardAriaLabel={isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
-                    playAriaLabel={isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
                     onCardClick={() => handlePlayTrack(track, likedTracks)}
-                    onPlayClick={() => handlePlayTrack(track, likedTracks)}
                   />
                 );
               })}

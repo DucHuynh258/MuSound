@@ -1,7 +1,7 @@
 "use client";
 
 import { ChevronDown, ChevronUp, ListMusic, Loader2, Play, Trash2 } from "lucide-react";
-import { type CSSProperties, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { formatDuration } from "../lib/format";
 import { isLocalTrack } from "../lib/localLibrary";
 import { usePlayerStore } from "../store/playerStore";
@@ -12,23 +12,15 @@ interface QueueListContentProps {
   variant: "desktop" | "mobile";
   theme?: "adaptive" | "immersive";
   hideCurrent?: boolean;
+  hideAutoplay?: boolean;
   onPlayTrackFromQueue?: () => void;
 }
-
-const IMMERSIVE_TOKENS: CSSProperties = {
-  "--label": "#ffffff",
-  "--label-2": "rgba(255, 255, 255, 0.72)",
-  "--fill-subtle": "rgba(255, 255, 255, 0.12)",
-  "--separator": "rgba(255, 255, 255, 0.14)",
-  "--accent-text": "#ff5c77",
-  "--accent-fill": "#d61a40",
-  "--danger-text": "#ff8a9a",
-} as CSSProperties;
 
 export function QueueListContent({
   variant,
   theme = "adaptive",
   hideCurrent = false,
+  hideAutoplay = false,
   onPlayTrackFromQueue,
 }: QueueListContentProps) {
   const queue = usePlayerStore((state) => state.queue);
@@ -46,7 +38,7 @@ export function QueueListContent({
   const [dragFromIndex, setDragFromIndex] = useState<number | null>(null);
 
   const isImmersive = theme === "immersive";
-  const themeStyle = isImmersive ? IMMERSIVE_TOKENS : undefined;
+  const rootThemeClass = isImmersive ? "np-immersive" : "";
 
   const activeTrack = queue[0] ?? currentTrack ?? null;
   const upcomingTracks = queue.slice(1);
@@ -120,7 +112,7 @@ export function QueueListContent({
 
   if (queue.length === 0) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col" style={themeStyle}>
+      <div className={`flex min-h-0 flex-1 flex-col ${rootThemeClass}`.trim()}>
         <div className="flex flex-1 flex-col items-center justify-center px-5 py-10 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--fill-subtle)] text-[var(--label-2)]">
             <ListMusic className="h-6 w-6" aria-hidden="true" />
@@ -130,13 +122,13 @@ export function QueueListContent({
             Chọn một bài hát hoặc nhấn nút thêm vào hàng đợi từ danh sách nhạc để sắp xếp phiên nghe.
           </p>
         </div>
-        {autoplayControl}
+        {!hideAutoplay ? autoplayControl : null}
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" style={themeStyle}>
+    <div className={`flex min-h-0 flex-1 flex-col ${rootThemeClass}`.trim()}>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
         {/* Current Track Section */}
         {!hideCurrent && activeTrack ? (
@@ -175,7 +167,7 @@ export function QueueListContent({
               </div>
 
               <div className="flex shrink-0 items-center gap-0.5">
-                <OfflineDownloadButton track={activeTrack} />
+                <OfflineDownloadButton track={activeTrack} theme={theme} />
               </div>
             </div>
           </section>
@@ -286,7 +278,7 @@ export function QueueListContent({
                     </button>
 
                     <div className="flex shrink-0 items-center gap-0.5">
-                      <OfflineDownloadButton track={track} />
+                      <OfflineDownloadButton track={track} theme={theme} />
                       <button
                         type="button"
                         disabled={!canMoveUp}
@@ -323,7 +315,7 @@ export function QueueListContent({
           )}
         </section>
       </div>
-      {autoplayControl}
+      {!hideAutoplay ? autoplayControl : null}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import {
 } from "../lib/playerShortcuts";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
+import { DESKTOP_MEDIA_QUERY } from "./useDialogA11y";
 
 export interface UsePlayerShortcutsOptions {
   onRequestSearchTab?: () => void;
@@ -64,11 +65,16 @@ export function usePlayerShortcuts(options?: UsePlayerShortcutsOptions) {
             }
           },
           onEscape: () => {
+            const isDesktopViewport =
+              typeof window !== "undefined" && typeof window.matchMedia === "function"
+                ? window.matchMedia(DESKTOP_MEDIA_QUERY).matches
+                : true;
             const action = resolvePlayerEscapeAction({
               isNowPlayingOpen: state.isNowPlayingOpen,
               isPlayerSheetOpen: state.isPlayerSheetOpen,
               isLyricsOpen: useLyricsStore.getState().isOpen,
               isQueueOpen: state.isQueueOpen,
+              isDesktopViewport,
             });
             if (action === "close-now-playing") {
               state.closeNowPlaying();

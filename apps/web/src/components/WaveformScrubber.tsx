@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { formatDuration } from "../lib/format";
+import { clamp01, getRatioFromClientX } from "../lib/slider";
 import { generateTrackWaveform } from "../lib/waveform";
 
 export interface WaveformScrubberProps {
@@ -27,27 +28,6 @@ export interface WaveformScrubberProps {
 
 const KEYBOARD_SEEK_STEP_SEC = 5;
 const TOOLTIP_EDGE_INSET_PX = 26;
-
-function clampRatio(value: number): number {
-  if (!Number.isFinite(value)) {
-    return 0;
-  }
-  return Math.min(1, Math.max(0, value));
-}
-
-function getRatioFromClientX(element: HTMLElement, clientX: number): {
-  ratio: number;
-  width: number;
-} {
-  const rect = element.getBoundingClientRect();
-  if (rect.width <= 0) {
-    return { ratio: 0, width: 0 };
-  }
-  return {
-    ratio: clampRatio((clientX - rect.left) / rect.width),
-    width: rect.width,
-  };
-}
 
 export function WaveformScrubber({
   trackId = null,
@@ -84,7 +64,7 @@ export function WaveformScrubber({
     [trackId, barCount],
   );
 
-  const playedRatio = safeDuration > 0 ? clampRatio(safeCurrentTime / safeDuration) : 0;
+  const playedRatio = safeDuration > 0 ? clamp01(safeCurrentTime / safeDuration) : 0;
   const isExpanded = !isDisabled && (isHovered || isDragging || isFocused);
   const pointerRatio = isDragging && dragRatio !== null ? dragRatio : hoverRatio;
   const tooltipRatio = !isDisabled && (isHovered || isDragging) ? pointerRatio : null;
