@@ -28,7 +28,9 @@ import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { useTracksStore } from "../store/tracksStore";
+import { useToastStore } from "../store/toastStore";
 import { OfflineDownloadButton } from "./OfflineDownloadButton";
+import { PlayingEqualizer } from "./PlayingEqualizer";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
 
@@ -685,35 +687,58 @@ export function PlaylistDetailView({
               return (
                 <li
                   key={track.id}
-                  className="flex items-center justify-between gap-2 px-4 py-3 transition-colors hover:bg-[var(--fill-subtle)] sm:px-5"
+                  onClick={() => handleTrackRowPlay(track)}
+                  className="apple-row group flex items-center justify-between gap-2 px-4 py-3 sm:px-5"
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <span className="hidden w-5 shrink-0 text-center text-[13px] tabular-nums text-[var(--label-2)] sm:inline-block">
-                      {index + 1}
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    aria-label={isRowPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" || event.key === " ") {
+                        event.preventDefault();
+                        handleTrackRowPlay(track);
+                      }
+                    }}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                  >
+                    <span className="hidden w-5 shrink-0 items-center justify-center text-[13px] tabular-nums text-[var(--label-2)] sm:inline-flex">
+                      {isCurrent ? (
+                        <PlayingEqualizer isPlaying={isRowPlaying} />
+                      ) : (
+                        index + 1
+                      )}
                     </span>
 
-                    <button
-                      type="button"
-                      onClick={() => handleTrackRowPlay(track)}
-                      aria-label={isRowPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
-                      className="flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full border border-[var(--separator)] bg-[var(--bg-grouped)] text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] min-[900px]:h-9 min-[900px]:w-9 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
-                    >
-                      {isRowPlaying ? (
-                        <Pause
-                          className="h-4 w-4 fill-current text-[var(--accent-text)]"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <Play className="h-4 w-4 fill-current" aria-hidden="true" />
-                      )}
-                    </button>
-
-                    <TrackArtwork
-                      track={track}
-                      isPlaying={isRowPlaying}
-                      sizeClass="h-10 w-10"
-                      iconSizeClass="h-4 w-4"
-                    />
+                    <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-lg border border-[var(--separator)]">
+                      <TrackArtwork
+                        track={track}
+                        isPlaying={isRowPlaying}
+                        sizeClass="h-10 w-10"
+                        iconSizeClass="h-4 w-4"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className={`apple-transition-fade absolute inset-0 flex items-center justify-center bg-black/50 text-white ${
+                          isCurrent
+                            ? "opacity-100"
+                            : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                        }`}
+                      >
+                        {isRowPlaying ? (
+                          <>
+                            <PlayingEqualizer
+                              isPlaying
+                              theme="immersive"
+                              className="group-hover:hidden group-focus-within:hidden"
+                            />
+                            <Pause className="hidden h-4 w-4 fill-current group-hover:block group-focus-within:block" />
+                          </>
+                        ) : (
+                          <Play className="h-4 w-4 translate-x-[0.5px] fill-current" />
+                        )}
+                      </span>
+                    </div>
 
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
@@ -724,9 +749,15 @@ export function PlaylistDetailView({
                           {track.title}
                         </p>
                         {isCurrent ? (
-                          <span className="shrink-0 rounded-md bg-[var(--fill-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]">
-                            {isRowPlaying ? "Đang phát" : "Tạm dừng"}
-                          </span>
+                          <>
+                            <PlayingEqualizer
+                              isPlaying={isRowPlaying}
+                              className="shrink-0 sm:hidden"
+                            />
+                            <span className="sr-only">
+                              {isRowPlaying ? "Đang phát" : "Tạm dừng"}
+                            </span>
+                          </>
                         ) : null}
                       </div>
                       <p className="truncate text-[13px] text-[var(--label-2)]">
@@ -737,16 +768,22 @@ export function PlaylistDetailView({
                     </div>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-0.5">
+                  <div
+                    className="flex shrink-0 items-center gap-0.5"
+                    onClick={(event) => event.stopPropagation()}
+                  >
                     <OfflineDownloadButton track={track} />
 
                     <button
                       type="button"
                       disabled={!canMoveUp || saving}
-                      onClick={() => void handleMoveTrack(index, index - 1)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleMoveTrack(index, index - 1);
+                      }}
                       aria-label={`Đưa ${track.title} lên`}
                       title="Đưa lên"
-                      className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+                      className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                     >
                       <ChevronUp className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -754,30 +791,41 @@ export function PlaylistDetailView({
                     <button
                       type="button"
                       disabled={!canMoveDown || saving}
-                      onClick={() => void handleMoveTrack(index, index + 1)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleMoveTrack(index, index + 1);
+                      }}
                       aria-label={`Đưa ${track.title} xuống`}
                       title="Đưa xuống"
-                      className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+                      className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                     >
                       <ChevronDown className="h-4 w-4" aria-hidden="true" />
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => playNext(track)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        playNext(track);
+                        useToastStore.getState().showToast("Đã thêm vào phát tiếp theo");
+                      }}
                       aria-label={`Phát tiếp theo ${track.title}`}
                       title="Phát tiếp theo"
-                      className="hidden items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:flex min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+                      className="apple-press hidden items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:flex min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                     >
                       <ListPlus className="h-4 w-4" aria-hidden="true" />
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => enqueue(track)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        enqueue(track);
+                        useToastStore.getState().showToast("Đã thêm vào hàng đợi");
+                      }}
                       aria-label={`Thêm ${track.title} vào hàng đợi`}
                       title="Thêm vào hàng đợi"
-                      className="hidden items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:flex min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+                      className="apple-press hidden items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:flex min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                     >
                       <ListEnd className="h-4 w-4" aria-hidden="true" />
                     </button>
@@ -785,10 +833,13 @@ export function PlaylistDetailView({
                     <button
                       type="button"
                       disabled={saving}
-                      onClick={() => void handleRemoveTrack(track.id)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        void handleRemoveTrack(track.id);
+                      }}
                       aria-label={`Xóa ${track.title} khỏi playlist`}
                       title="Xóa khỏi playlist"
-                      className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)] disabled:opacity-40 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+                      className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)] disabled:opacity-40 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                     >
                       <Trash2 className="h-4 w-4" aria-hidden="true" />
                     </button>
