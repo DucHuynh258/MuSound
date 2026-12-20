@@ -1,6 +1,6 @@
 # Đặc tả Kỹ thuật: MuSound v3.0 — Apple-Clean UI/UX Overhaul
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 
@@ -126,3 +126,8 @@ Xây dựng **MuSound v3.0** tập trung toàn diện vào nâng cấp UI/UX và
 
 - Toàn bộ các quyết định thiết kế đã được thống nhất qua 2 vòng phỏng vấn và kiểm tra mã nguồn hiện trạng (baseline 19 file test / 72 tests PASS, typecheck sạch).
 - Bước tiếp theo trong quy trình phát triển: chạy `/to-tickets` dựa trên file spec này để tách thành các vertical-slice tickets độc lập dưới `.scratch/musound-v3/issues/`, sau đó triển khai bằng `/implement-spec` hoặc `/implement` theo từng ticket.
+
+## Comments
+
+- Resolved on branch `feat/musound-v3` via `/implement-spec` (tickets 01–06 merged with zero conflicts, followed by parallel Standards & Spec code reviews and polish pass `a02742e`).
+- Final verification (`@musound/web`): 24 test files / 103 tests PASS, `typecheck` exit 0, `next build` exit 0.
