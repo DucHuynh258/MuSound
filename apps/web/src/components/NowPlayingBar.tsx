@@ -120,7 +120,7 @@ export function NowPlayingBar() {
                 onClick={prevTrack}
                 disabled={!hasQueueControls}
                 aria-label="Bài trước"
-                className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="apple-press flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <SkipBack className="h-4 w-4 fill-current" aria-hidden="true" />
               </button>
@@ -130,7 +130,7 @@ export function NowPlayingBar() {
                 onClick={togglePlayPause}
                 disabled={!currentTrack}
                 aria-label={isPlaying ? "Tạm dừng" : "Phát nhạc"}
-                className="flex h-9 w-9 min-h-[28px] min-w-[28px] items-center justify-center rounded-full text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+                className="apple-press flex h-9 w-9 min-h-[28px] min-w-[28px] items-center justify-center rounded-full text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                 style={{ backgroundColor: "var(--accent-fill)" }}
               >
                 {isPlaying ? (
@@ -145,7 +145,7 @@ export function NowPlayingBar() {
                 onClick={() => nextTrack()}
                 disabled={!hasQueueControls}
                 aria-label="Bài tiếp theo"
-                className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
+                className="apple-press flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <SkipForward className="h-4 w-4 fill-current" aria-hidden="true" />
               </button>
@@ -214,7 +214,7 @@ export function NowPlayingBar() {
                     ? "Đóng lời bài hát"
                     : "Lời bài hát"
               }
-              className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
+              className="apple-press flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
               style={{
                 color: isLyricsOpen && !currentIsLocal ? "var(--accent-text)" : "var(--label)",
                 backgroundColor: isLyricsOpen && !currentIsLocal ? "var(--fill-subtle)" : "transparent",
@@ -233,7 +233,7 @@ export function NowPlayingBar() {
               }}
               aria-expanded={isQueueOpen}
               aria-label={isQueueOpen ? "Đóng hàng đợi" : "Mở hàng đợi"}
-              className="relative flex h-8 min-h-[28px] min-w-[28px] items-center gap-1 rounded-full px-2.5 text-[12px] font-medium transition-colors hover:bg-[var(--fill-subtle)]"
+              className="apple-press relative flex h-8 min-h-[28px] min-w-[28px] items-center gap-1 rounded-full px-2.5 text-[12px] font-medium hover:bg-[var(--fill-subtle)]"
               style={{
                 color: isQueueOpen ? "var(--accent-text)" : "var(--label)",
                 backgroundColor: isQueueOpen ? "var(--fill-subtle)" : "transparent",

@@ -111,7 +111,7 @@ export function TrackCollectionCard({
           onClick={onRefresh}
           disabled={loading}
           aria-label={refreshAriaLabel}
-          className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:opacity-50 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+          className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:opacity-50 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
         >
           <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} aria-hidden="true" />
         </button>
@@ -135,7 +135,7 @@ export function TrackCollectionCard({
             <button
               type="button"
               onClick={onRefresh}
-              className="min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
+              className="apple-press min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
             >
               Thử lại
             </button>
@@ -154,7 +154,7 @@ export function TrackCollectionCard({
             <button
               type="button"
               onClick={onEmptyAction}
-              className="mt-4 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85 min-[900px]:min-h-[36px]"
+              className="apple-press mt-4 inline-flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-semibold text-[var(--accent-text)] hover:opacity-85 min-[900px]:min-h-[36px]"
             >
               {emptyActionLabel}
             </button>
@@ -294,13 +294,13 @@ export function TrackCollectionCard({
                       <ListEnd className="h-4 w-4" aria-hidden="true" />
                     )}
                   </button>
-
-                  {durationLabel ? (
-                    <span className="ml-1 hidden w-11 text-right text-[13px] tabular-nums text-[var(--label-2)] sm:inline-block">
-                      {durationLabel}
-                    </span>
-                  ) : null}
                 </div>
+
+                {durationLabel ? (
+                  <span className="ml-1 hidden w-11 shrink-0 text-right text-[13px] tabular-nums text-[var(--label-2)] sm:inline-block">
+                    {durationLabel}
+                  </span>
+                ) : null}
               </li>
             );
           })}

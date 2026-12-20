@@ -6,8 +6,9 @@ import {
   extractYouTubePlaylistId,
 } from "@musound/shared";
 import { AlertCircle, CheckCircle2, Disc3, Link2, X } from "lucide-react";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
+import { useDialogA11y } from "../hooks/useDialogA11y";
 import { ApiError } from "../lib/api";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { Portal } from "./Portal";
@@ -43,6 +44,8 @@ export function ImportYouTubePlaylistDialog({
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportYouTubePlaylistResponse | null>(null);
   const dialogPresence = useAnimatedPresence(open, { durationMs: 340 });
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const urlInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     if (!open) {
@@ -68,30 +71,24 @@ export function ImportYouTubePlaylistDialog({
     }
   }, [open, mode, targetPlaylistId, playlists]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !submitting) {
-        clearError();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [open, submitting, clearError, onClose]);
-
-  if (!dialogPresence.shouldRender) {
-    return null;
-  }
-
-  function handleClose() {
+  const handleClose = useCallback(() => {
     if (submitting) {
       return;
     }
     clearError();
     onClose();
+  }, [submitting, clearError, onClose]);
+
+  useDialogA11y({
+    open,
+    onClose: handleClose,
+    containerRef: dialogRef,
+    initialFocusRef: urlInputRef,
+    canEscape: !submitting,
+  });
+
+  if (!dialogPresence.shouldRender) {
+    return null;
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -148,7 +145,9 @@ export function ImportYouTubePlaylistDialog({
         }}
       >
         <div
+          ref={dialogRef}
           role="dialog"
+          tabIndex={-1}
           aria-modal="true"
           aria-label="Nhập playlist từ YouTube"
           onClick={(event) => event.stopPropagation()}
@@ -250,6 +249,7 @@ export function ImportYouTubePlaylistDialog({
                   aria-hidden="true"
                 />
                 <input
+                  ref={urlInputRef}
                   id="import-youtube-playlist-url"
                   type="url"
                   value={url}

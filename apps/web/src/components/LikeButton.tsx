@@ -59,17 +59,19 @@ export function LikeButton({
           return;
         }
         const nextLiked = !isLiked;
-        useToastStore
-          .getState()
-          .showToast(
-            nextLiked ? "Đã thêm vào Yêu thích" : "Đã xóa khỏi Yêu thích",
-            nextLiked ? { tone: "success" } : undefined
-          );
         void toggleLike(track).then(() => {
           const afterState = useLibraryStore.getState();
           if (afterState.likesError && afterState.likedIds.has(track.id) !== nextLiked) {
             useToastStore.getState().showToast("Không thể cập nhật Yêu thích", { tone: "error" });
+            return;
           }
+          const isNowLiked = afterState.likedIds.has(track.id);
+          useToastStore
+            .getState()
+            .showToast(
+              isNowLiked ? "Đã thêm vào Yêu thích" : "Đã bỏ yêu thích",
+              isNowLiked ? { tone: "success" } : undefined
+            );
         });
       }}
       aria-label={label}
@@ -79,7 +81,7 @@ export function LikeButton({
       style={{
         color: isImmersive
           ? isLiked
-            ? "#ff7a92"
+            ? "var(--accent-text)"
             : "rgba(255, 255, 255, 0.86)"
           : isLiked
             ? "var(--accent-text)"

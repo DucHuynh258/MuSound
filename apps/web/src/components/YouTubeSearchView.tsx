@@ -118,7 +118,6 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
   const tracks = useTracksStore((state) => state.tracks);
   const likedTracks = useLibraryStore((state) => state.likedTracks);
   const historyTracks = useLibraryStore((state) => state.historyTracks);
-  const likedIds = useLibraryStore((state) => state.likedIds);
   const offlineStatusesById = useOfflineStore((state) => state.statusesById);
 
   const currentTrack = usePlayerStore((state) => state.currentTrack);
@@ -240,13 +239,14 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
       const track = await resolveCandidate(candidate);
       const libraryState = useLibraryStore.getState();
       if (!libraryState.likedIds.has(track.id)) {
-        useToastStore.getState().showToast("Đã thêm vào Yêu thích", { tone: "success" });
         await libraryState.toggleLike(track);
         const afterState = useLibraryStore.getState();
         if (afterState.likesError && !afterState.likedIds.has(track.id)) {
           useToastStore
             .getState()
             .showToast("Không thể cập nhật Yêu thích", { tone: "error" });
+        } else if (afterState.likedIds.has(track.id)) {
+          useToastStore.getState().showToast("Đã thêm vào Yêu thích", { tone: "success" });
         }
       } else {
         useToastStore.getState().showToast("Bài hát đã có trong Yêu thích");
@@ -496,7 +496,6 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                 currentTrack,
                 queue,
               });
-              const isLiked = resolvedTrack ? likedIds.has(resolvedTrack.id) : false;
               const offlineStatus = resolvedTrack
                 ? (offlineStatusesById[resolvedTrack.id] ?? "idle")
                 : "idle";
@@ -519,8 +518,10 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
               const durationLabel =
                 candidate.durationSec > 0 ? formatDuration(candidate.durationSec) : null;
 
-              const desktopSoftClass =
-                "opacity-100 min-[900px]:opacity-65 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:opacity-100";
+              const rowActionHoverClass =
+                "opacity-100 min-[900px]:group-hover:text-[var(--label)] min-[900px]:group-focus-within:text-[var(--label)]";
+              const nestedActionHoverClass =
+                "opacity-100 min-[900px]:group-hover:[&_button]:text-[var(--label)] min-[900px]:group-focus-within:[&_button]:text-[var(--label)]";
 
               return (
                 <li
@@ -583,7 +584,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                       <LikeButton
                         track={resolvedTrack}
                         variant="row"
-                        className={isLiked ? "opacity-100" : desktopSoftClass}
+                        className="opacity-100"
                       />
                     ) : (
                       <button
@@ -597,7 +598,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                         aria-pressed={false}
                         title="Yêu thích"
                         className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
-                          likePending ? "opacity-100" : desktopSoftClass
+                          likePending ? "opacity-100" : rowActionHoverClass
                         }`}
                       >
                         {likePending ? (
@@ -608,7 +609,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                       </button>
                     )}
 
-                    <span className={`inline-flex transition-opacity ${desktopSoftClass}`}>
+                    <span className={`inline-flex ${nestedActionHoverClass}`}>
                       <PlaylistPickerButton
                         trackTitle={candidate.title}
                         trackId={resolvedTrack?.id}
@@ -621,8 +622,8 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                     {isDesktop ? (
                       resolvedTrack ? (
                         <span
-                          className={`inline-flex transition-opacity ${
-                            isOfflineActive ? "opacity-100" : desktopSoftClass
+                          className={`inline-flex ${
+                            isOfflineActive ? "opacity-100" : nestedActionHoverClass
                           }`}
                         >
                           <OfflineDownloadButton track={resolvedTrack} />
@@ -638,7 +639,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                           aria-label={`Lưu offline ${candidate.title}`}
                           title="Lưu nghe offline"
                           className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
-                            offlinePending ? "opacity-100" : desktopSoftClass
+                            offlinePending ? "opacity-100" : rowActionHoverClass
                           }`}
                         >
                           {offlinePending ? (
@@ -660,7 +661,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                       title="Phát tiếp theo"
                       aria-label={`Phát tiếp theo ${candidate.title}`}
                       className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
-                        nextPending || nextAdded ? "opacity-100" : desktopSoftClass
+                        nextPending || nextAdded ? "opacity-100" : rowActionHoverClass
                       }`}
                       style={{ color: nextAdded ? "var(--accent-text)" : undefined }}
                     >
@@ -683,7 +684,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
                       title="Thêm vào hàng đợi"
                       aria-label={`Thêm ${candidate.title} vào hàng đợi`}
                       className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
-                        endPending || endAdded ? "opacity-100" : desktopSoftClass
+                        endPending || endAdded ? "opacity-100" : rowActionHoverClass
                       }`}
                       style={{ color: endAdded ? "var(--accent-text)" : undefined }}
                     >

@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
+import { useDialogA11y, useIsDesktopViewport } from "../hooks/useDialogA11y";
 import { isLocalTrack } from "../lib/localLibrary";
 import { usePlayerStore } from "../store/playerStore";
 import { LikeButton } from "./LikeButton";
@@ -61,16 +62,21 @@ export function NowPlayingOverlay() {
   const [renderedPanel, setRenderedPanel] = useState<"queue" | "lyrics">("queue");
   const dialogPresence = useAnimatedPresence(isNowPlayingOpen, { durationMs: 340 });
   const panelPresence = useAnimatedPresence(activePanel !== "none", { durationMs: 260 });
+  const isDesktopViewport = useIsDesktopViewport();
 
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
-  const wasOpenRef = useRef(false);
 
   const currentIsLocal = isLocalTrack(currentTrack);
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const upcomingCount = Math.max(0, queue.length - 1);
-  const displayVolumePercent = Math.round((isMuted ? 0 : volume) * 100);
+
+  useEffect(() => {
+    if (isDesktopViewport === false && isNowPlayingOpen) {
+      closeNowPlaying();
+    }
+  }, [isDesktopViewport, isNowPlayingOpen, closeNowPlaying]);
 
   useEffect(() => {
     if (activePanel !== "none") {
@@ -84,29 +90,13 @@ export function NowPlayingOverlay() {
     }
   }, [currentIsLocal, activePanel]);
 
-  useEffect(() => {
-    if (isNowPlayingOpen && !wasOpenRef.current) {
-      wasOpenRef.current = true;
-      previousFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    }
-
-    if (isNowPlayingOpen && dialogPresence.shouldRender) {
-      const raf = window.requestAnimationFrame(() => {
-        closeButtonRef.current?.focus({ preventScroll: true });
-      });
-      return () => window.cancelAnimationFrame(raf);
-    }
-
-    if (!isNowPlayingOpen && wasOpenRef.current) {
-      wasOpenRef.current = false;
-      const previous = previousFocusRef.current;
-      previousFocusRef.current = null;
-      if (previous && previous.isConnected) {
-        previous.focus({ preventScroll: true });
-      }
-    }
-  }, [isNowPlayingOpen, dialogPresence.shouldRender]);
+  useDialogA11y({
+    open: isNowPlayingOpen,
+    enabled: isDesktopViewport === true,
+    onClose: closeNowPlaying,
+    containerRef: dialogRef,
+    initialFocusRef: closeButtonRef,
+  });
 
   if (!dialogPresence.shouldRender) {
     return null;
@@ -122,7 +112,9 @@ export function NowPlayingOverlay() {
   return (
     <Portal>
       <div
+        ref={dialogRef}
         role="dialog"
+        tabIndex={-1}
         aria-modal="true"
         aria-label="Trình phát toàn màn hình"
         aria-hidden={!dialogPresence.isVisible || undefined}
@@ -162,15 +154,12 @@ export function NowPlayingOverlay() {
                 size="compact"
                 className="w-24"
               />
-              <span className="w-9 text-right text-[11px] font-medium tabular-nums text-white/85">
-                {displayVolumePercent}%
-              </span>
             </div>
           </header>
 
           {/* Main 2-column Apple Music stage */}
           <div className="flex min-h-0 flex-1 items-center justify-center px-6 pb-20 pt-2 min-[1100px]:px-10">
-            <div className="mx-auto flex h-full w-full max-w-6xl items-center justify-center">
+            <div className="mx-auto flex h-full w-full max-w-6xl items-center justify-center gap-8">
               {/* Left column: Hero artwork + Metadata + Actions + Waveform + Transport */}
               <div className="flex w-full min-w-0 max-w-[440px] flex-1 flex-col items-stretch justify-center gap-5">
                 <div className="flex justify-center">
@@ -301,18 +290,11 @@ export function NowPlayingOverlay() {
               {panelPresence.shouldRender ? (
                 <div
                   aria-hidden={!panelPresence.isVisible || undefined}
-                  className={`flex h-full min-h-0 min-w-0 flex-1 items-center overflow-hidden ${
-                    panelPresence.isVisible ? "" : "pointer-events-none"
+                  className={`apple-transition-overlay flex h-full min-h-0 min-w-0 max-w-[440px] flex-1 items-center ${
+                    panelPresence.isVisible
+                      ? "translate-x-0 scale-100 opacity-100"
+                      : "pointer-events-none translate-x-5 scale-[0.98] opacity-0"
                   }`}
-                  style={{
-                    maxWidth: panelPresence.isVisible ? "440px" : "0px",
-                    marginLeft: panelPresence.isVisible ? "2rem" : "0px",
-                    opacity: panelPresence.isVisible ? 1 : 0,
-                    transform: panelPresence.isVisible ? "translateX(0)" : "translateX(20px)",
-                    transitionProperty: "max-width, margin-left, opacity, transform",
-                    transitionDuration: "var(--duration-normal)",
-                    transitionTimingFunction: "var(--ease-apple)",
-                  }}
                 >
                   <section
                     aria-label={

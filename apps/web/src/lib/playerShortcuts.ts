@@ -19,6 +19,7 @@ export interface PlayerOverlayEscapeState {
   isPlayerSheetOpen: boolean;
   isLyricsOpen: boolean;
   isQueueOpen: boolean;
+  isDesktopViewport?: boolean;
 }
 
 export type PlayerEscapeAction =
@@ -29,7 +30,7 @@ export type PlayerEscapeAction =
   | null;
 
 export function resolvePlayerEscapeAction(state: PlayerOverlayEscapeState): PlayerEscapeAction {
-  if (state.isNowPlayingOpen) {
+  if (state.isNowPlayingOpen && (state.isDesktopViewport ?? true)) {
     return "close-now-playing";
   }
   if (state.isPlayerSheetOpen) {

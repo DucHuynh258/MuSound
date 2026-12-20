@@ -121,35 +121,31 @@ export function LyricsContent({
     });
   }, []);
 
-  const pauseAutoScroll = useCallback(() => {
-    setAutoScrollPaused(true);
+  const clearPauseTimer = useCallback(() => {
     if (pauseTimerRef.current) {
       clearTimeout(pauseTimerRef.current);
+      pauseTimerRef.current = null;
     }
+  }, []);
+
+  const pauseAutoScroll = useCallback(() => {
+    setAutoScrollPaused(true);
+    clearPauseTimer();
     pauseTimerRef.current = setTimeout(() => {
       setAutoScrollPaused(false);
       pauseTimerRef.current = null;
     }, MANUAL_SCROLL_PAUSE_MS);
-  }, []);
+  }, [clearPauseTimer]);
 
   const resumeAutoScroll = useCallback(() => {
-    if (pauseTimerRef.current) {
-      clearTimeout(pauseTimerRef.current);
-      pauseTimerRef.current = null;
-    }
+    clearPauseTimer();
     setAutoScrollPaused(false);
     if (activeLineIndex >= 0) {
       scrollToActiveLine(activeLineIndex);
     }
-  }, [activeLineIndex, scrollToActiveLine]);
+  }, [activeLineIndex, clearPauseTimer, scrollToActiveLine]);
 
-  useEffect(() => {
-    return () => {
-      if (pauseTimerRef.current) {
-        clearTimeout(pauseTimerRef.current);
-      }
-    };
-  }, []);
+  useEffect(() => clearPauseTimer, [clearPauseTimer]);
 
   useEffect(() => {
     if (!active || !currentTrack || isLocalTrack(currentTrack)) {
@@ -637,18 +633,12 @@ export function LyricsContent({
                   if (pickSyncLineMode) {
                     void syncLineToCurrentTime(currentTrack.id, index);
                     setPickSyncLineMode(false);
-                    if (pauseTimerRef.current) {
-                      clearTimeout(pauseTimerRef.current);
-                      pauseTimerRef.current = null;
-                    }
+                    clearPauseTimer();
                     setAutoScrollPaused(false);
                     return;
                   }
                   seekToLine(index);
-                  if (pauseTimerRef.current) {
-                    clearTimeout(pauseTimerRef.current);
-                    pauseTimerRef.current = null;
-                  }
+                  clearPauseTimer();
                   setAutoScrollPaused(false);
                 }}
                 className={`block w-full cursor-pointer rounded-xl px-3 py-2 text-left transition-all motion-reduce:transition-none hover:bg-[var(--fill-subtle)] ${
@@ -664,7 +654,7 @@ export function LyricsContent({
                       : "bg-[var(--fill-subtle)] font-bold text-[var(--label)]"
                     : isImmersive
                       ? "font-semibold text-[var(--label-2)] hover:text-white"
-                      : "font-semibold text-[var(--label-2)] opacity-75 hover:opacity-100"
+                      : "font-semibold text-[var(--label-2)] hover:text-[var(--label)]"
                 } ${
                   variant === "mobile"
                     ? isActive

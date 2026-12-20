@@ -197,4 +197,36 @@ describe("playerShortcuts", () => {
       })
     ).toBeNull();
   });
+
+  it("ignores desktop isNowPlayingOpen when isDesktopViewport is false", () => {
+    expect(
+      resolvePlayerEscapeAction({
+        isNowPlayingOpen: true,
+        isPlayerSheetOpen: true,
+        isLyricsOpen: true,
+        isQueueOpen: true,
+        isDesktopViewport: false,
+      })
+    ).toBe("close-player-sheet");
+
+    expect(
+      resolvePlayerEscapeAction({
+        isNowPlayingOpen: true,
+        isPlayerSheetOpen: false,
+        isLyricsOpen: true,
+        isQueueOpen: true,
+        isDesktopViewport: false,
+      })
+    ).toBe("close-lyrics");
+
+    expect(
+      resolvePlayerEscapeAction({
+        isNowPlayingOpen: true,
+        isPlayerSheetOpen: false,
+        isLyricsOpen: false,
+        isQueueOpen: false,
+        isDesktopViewport: false,
+      })
+    ).toBeNull();
+  });
 });

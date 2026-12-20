@@ -293,7 +293,7 @@ export function PlaylistDetailView({
         <button
           type="button"
           onClick={onBack}
-          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 text-[14px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[34px]"
+          className="apple-press inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 text-[14px] font-semibold text-[var(--accent-text)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[34px]"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           <span>Quay lại thư viện</span>
@@ -360,7 +360,7 @@ export function PlaylistDetailView({
                   <button
                     type="submit"
                     disabled={saving}
-                    className="min-h-[44px] rounded-xl px-4 text-[14px] font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-60 min-[900px]:min-h-[36px]"
+                    className="apple-press min-h-[44px] rounded-xl px-4 text-[14px] font-semibold text-white hover:opacity-95 disabled:opacity-60 min-[900px]:min-h-[36px]"
                     style={{ backgroundColor: "var(--accent-fill)" }}
                   >
                     {saving ? "Đang lưu..." : "Lưu thay đổi"}
@@ -369,7 +369,7 @@ export function PlaylistDetailView({
                     type="button"
                     onClick={() => setIsEditing(false)}
                     disabled={saving}
-                    className="min-h-[44px] rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-medium text-[var(--label)] transition-opacity hover:opacity-80 min-[900px]:min-h-[36px]"
+                    className="apple-press min-h-[44px] rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-medium text-[var(--label)] hover:opacity-80 min-[900px]:min-h-[36px]"
                   >
                     Hủy
                   </button>
@@ -401,7 +401,7 @@ export function PlaylistDetailView({
                     type="button"
                     onClick={handlePlayAll}
                     disabled={tracks.length === 0}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 text-[14px] font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50 min-[900px]:min-h-[38px]"
+                    className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 text-[14px] font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50 min-[900px]:min-h-[38px]"
                     style={{ backgroundColor: "var(--accent-fill)" }}
                   >
                     <Play className="h-4 w-4 fill-current" aria-hidden="true" />
@@ -412,7 +412,7 @@ export function PlaylistDetailView({
                     type="button"
                     onClick={handleShufflePlay}
                     disabled={tracks.length === 0}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-semibold text-[var(--label)] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50 min-[900px]:min-h-[38px]"
+                    className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-semibold text-[var(--label)] hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50 min-[900px]:min-h-[38px]"
                   >
                     <Shuffle className="h-4 w-4" aria-hidden="true" />
                     <span>Phát ngẫu nhiên</span>
@@ -423,7 +423,7 @@ export function PlaylistDetailView({
                       type="button"
                       onClick={() => void handleSavePlaylistOffline()}
                       disabled={tracks.length === 0 || downloadingPlaylist || allTracksSavedOffline}
-                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[14px] font-medium text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:min-h-[38px]"
+                      className="apple-press inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[14px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:min-h-[38px]"
                     >
                       {downloadingPlaylist ? (
                         <Disc3 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -448,7 +448,7 @@ export function PlaylistDetailView({
                   <button
                     type="button"
                     onClick={() => setShowAddTracks((prev) => !prev)}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[14px] font-medium text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[38px]"
+                    className="apple-press inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[14px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[38px]"
                   >
                     <Plus className="h-4 w-4" aria-hidden="true" />
                     <span>Thêm bài hát</span>
@@ -457,7 +457,7 @@ export function PlaylistDetailView({
                   <button
                     type="button"
                     onClick={openEditForm}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[14px] font-medium text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[38px]"
+                    className="apple-press inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[14px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[38px]"
                   >
                     <Pencil className="h-4 w-4" aria-hidden="true" />
                     <span>Chỉnh sửa</span>
@@ -466,7 +466,7 @@ export function PlaylistDetailView({
                   <button
                     type="button"
                     onClick={() => setConfirmingDelete(true)}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[14px] font-medium text-[var(--danger-text)] transition-colors hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[38px]"
+                    className="apple-press inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[14px] font-medium text-[var(--danger-text)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[38px]"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                     <span>Xóa playlist</span>
@@ -501,7 +501,7 @@ export function PlaylistDetailView({
                 type="button"
                 onClick={() => setConfirmingDelete(false)}
                 disabled={deleting}
-                className="min-h-[44px] rounded-xl bg-[var(--bg-cell)] px-4 text-[14px] font-semibold text-[var(--label)] transition-opacity hover:opacity-85 min-[900px]:min-h-[36px]"
+                className="apple-press min-h-[44px] rounded-xl bg-[var(--bg-cell)] px-4 text-[14px] font-semibold text-[var(--label)] hover:opacity-85 min-[900px]:min-h-[36px]"
               >
                 Hủy
               </button>
@@ -509,7 +509,7 @@ export function PlaylistDetailView({
                 type="button"
                 onClick={() => void handleConfirmDelete()}
                 disabled={deleting}
-                className="min-h-[44px] rounded-xl px-4 text-[14px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60 min-[900px]:min-h-[36px]"
+                className="apple-press min-h-[44px] rounded-xl px-4 text-[14px] font-semibold text-white hover:opacity-90 disabled:opacity-60 min-[900px]:min-h-[36px]"
                 style={{ backgroundColor: "var(--accent-fill)" }}
               >
                 {deleting ? "Đang xóa..." : "Xóa playlist"}
@@ -543,7 +543,7 @@ export function PlaylistDetailView({
             <button
               type="button"
               onClick={() => void loadPlaylistDetail(playlistId)}
-              className="min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
+              className="apple-press min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
             >
               Thử lại
             </button>
@@ -569,7 +569,7 @@ export function PlaylistDetailView({
             <button
               type="button"
               onClick={onGoToSearch}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-3.5 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85 min-[900px]:min-h-[34px]"
+              className="apple-press inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-3.5 text-[13px] font-semibold text-[var(--accent-text)] hover:opacity-85 min-[900px]:min-h-[34px]"
             >
               <Search className="h-4 w-4" aria-hidden="true" />
               <span>Tìm trên YouTube</span>
@@ -620,7 +620,7 @@ export function PlaylistDetailView({
                     type="button"
                     disabled={saving}
                     onClick={() => void handleAddTrack(track.id)}
-                    className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-[var(--fill-subtle)] px-3 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85 disabled:opacity-50 min-[900px]:min-h-[32px]"
+                    className="apple-press inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-xl bg-[var(--fill-subtle)] px-3 text-[13px] font-semibold text-[var(--accent-text)] hover:opacity-85 disabled:opacity-50 min-[900px]:min-h-[32px]"
                   >
                     <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Thêm</span>
@@ -660,7 +660,7 @@ export function PlaylistDetailView({
               <button
                 type="button"
                 onClick={() => setShowAddTracks(true)}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-semibold text-[var(--accent-text)] min-[900px]:min-h-[36px]"
+                className="apple-press inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-4 text-[14px] font-semibold text-[var(--accent-text)] hover:opacity-85 min-[900px]:min-h-[36px]"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
                 <span>Chọn từ thư viện</span>
@@ -668,7 +668,7 @@ export function PlaylistDetailView({
               <button
                 type="button"
                 onClick={onGoToSearch}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-4 text-[14px] font-medium text-[var(--label)] min-[900px]:min-h-[36px]"
+                className="apple-press inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-4 text-[14px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[36px]"
               >
                 <Search className="h-4 w-4" aria-hidden="true" />
                 <span>Tìm trên YouTube</span>
