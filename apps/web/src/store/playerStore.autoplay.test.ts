@@ -104,23 +104,27 @@ describe("playerStore Autoplay / Up Next seam", () => {
     expect(fake.data.get(AUTOPLAY_STORAGE_KEY)).toBe("true");
   });
 
-  it("fetches related tracks at the end of queue with repeatMode='off', appends unique suggestions, and plays next", async () => {
+  it("fetches related tracks at the end of queue with repeatMode='off', excludes queue + historyStack + recent, moves finished track to historyStack, and populates queue", async () => {
     const deferred = new Deferred<RelatedTracksResponse>();
     const fetchRelatedTracks = vi.fn(() => deferred.promise);
     setPlayerAutoplayClient({ fetchRelatedTracks });
 
-    usePlayerStore.getState().playNow(trackB, [trackA, trackB]);
+    usePlayerStore.getState().playNow(trackA, [trackA, trackB]);
+    usePlayerStore.getState().nextTrack();
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackB.id]);
+    expect(usePlayerStore.getState().historyStack.map((t) => t.id)).toEqual([trackA.id]);
+
     usePlayerStore.getState().handleTrackEnded();
 
     expect(fetchRelatedTracks).toHaveBeenCalledTimes(1);
     expect(fetchRelatedTracks).toHaveBeenCalledWith(trackB.id, {
-      exclude: [trackA.id, trackB.id],
+      exclude: [trackB.id, trackA.id],
       limit: 10,
     });
     expect(usePlayerStore.getState().isFetchingAutoplay).toBe(true);
     expect(usePlayerStore.getState().isPlaying).toBe(false);
 
-    // Duplicate trackA from response must be ignored defensively
+    // Duplicate trackA from historyStack must be ignored defensively
     deferred.resolve({
       seedTrackId: trackB.id,
       source: "youtube_radio",
@@ -130,8 +134,9 @@ describe("playerStore Autoplay / Up Next seam", () => {
 
     const state = usePlayerStore.getState();
     expect(state.isFetchingAutoplay).toBe(false);
-    expect(state.queue.map((t) => t.id)).toEqual([trackA.id, trackB.id, trackC.id, trackD.id]);
-    expect(state.queueIndex).toBe(2);
+    expect(state.queue.map((t) => t.id)).toEqual([trackC.id, trackD.id]);
+    expect(state.queueIndex).toBe(0);
+    expect(state.historyStack.map((t) => t.id)).toEqual([trackA.id, trackB.id]);
     expect(state.currentTrack?.id).toBe(trackC.id);
     expect(state.isPlaying).toBe(true);
   });
@@ -157,17 +162,17 @@ describe("playerStore Autoplay / Up Next seam", () => {
     expect(fetchRelatedTracks).not.toHaveBeenCalled();
     expect(usePlayerStore.getState().isPlaying).toBe(false);
 
-    // Repeat All
+    // Repeat All on single track replays without calling Autoplay
     usePlayerStore.getState().cycleRepeatMode();
     expect(usePlayerStore.getState().repeatMode).toBe("all");
     usePlayerStore.getState().handleTrackEnded();
     expect(fetchRelatedTracks).not.toHaveBeenCalled();
-    expect(usePlayerStore.getState().currentTrack?.id).toBe(trackA.id);
+    expect(usePlayerStore.getState().currentTrack?.id).toBe(trackB.id);
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackB.id]);
 
     // Repeat One
     usePlayerStore.getState().cycleRepeatMode();
     expect(usePlayerStore.getState().repeatMode).toBe("one");
-    usePlayerStore.getState().playQueueIndex(1);
     usePlayerStore.getState().handleTrackEnded();
     expect(fetchRelatedTracks).not.toHaveBeenCalled();
     expect(usePlayerStore.getState().currentTrack?.id).toBe(trackB.id);
