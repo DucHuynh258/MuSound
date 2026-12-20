@@ -3,6 +3,7 @@ import {
   type LyricsSource,
   type LyricsStatus,
   type TrackLyrics,
+  normalizeNonMusicSegments,
   parseLrc,
 } from "@musound/shared";
 import type { TrackLyricsRow } from "../db/schema.js";
@@ -351,6 +352,10 @@ export function toPublicTrackLyrics(row: TrackLyricsRow): TrackLyrics {
     lines: row.status === "synced" ? parseLrc(row.syncedLyrics) : [],
     source: row.source,
     fetchedAt: row.fetchedAt.toISOString(),
+    offsetSec: Math.round(row.offsetMs ?? 0) / 1000,
+    nonMusicSegments: normalizeNonMusicSegments(
+      Array.isArray(row.nonMusicSegments) ? row.nonMusicSegments : []
+    ),
   };
 }
 

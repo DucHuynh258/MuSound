@@ -35,6 +35,8 @@ const SYNCED_LYRICS_A: TrackLyrics = {
   ],
   source: "lrclib",
   fetchedAt: "2026-12-19T00:00:00.000Z",
+  offsetSec: 0,
+  nonMusicSegments: [],
 };
 
 describe("lyricsStore seam", () => {
@@ -146,5 +148,45 @@ describe("lyricsStore seam", () => {
     expect(useLyricsStore.getState().lyrics?.status).toBe("synced");
     expect(useLyricsStore.getState().activeLineIndex).toBe(1);
     expect(useLyricsStore.getState().searchResults).toEqual([]);
+  });
+
+  it("maps syncTime and seekToLine across nonMusicSegments and persists nudgeOffset and syncLineToCurrentTime", async () => {
+    const mvLyrics: TrackLyrics = {
+      ...SYNCED_LYRICS_A,
+      offsetSec: 1.5,
+      nonMusicSegments: [{ startSec: 0, endSec: 20 }],
+    };
+    const fetchTrackLyrics = vi.fn(async () => mvLyrics);
+    const updateTrackLyricsOffset = vi.fn(async (_trackId: string, input: { offsetSec: number }) => ({
+      ...mvLyrics,
+      offsetSec: input.offsetSec,
+    }));
+    setLyricsApiClient({ fetchTrackLyrics, updateTrackLyricsOffset });
+
+    usePlayerStore.getState().playTrack(TRACK_A);
+    await useLyricsStore.getState().loadLyrics(TRACK_A.id);
+
+    // video=34s, intro=20s => musicTime=14s, offset=1.5s => lyricTime=12.5s (line index 1)
+    useLyricsStore.getState().syncTime(34);
+    expect(useLyricsStore.getState().activeLineIndex).toBe(1);
+
+    // Seeking line 2 (25s): videoTime = 25 + 1.5 + 20 = 46.5s
+    useLyricsStore.getState().seekToLine(2);
+    expect(usePlayerStore.getState().seekRequest).toEqual({ time: 46.5, seq: 1 });
+
+    // Nudging offset by +0.5s => 2.0s persisted
+    usePlayerStore.getState().syncProgress(34, 278);
+    await useLyricsStore.getState().nudgeOffset(TRACK_A.id, 0.5);
+    expect(updateTrackLyricsOffset).toHaveBeenCalledWith(TRACK_A.id, { offsetSec: 2 });
+    expect(useLyricsStore.getState().lyrics?.offsetSec).toBe(2);
+    // With offset=2.0s at video=34s (musicTime=14s), lyricTime=12.0s => line index 0
+    expect(useLyricsStore.getState().activeLineIndex).toBe(0);
+
+    // One-tap sync line 2 (25s) at video=50s (musicTime=30s) => offset=+5s
+    usePlayerStore.getState().syncProgress(50, 278);
+    await useLyricsStore.getState().syncLineToCurrentTime(TRACK_A.id, 2);
+    expect(updateTrackLyricsOffset).toHaveBeenCalledWith(TRACK_A.id, { offsetSec: 5 });
+    expect(useLyricsStore.getState().lyrics?.offsetSec).toBe(5);
+    expect(useLyricsStore.getState().activeLineIndex).toBe(2);
   });
 });

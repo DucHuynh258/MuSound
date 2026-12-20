@@ -3,6 +3,7 @@ import {
   MAX_UPLOAD_SIZE_BYTES,
   STREAM_UNAVAILABLE,
   cacheTriggerResponseSchema,
+  computeNonMusicDurationSec,
   extractYouTubeVideoId,
   getAudioExtension,
   getDefaultMimeTypeForExtension,
@@ -12,6 +13,7 @@ import {
   selectTrackLyricsInputSchema,
   trackLyricsResponseSchema,
   trackResponseSchema,
+  updateTrackLyricsOffsetInputSchema,
   uploadTrackMetadataSchema,
 } from "@musound/shared";
 import { and, desc, eq, notInArray, or, sql } from "drizzle-orm";
@@ -31,6 +33,7 @@ import {
   toPublicTrackLyrics,
 } from "../services/lyrics.js";
 import { type MusicProvider, StreamUnavailableError } from "../services/music.js";
+import { type SponsorBlockProvider, createSponsorBlockProvider } from "../services/sponsorblock.js";
 import {
   DEFAULT_SIGNED_URL_EXPIRES_SEC,
   type StorageProvider,
@@ -244,12 +247,14 @@ export function createTracksRouter(
   storageProvider: StorageProvider,
   musicProvider: MusicProvider,
   cacheManager?: CacheManager,
-  lyricsProvider?: LyricsProvider
+  lyricsProvider?: LyricsProvider,
+  sponsorBlockProvider?: SponsorBlockProvider
 ): Router {
   const router = Router();
   const resolvedCacheManager =
     cacheManager ?? createCacheManager({ storageProvider, musicProvider });
   const resolvedLyricsProvider = lyricsProvider ?? createLyricsProvider();
+  const resolvedSponsorBlockProvider = sponsorBlockProvider ?? createSponsorBlockProvider();
 
   router.get("/", requireAuth, async (req, res) => {
     if (!db) {
@@ -795,12 +800,25 @@ export function createTracksRouter(
       }
     }
 
+    const nonMusicSegments =
+      track.sourceType === "youtube" && track.sourceId
+        ? await resolvedSponsorBlockProvider.getNonMusicSegments(track.sourceId)
+        : [];
+    const adjustedDurationSec =
+      nonMusicSegments.length > 0 && track.durationSec > 0
+        ? Math.round(track.durationSec - computeNonMusicDurationSec(nonMusicSegments, track.durationSec))
+        : track.durationSec;
+    const effectiveDurationSec =
+      nonMusicSegments.length > 0 && track.durationSec > 0 && adjustedDurationSec >= 30
+        ? adjustedDurationSec
+        : track.durationSec;
+
     let lookupResult;
     try {
       lookupResult = await resolvedLyricsProvider.lookup({
         title: track.title,
         artist: track.artist,
-        durationSec: track.durationSec,
+        durationSec: effectiveDurationSec,
       });
     } catch {
       res.status(503).json({
@@ -819,6 +837,8 @@ export function createTracksRouter(
         syncedLyrics: lookupResult.syncedLyrics,
         plainLyrics: lookupResult.plainLyrics,
         source: lookupResult.source,
+        offsetMs: 0,
+        nonMusicSegments,
         fetchedAt,
       })
       .onConflictDoUpdate({
@@ -828,6 +848,8 @@ export function createTracksRouter(
           syncedLyrics: lookupResult.syncedLyrics,
           plainLyrics: lookupResult.plainLyrics,
           source: lookupResult.source,
+          offsetMs: 0,
+          nonMusicSegments,
           fetchedAt,
         },
       })
@@ -842,6 +864,8 @@ export function createTracksRouter(
             syncedLyrics: lookupResult.syncedLyrics,
             plainLyrics: lookupResult.plainLyrics,
             source: lookupResult.source,
+            offsetMs: 0,
+            nonMusicSegments,
             fetchedAt,
           }
         ),
@@ -953,6 +977,18 @@ export function createTracksRouter(
       return;
     }
 
+    const [existingLyrics] = await db
+      .select({ nonMusicSegments: trackLyrics.nonMusicSegments })
+      .from(trackLyrics)
+      .where(eq(trackLyrics.trackId, track.id))
+      .limit(1);
+
+    const nonMusicSegments = existingLyrics
+      ? existingLyrics.nonMusicSegments
+      : track.sourceType === "youtube" && track.sourceId
+        ? await resolvedSponsorBlockProvider.getNonMusicSegments(track.sourceId)
+        : [];
+
     const fetchedAt = new Date();
     const [saved] = await db
       .insert(trackLyrics)
@@ -962,6 +998,8 @@ export function createTracksRouter(
         syncedLyrics,
         plainLyrics,
         source: "lrclib",
+        offsetMs: 0,
+        nonMusicSegments,
         fetchedAt,
       })
       .onConflictDoUpdate({
@@ -971,6 +1009,8 @@ export function createTracksRouter(
           syncedLyrics,
           plainLyrics,
           source: "lrclib",
+          offsetMs: 0,
+          nonMusicSegments,
           fetchedAt,
         },
       })
@@ -985,11 +1025,65 @@ export function createTracksRouter(
             syncedLyrics,
             plainLyrics,
             source: "lrclib",
+            offsetMs: 0,
+            nonMusicSegments,
             fetchedAt,
           }
         ),
       })
     );
+  });
+
+  router.patch("/:id/lyrics/offset", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const parsedId = trackIdParamSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      res.status(400).json({ error: "Mã bài hát không hợp lệ", code: "INVALID_TRACK_ID" });
+      return;
+    }
+
+    const parsedBody = updateTrackLyricsOffsetInputSchema.safeParse(req.body);
+    if (!parsedBody.success) {
+      res.status(400).json({ error: "Độ lệch thời gian lời bài hát không hợp lệ", code: "INVALID_OFFSET" });
+      return;
+    }
+
+    const [track] = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.id, parsedId.data))
+      .limit(1);
+
+    if (!track) {
+      res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
+      return;
+    }
+
+    if (track.sourceType === "upload" && track.uploadedBy !== req.user!.id) {
+      res.status(403).json({
+        error: "Bạn không có quyền truy cập bài hát này",
+        code: "FORBIDDEN",
+      });
+      return;
+    }
+
+    const offsetMs = Math.round(parsedBody.data.offsetSec * 1000);
+    const [updated] = await db
+      .update(trackLyrics)
+      .set({ offsetMs })
+      .where(eq(trackLyrics.trackId, track.id))
+      .returning();
+
+    if (!updated) {
+      res.status(404).json({ error: "Chưa có lời bài hát để căn chỉnh", code: "LYRICS_NOT_FOUND" });
+      return;
+    }
+
+    res.status(200).json(trackLyricsResponseSchema.parse({ lyrics: toPublicTrackLyrics(updated) }));
   });
 
   router.get("/:id", requireAuth, async (req, res) => {

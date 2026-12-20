@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import {
   type LyricsSearchCandidate,
+  type NonMusicSegment,
   lyricsSearchResponseSchema,
   trackLyricsResponseSchema,
 } from "@musound/shared";
@@ -26,6 +27,7 @@ import {
   stripUnicodeDecorations,
 } from "./services/lyrics.js";
 import type { DownloadedAudioResult, DirectStreamInfo, MusicProvider, MusicStreamResult } from "./services/music.js";
+import { HttpSponsorBlockProvider, type SponsorBlockProvider } from "./services/sponsorblock.js";
 import type { PutObjectInput, StorageProvider, StorageStreamResult, StoredObjectStat } from "./services/storage.js";
 
 describe("cleanLyricsQuery", () => {
@@ -667,6 +669,61 @@ class FakeLyricsProvider implements LyricsProvider {
   }
 }
 
+class FakeSponsorBlockProvider implements SponsorBlockProvider {
+  calls: string[] = [];
+  segmentsByVideoId = new Map<string, NonMusicSegment[]>();
+
+  async getNonMusicSegments(videoId: string): Promise<NonMusicSegment[]> {
+    this.calls.push(videoId);
+    return this.segmentsByVideoId.get(videoId) ?? [];
+  }
+}
+
+describe("HttpSponsorBlockProvider", () => {
+  it("extracts and normalizes music_offtopic segments, and fails open on 404, timeout, or invalid JSON", async () => {
+    const validFetch = vi.fn(async (input: string | URL | Request) => {
+      expect(String(input)).toContain("videoID=abc123");
+      expect(String(input)).toContain("music_offtopic");
+      return new Response(
+        JSON.stringify([
+          { category: "sponsor", segment: [5, 10] },
+          { category: "music_offtopic", segment: [0, 18.25] },
+          { category: "music_offtopic", segment: [15, 22] },
+          { category: "music_offtopic", segment: [210, 235.5] },
+          { category: "music_offtopic", segment: [50, 50] },
+        ]),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+    const provider = new HttpSponsorBlockProvider({ fetchFn: validFetch as typeof fetch });
+    expect(await provider.getNonMusicSegments("abc123")).toEqual([
+      { startSec: 0, endSec: 22 },
+      { startSec: 210, endSec: 235.5 },
+    ]);
+
+    const notFoundProvider = new HttpSponsorBlockProvider({
+      fetchFn: (async () => new Response("", { status: 404 })) as typeof fetch,
+    });
+    expect(await notFoundProvider.getNonMusicSegments("missing")).toEqual([]);
+
+    const badJsonProvider = new HttpSponsorBlockProvider({
+      fetchFn: (async () => new Response("not json", { status: 200 })) as typeof fetch,
+    });
+    expect(await badJsonProvider.getNonMusicSegments("badjson")).toEqual([]);
+
+    const timeoutProvider = new HttpSponsorBlockProvider({
+      timeoutMs: 15,
+      fetchFn: ((_url: string | URL | Request, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () => {
+            reject(Object.assign(new Error("aborted"), { name: "AbortError" }));
+          });
+        })) as typeof fetch,
+    });
+    expect(await timeoutProvider.getNonMusicSegments("slow")).toEqual([]);
+  });
+});
+
 describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
   const createdEmails: string[] = [];
   const createdTrackIds: string[] = [];
@@ -724,6 +781,7 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
       storageProvider: new InMemoryStorageProvider(),
       musicProvider: new FakeMusicProvider(),
       lyricsProvider,
+      sponsorBlockProvider: new FakeSponsorBlockProvider(),
     });
 
     const unauth = await request(app).get(`/api/tracks/${randomUUID()}/lyrics`);
@@ -753,6 +811,7 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
       storageProvider: new InMemoryStorageProvider(),
       musicProvider: new FakeMusicProvider(),
       lyricsProvider,
+      sponsorBlockProvider: new FakeSponsorBlockProvider(),
     });
     const { agent: alice } = await registerAgent(app, "cache-alice");
     const { agent: bob } = await registerAgent(app, "cache-bob");
@@ -825,6 +884,7 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
       storageProvider: new InMemoryStorageProvider(),
       musicProvider: new FakeMusicProvider(),
       lyricsProvider,
+      sponsorBlockProvider: new FakeSponsorBlockProvider(),
     });
     const { agent } = await registerAgent(app, "expiry");
     const track = await insertTrack({ title: `Expired-${randomUUID().slice(0, 6)}` });
@@ -859,6 +919,7 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
       storageProvider: new InMemoryStorageProvider(),
       musicProvider: new FakeMusicProvider(),
       lyricsProvider,
+      sponsorBlockProvider: new FakeSponsorBlockProvider(),
     });
     const { agent } = await registerAgent(app, "error");
     const track = await insertTrack({ title: `Timeout-${randomUUID().slice(0, 6)}` });
@@ -891,6 +952,7 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
       storageProvider: new InMemoryStorageProvider(),
       musicProvider: new FakeMusicProvider(),
       lyricsProvider,
+      sponsorBlockProvider: new FakeSponsorBlockProvider(),
     });
     const { agent } = await registerAgent(app, "cascade");
     const track = await insertTrack({ title: `Cascade-${randomUUID().slice(0, 6)}` });
@@ -931,6 +993,7 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
       storageProvider: new InMemoryStorageProvider(),
       musicProvider: new FakeMusicProvider(),
       lyricsProvider,
+      sponsorBlockProvider: new FakeSponsorBlockProvider(),
     });
     const { agent } = await registerAgent(app, "manual");
     const track = await insertTrack({ title: `Manual-${randomUUID().slice(0, 6)}` });
@@ -991,5 +1054,105 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
     expect(afterGet.status).toBe(200);
     expect(afterGet.body.lyrics.status).toBe("synced");
     expect(lyricsProvider.calls).toHaveLength(1);
+  });
+
+  it("subtracts SponsorBlock music_offtopic duration before lookup and persists segments", async () => {
+    const lyricsProvider = new FakeLyricsProvider();
+    const sponsorBlockProvider = new FakeSponsorBlockProvider();
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: new FakeMusicProvider(),
+      lyricsProvider,
+      sponsorBlockProvider,
+    });
+    const { agent } = await registerAgent(app, "sponsorblock");
+    const mvTrack = await insertTrack({
+      title: `MV-${randomUUID().slice(0, 6)}`,
+      durationSec: 260,
+    });
+
+    sponsorBlockProvider.segmentsByVideoId.set(mvTrack.sourceId!, [
+      { startSec: 0, endSec: 25 },
+      { startSec: 245, endSec: 260 },
+    ]);
+    lyricsProvider.results.set(mvTrack.title, {
+      status: "synced",
+      syncedLyrics: "[00:05.00]Câu mở đầu",
+      plainLyrics: "Câu mở đầu",
+      source: "lrclib",
+    });
+
+    const res = await agent.get(`/api/tracks/${mvTrack.id}/lyrics`);
+    expect(res.status).toBe(200);
+    expect(sponsorBlockProvider.calls).toEqual([mvTrack.sourceId]);
+    expect(lyricsProvider.calls).toEqual([
+      {
+        title: mvTrack.title,
+        artist: mvTrack.artist,
+        durationSec: 220,
+      },
+    ]);
+
+    const parsed = trackLyricsResponseSchema.parse(res.body).lyrics;
+    expect(parsed.offsetSec).toBe(0);
+    expect(parsed.nonMusicSegments).toEqual([
+      { startSec: 0, endSec: 25 },
+      { startSec: 245, endSec: 260 },
+    ]);
+  });
+
+  it("persists manual offset via PATCH /api/tracks/:id/lyrics/offset with validation and ownership checks", async () => {
+    const lyricsProvider = new FakeLyricsProvider();
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: new FakeMusicProvider(),
+      lyricsProvider,
+      sponsorBlockProvider: new FakeSponsorBlockProvider(),
+    });
+    const { agent: alice, userId: aliceId } = await registerAgent(app, "offset-alice");
+    const { agent: bob } = await registerAgent(app, "offset-bob");
+
+    const noLyricsTrack = await insertTrack({ title: `NoLyrics-${randomUUID().slice(0, 6)}` });
+    const missingLyricsRes = await alice
+      .patch(`/api/tracks/${noLyricsTrack.id}/lyrics/offset`)
+      .send({ offsetSec: 1.5 });
+    expect(missingLyricsRes.status).toBe(404);
+    expect(missingLyricsRes.body.code).toBe("LYRICS_NOT_FOUND");
+
+    const badOffsetRes = await alice
+      .patch(`/api/tracks/${noLyricsTrack.id}/lyrics/offset`)
+      .send({ offsetSec: 9999 });
+    expect(badOffsetRes.status).toBe(400);
+    expect(badOffsetRes.body.code).toBe("INVALID_OFFSET");
+
+    const uploadTrack = await insertTrack({
+      sourceType: "upload",
+      sourceId: null,
+      uploadedBy: aliceId,
+      storageKey: `uploads/${aliceId}/offset.mp3`,
+      cacheStatus: "cached",
+      title: `UploadOffset-${randomUUID().slice(0, 6)}`,
+    });
+    lyricsProvider.results.set(uploadTrack.title, {
+      status: "synced",
+      syncedLyrics: "[00:05.00]Câu đầu",
+      plainLyrics: "Câu đầu",
+      source: "lrclib",
+    });
+
+    await alice.get(`/api/tracks/${uploadTrack.id}/lyrics`);
+    expect(
+      (await bob.patch(`/api/tracks/${uploadTrack.id}/lyrics/offset`).send({ offsetSec: 2 })).status
+    ).toBe(403);
+
+    const patchRes = await alice
+      .patch(`/api/tracks/${uploadTrack.id}/lyrics/offset`)
+      .send({ offsetSec: 2.345 });
+    expect(patchRes.status).toBe(200);
+    const updated = trackLyricsResponseSchema.parse(patchRes.body).lyrics;
+    expect(updated.offsetSec).toBe(2.345);
+
+    const afterGet = await alice.get(`/api/tracks/${uploadTrack.id}/lyrics`);
+    expect(trackLyricsResponseSchema.parse(afterGet.body).lyrics.offsetSec).toBe(2.345);
   });
 });

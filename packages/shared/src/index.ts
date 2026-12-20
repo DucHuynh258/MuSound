@@ -440,6 +440,18 @@ export const healthResponseSchema = z.object({
 });
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 
+export const MAX_LYRICS_OFFSET_SEC = 600;
+
+export const nonMusicSegmentSchema = z
+  .object({
+    startSec: z.number().finite().nonnegative(),
+    endSec: z.number().finite().positive(),
+  })
+  .refine((seg) => seg.endSec > seg.startSec, {
+    message: "endSec must be greater than startSec",
+  });
+export type NonMusicSegment = z.infer<typeof nonMusicSegmentSchema>;
+
 export const lyricsStatusSchema = z.enum(["synced", "plain", "instrumental", "not_found"]);
 export type LyricsStatus = z.infer<typeof lyricsStatusSchema>;
 
@@ -460,8 +472,15 @@ export const trackLyricsSchema = z.object({
   lines: z.array(lyricLineSchema),
   source: lyricsSourceSchema,
   fetchedAt: z.string(),
+  offsetSec: z.number().finite().min(-MAX_LYRICS_OFFSET_SEC).max(MAX_LYRICS_OFFSET_SEC).default(0),
+  nonMusicSegments: z.array(nonMusicSegmentSchema).default([]),
 });
 export type TrackLyrics = z.infer<typeof trackLyricsSchema>;
+
+export const updateTrackLyricsOffsetInputSchema = z.object({
+  offsetSec: z.number().finite().min(-MAX_LYRICS_OFFSET_SEC).max(MAX_LYRICS_OFFSET_SEC),
+});
+export type UpdateTrackLyricsOffsetInput = z.infer<typeof updateTrackLyricsOffsetInputSchema>;
 
 export const trackLyricsResponseSchema = z.object({
   lyrics: trackLyricsSchema,
@@ -562,4 +581,154 @@ export function findActiveLyricIndex(
   }
 
   return active;
+}
+
+function roundToMillis(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+/**
+ * Filters, sorts, and merges overlapping or touching non-music video segments.
+ * Timestamps are rounded to millisecond precision.
+ */
+export function normalizeNonMusicSegments(
+  segments: readonly NonMusicSegment[]
+): NonMusicSegment[] {
+  const valid: NonMusicSegment[] = [];
+  for (const seg of segments) {
+    if (
+      !seg ||
+      !Number.isFinite(seg.startSec) ||
+      !Number.isFinite(seg.endSec) ||
+      seg.startSec < 0 ||
+      seg.endSec <= seg.startSec
+    ) {
+      continue;
+    }
+    const startSec = roundToMillis(seg.startSec);
+    const endSec = roundToMillis(seg.endSec);
+    if (endSec > startSec) {
+      valid.push({ startSec, endSec });
+    }
+  }
+
+  if (valid.length <= 1) {
+    return valid;
+  }
+
+  valid.sort((a, b) => a.startSec - b.startSec || a.endSec - b.endSec);
+  const merged: NonMusicSegment[] = [valid[0]!];
+  for (let i = 1; i < valid.length; i += 1) {
+    const current = valid[i]!;
+    const prev = merged[merged.length - 1]!;
+    if (current.startSec <= prev.endSec) {
+      prev.endSec = Math.max(prev.endSec, current.endSec);
+    } else {
+      merged.push(current);
+    }
+  }
+
+  return merged;
+}
+
+/**
+ * Sums total duration (in seconds) of normalized non-music segments,
+ * optionally clamped to [0, maxDurationSec].
+ */
+export function computeNonMusicDurationSec(
+  segments: readonly NonMusicSegment[],
+  maxDurationSec?: number
+): number {
+  const normalized = normalizeNonMusicSegments(segments);
+  const hasCap =
+    typeof maxDurationSec === "number" && Number.isFinite(maxDurationSec) && maxDurationSec > 0;
+
+  let total = 0;
+  for (const seg of normalized) {
+    const start = hasCap ? Math.min(seg.startSec, maxDurationSec!) : seg.startSec;
+    const end = hasCap ? Math.min(seg.endSec, maxDurationSec!) : seg.endSec;
+    if (end > start) {
+      total += end - start;
+    }
+  }
+
+  return roundToMillis(hasCap ? Math.min(total, maxDurationSec!) : total);
+}
+
+/**
+ * Maps a video playback timestamp (seconds) to its corresponding lyric timestamp
+ * by subtracting elapsed non-music segments and applying manual offsetSec.
+ * Positive offsetSec delays lyrics (e.g. extra intro); negative advances them.
+ */
+export function playbackTimeToLyricTime(
+  playbackSec: number,
+  segments: readonly NonMusicSegment[] = [],
+  offsetSec = 0
+): number {
+  if (!Number.isFinite(playbackSec)) {
+    return 0;
+  }
+  const safeOffset = Number.isFinite(offsetSec) ? offsetSec : 0;
+  const normalized = normalizeNonMusicSegments(segments);
+
+  let removedBefore = 0;
+  for (const seg of normalized) {
+    if (seg.endSec <= playbackSec) {
+      removedBefore += seg.endSec - seg.startSec;
+    } else if (seg.startSec < playbackSec) {
+      removedBefore += playbackSec - seg.startSec;
+    } else {
+      break;
+    }
+  }
+
+  return roundToMillis(playbackSec - removedBefore - safeOffset);
+}
+
+/**
+ * Maps a lyric timestamp (seconds) back to the video playback timestamp
+ * by applying manual offsetSec and skipping across non-music segments.
+ */
+export function lyricTimeToPlaybackTime(
+  lyricTimeSec: number,
+  segments: readonly NonMusicSegment[] = [],
+  offsetSec = 0
+): number {
+  if (!Number.isFinite(lyricTimeSec)) {
+    return 0;
+  }
+  const safeOffset = Number.isFinite(offsetSec) ? offsetSec : 0;
+  let videoTime = Math.max(0, lyricTimeSec + safeOffset);
+  const normalized = normalizeNonMusicSegments(segments);
+
+  for (const seg of normalized) {
+    if (seg.startSec <= videoTime) {
+      videoTime += seg.endSec - seg.startSec;
+    } else {
+      break;
+    }
+  }
+
+  return roundToMillis(videoTime);
+}
+
+/**
+ * Computes the manual offset (seconds) needed so that the given lyric line
+ * aligns with the current video playback position, clamped to [-MAX_LYRICS_OFFSET_SEC, MAX_LYRICS_OFFSET_SEC].
+ */
+export function computeSyncOffsetForLine(
+  playbackSec: number,
+  lineTimeSec: number,
+  segments: readonly NonMusicSegment[] = []
+): number {
+  const musicTime = playbackTimeToLyricTime(playbackSec, segments, 0);
+  const safeLineTime = Number.isFinite(lineTimeSec) ? lineTimeSec : 0;
+  const raw = roundToMillis(musicTime - safeLineTime);
+  if (raw > MAX_LYRICS_OFFSET_SEC) {
+    return MAX_LYRICS_OFFSET_SEC;
+  }
+  if (raw < -MAX_LYRICS_OFFSET_SEC) {
+    return -MAX_LYRICS_OFFSET_SEC;
+  }
+  return raw;
 }

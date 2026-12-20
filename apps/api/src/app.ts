@@ -12,6 +12,7 @@ import { createTracksRouter } from "./routes/tracks.js";
 import { type CacheManager, createCacheManager } from "./services/cacheManager.js";
 import { type LyricsProvider, createLyricsProvider } from "./services/lyrics.js";
 import { type MusicProvider, createMusicProvider } from "./services/music.js";
+import { type SponsorBlockProvider, createSponsorBlockProvider } from "./services/sponsorblock.js";
 import { type StorageProvider, createStorageProvider } from "./services/storage.js";
 
 export interface AppDependencies {
@@ -19,6 +20,7 @@ export interface AppDependencies {
   musicProvider?: MusicProvider;
   cacheManager?: CacheManager;
   lyricsProvider?: LyricsProvider;
+  sponsorBlockProvider?: SponsorBlockProvider;
   allowedOrigins?: string[];
 }
 
@@ -29,6 +31,7 @@ export function createApp(deps: AppDependencies = {}) {
   const cacheManager =
     deps.cacheManager ?? createCacheManager({ storageProvider, musicProvider });
   const lyricsProvider = deps.lyricsProvider ?? createLyricsProvider();
+  const sponsorBlockProvider = deps.sponsorBlockProvider ?? createSponsorBlockProvider();
   const allowedOrigins = new Set(
     (deps.allowedOrigins ?? resolveAllowedOrigins(env.WEB_ORIGIN)).map((origin) =>
       origin.trim().replace(/\/+$/, "")
@@ -70,7 +73,13 @@ export function createApp(deps: AppDependencies = {}) {
   app.use("/api/search", createSearchRouter(musicProvider));
   app.use(
     "/api/tracks",
-    createTracksRouter(storageProvider, musicProvider, cacheManager, lyricsProvider)
+    createTracksRouter(
+      storageProvider,
+      musicProvider,
+      cacheManager,
+      lyricsProvider,
+      sponsorBlockProvider
+    )
   );
   app.use("/api/playlists", createPlaylistsRouter(cacheManager, musicProvider));
   app.use("/api", createLibraryRouter(cacheManager));

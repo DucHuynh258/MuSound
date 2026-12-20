@@ -1,27 +1,51 @@
 "use client";
 
 import {
+  MAX_LYRICS_OFFSET_SEC,
   type LyricsSearchCandidate,
   type SelectTrackLyricsInput,
   type TrackLyrics,
+  type UpdateTrackLyricsOffsetInput,
+  computeSyncOffsetForLine,
   findActiveLyricIndex,
+  lyricTimeToPlaybackTime,
+  playbackTimeToLyricTime,
 } from "@musound/shared";
 import { create } from "zustand";
-import { ApiError, fetchTrackLyrics, searchTrackLyrics, selectTrackLyrics } from "../lib/api";
+import {
+  ApiError,
+  fetchTrackLyrics,
+  searchTrackLyrics,
+  selectTrackLyrics,
+  updateTrackLyricsOffset,
+} from "../lib/api";
 import { usePlayerStore } from "./playerStore";
 
 export interface LyricsApiClient {
   fetchTrackLyrics?: (trackId: string, options?: { refresh?: boolean }) => Promise<TrackLyrics>;
   searchTrackLyrics?: (trackId: string, query: string) => Promise<LyricsSearchCandidate[]>;
   selectTrackLyrics?: (trackId: string, input: SelectTrackLyricsInput) => Promise<TrackLyrics>;
+  updateTrackLyricsOffset?: (
+    trackId: string,
+    input: UpdateTrackLyricsOffsetInput
+  ) => Promise<TrackLyrics>;
 }
 
 let customClient: LyricsApiClient | null = null;
 let requestSeq = 0;
 let searchSeq = 0;
+let offsetSeq = 0;
 
 export function setLyricsApiClient(client: LyricsApiClient | null): void {
   customClient = client;
+}
+
+function clampOffsetSec(offsetSec: number): number {
+  const rounded = Math.round(offsetSec * 1000) / 1000;
+  if (!Number.isFinite(rounded)) {
+    return 0;
+  }
+  return Math.max(-MAX_LYRICS_OFFSET_SEC, Math.min(MAX_LYRICS_OFFSET_SEC, rounded));
 }
 
 interface LyricsState {
@@ -37,6 +61,9 @@ interface LyricsState {
   searchError: string | null;
   applyingSelection: boolean;
 
+  savingOffset: boolean;
+  offsetError: string | null;
+
   open: () => void;
   close: () => void;
   toggle: () => void;
@@ -45,6 +72,9 @@ interface LyricsState {
   searchManualLyrics: (trackId: string, query: string) => Promise<void>;
   applyManualLyrics: (trackId: string, candidate: LyricsSearchCandidate) => Promise<void>;
   clearManualSearch: () => void;
+  setOffset: (trackId: string, offsetSec: number) => Promise<void>;
+  nudgeOffset: (trackId: string, deltaSec: number) => Promise<void>;
+  syncLineToCurrentTime: (trackId: string, lineIndex: number) => Promise<void>;
   syncTime: (currentTimeSec: number) => void;
   seekToLine: (index: number) => void;
   reset: () => void;
@@ -64,7 +94,12 @@ function computeActiveIndex(lyrics: TrackLyrics | null, currentTimeSec: number):
   if (!lyrics || lyrics.status !== "synced") {
     return -1;
   }
-  return findActiveLyricIndex(lyrics.lines, currentTimeSec);
+  const lyricTime = playbackTimeToLyricTime(
+    currentTimeSec,
+    lyrics.nonMusicSegments ?? [],
+    lyrics.offsetSec ?? 0
+  );
+  return findActiveLyricIndex(lyrics.lines, lyricTime);
 }
 
 const initialState = {
@@ -78,6 +113,8 @@ const initialState = {
   searching: false,
   searchError: null as string | null,
   applyingSelection: false,
+  savingOffset: false,
+  offsetError: null as string | null,
 };
 
 export const useLyricsStore = create<LyricsState>((set, get) => ({
@@ -109,6 +146,8 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
       searching: false,
       searchError: null,
       applyingSelection: false,
+      savingOffset: false,
+      offsetError: null,
     });
 
     try {
@@ -194,6 +233,8 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
         applyingSelection: false,
         searchResults: [],
         searchError: null,
+        savingOffset: false,
+        offsetError: null,
       });
     } catch (error) {
       if (seq !== requestSeq) {
@@ -206,6 +247,78 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
   clearManualSearch: () => {
     ++searchSeq;
     set({ searchResults: [], searching: false, searchError: null });
+  },
+
+  setOffset: async (trackId, offsetSec) => {
+    const state = get();
+    if (!state.lyrics || state.trackId !== trackId) {
+      return;
+    }
+
+    const clamped = clampOffsetSec(offsetSec);
+    const updatedLocal: TrackLyrics = {
+      ...state.lyrics,
+      offsetSec: clamped,
+    };
+    const currentTime = usePlayerStore.getState().currentTime;
+    const seq = ++offsetSeq;
+
+    set({
+      lyrics: updatedLocal,
+      activeLineIndex: computeActiveIndex(updatedLocal, currentTime),
+      savingOffset: true,
+      offsetError: null,
+    });
+
+    try {
+      const updateFn = customClient?.updateTrackLyricsOffset ?? updateTrackLyricsOffset;
+      const saved = await updateFn(trackId, { offsetSec: clamped });
+      if (seq !== offsetSeq || get().trackId !== trackId) {
+        return;
+      }
+      const latestTime = usePlayerStore.getState().currentTime;
+      set({
+        lyrics: saved,
+        activeLineIndex: computeActiveIndex(saved, latestTime),
+        savingOffset: false,
+        offsetError: null,
+      });
+    } catch (error) {
+      if (seq !== offsetSeq || get().trackId !== trackId) {
+        return;
+      }
+      // Keep optimistic offset applied locally and never disrupt playback on persistence failures.
+      set({
+        savingOffset: false,
+        offsetError: toErrorMessage(error),
+      });
+    }
+  },
+
+  nudgeOffset: async (trackId, deltaSec) => {
+    const state = get();
+    if (!state.lyrics || state.trackId !== trackId) {
+      return;
+    }
+    await get().setOffset(trackId, (state.lyrics.offsetSec ?? 0) + deltaSec);
+  },
+
+  syncLineToCurrentTime: async (trackId, lineIndex) => {
+    const state = get();
+    if (!state.lyrics || state.trackId !== trackId || state.lyrics.status !== "synced") {
+      return;
+    }
+    const line = state.lyrics.lines[lineIndex];
+    if (!line) {
+      return;
+    }
+    const currentTime = usePlayerStore.getState().currentTime;
+    const nextOffset = computeSyncOffsetForLine(
+      currentTime,
+      line.timeSec,
+      state.lyrics.nonMusicSegments ?? []
+    );
+    await get().setOffset(trackId, nextOffset);
   },
 
   syncTime: (currentTimeSec) => {
@@ -226,12 +339,18 @@ export const useLyricsStore = create<LyricsState>((set, get) => ({
       return;
     }
     set({ activeLineIndex: index });
-    usePlayerStore.getState().seekTo(line.timeSec);
+    const targetPlaybackSec = lyricTimeToPlaybackTime(
+      line.timeSec,
+      lyrics.nonMusicSegments ?? [],
+      lyrics.offsetSec ?? 0
+    );
+    usePlayerStore.getState().seekTo(targetPlaybackSec);
   },
 
   reset: () => {
     ++requestSeq;
     ++searchSeq;
+    ++offsetSeq;
     set(initialState);
   },
 }));

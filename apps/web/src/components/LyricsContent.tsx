@@ -1,7 +1,18 @@
 "use client";
 
 import type { LyricsSearchCandidate } from "@musound/shared";
-import { AlertCircle, ArrowDown, Loader2, Music2, RefreshCw, Search, X } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowDown,
+  Crosshair,
+  Loader2,
+  Music2,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { isLocalTrack } from "../lib/localLibrary";
 import { useLyricsStore } from "../store/lyricsStore";
@@ -39,6 +50,12 @@ function formatDuration(sec: number): string {
   return `${mins}:${String(rem).padStart(2, "0")}`;
 }
 
+function formatOffsetSec(offsetSec: number): string {
+  const safe = Math.abs(offsetSec) < 0.0005 ? 0 : offsetSec;
+  const fixed = safe.toFixed(1);
+  return safe > 0 ? `+${fixed}s` : `${fixed}s`;
+}
+
 function getStatusBadgeLabel(status: LyricsSearchCandidate["status"]): string {
   if (status === "synced") return "Đồng bộ";
   if (status === "plain") return "Lời thường";
@@ -59,11 +76,16 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
   const searching = useLyricsStore((state) => state.searching);
   const searchError = useLyricsStore((state) => state.searchError);
   const applyingSelection = useLyricsStore((state) => state.applyingSelection);
+  const savingOffset = useLyricsStore((state) => state.savingOffset);
+  const offsetError = useLyricsStore((state) => state.offsetError);
 
   const loadLyrics = useLyricsStore((state) => state.loadLyrics);
   const searchManualLyrics = useLyricsStore((state) => state.searchManualLyrics);
   const applyManualLyrics = useLyricsStore((state) => state.applyManualLyrics);
   const clearManualSearch = useLyricsStore((state) => state.clearManualSearch);
+  const setOffset = useLyricsStore((state) => state.setOffset);
+  const nudgeOffset = useLyricsStore((state) => state.nudgeOffset);
+  const syncLineToCurrentTime = useLyricsStore((state) => state.syncLineToCurrentTime);
   const syncTime = useLyricsStore((state) => state.syncTime);
   const seekToLine = useLyricsStore((state) => state.seekToLine);
 
@@ -74,6 +96,8 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
   const [manualSearchOpen, setManualSearchOpen] = useState(false);
   const [manualQuery, setManualQuery] = useState("");
   const [hasSearchedManual, setHasSearchedManual] = useState(false);
+  const [syncPanelOpen, setSyncPanelOpen] = useState(false);
+  const [pickSyncLineMode, setPickSyncLineMode] = useState(false);
 
   const scrollToActiveLine = useCallback((index: number, behavior?: ScrollBehavior) => {
     const container = containerRef.current;
@@ -130,6 +154,8 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
     setManualSearchOpen(false);
     setHasSearchedManual(false);
     setManualQuery(currentTrack.title);
+    setSyncPanelOpen(false);
+    setPickSyncLineMode(false);
     lineRefs.current = [];
     void loadLyrics(currentTrack.id);
   }, [active, currentTrack?.id, currentTrack?.sourceType, loadLyrics]);
@@ -146,6 +172,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
       !active ||
       autoScrollPaused ||
       manualSearchOpen ||
+      pickSyncLineMode ||
       lyrics?.status !== "synced" ||
       trackId !== currentTrack?.id ||
       activeLineIndex < 0
@@ -160,6 +187,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
     currentTrack?.id,
     lyrics?.status,
     manualSearchOpen,
+    pickSyncLineMode,
     scrollToActiveLine,
     trackId,
   ]);
@@ -437,11 +465,121 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
     );
   }
 
+  const currentOffsetSec = lyrics.offsetSec ?? 0;
+  const hasNonMusicSegments = (lyrics.nonMusicSegments?.length ?? 0) > 0;
+  const touchBtnHeight = variant === "mobile" ? "min-h-[40px]" : "min-h-[32px]";
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <div className={`flex items-center justify-end ${variant === "mobile" ? "px-6 pt-3" : "px-4 pt-3"}`}>
-        {switchLyricsAction}
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 ${
+          variant === "mobile" ? "px-6 pt-3" : "px-4 pt-3"
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          {hasNonMusicSegments && (
+            <span className="inline-flex items-center rounded-full bg-[var(--accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)]">
+              Đã trừ intro/outro
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-expanded={syncPanelOpen}
+            onClick={() => {
+              setSyncPanelOpen((prev) => {
+                if (prev) {
+                  setPickSyncLineMode(false);
+                }
+                return !prev;
+              });
+            }}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors motion-reduce:transition-none ${
+              syncPanelOpen || Math.abs(currentOffsetSec) >= 0.0005
+                ? "bg-[var(--accent)]/15 text-[var(--accent-text)]"
+                : "bg-[var(--fill-subtle)] text-[var(--label-2)] hover:text-[var(--label)]"
+            }`}
+          >
+            <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+            <span>
+              {Math.abs(currentOffsetSec) >= 0.0005
+                ? `Căn chỉnh (${formatOffsetSec(currentOffsetSec)})`
+                : "Căn chỉnh"}
+            </span>
+          </button>
+          {switchLyricsAction}
+        </div>
       </div>
+
+      {syncPanelOpen && (
+        <div
+          className={`mt-2 space-y-2 ${variant === "mobile" ? "mx-6" : "mx-4"} rounded-2xl bg-[var(--fill-subtle)] p-2.5`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                aria-label="Lùi lời 0.5 giây"
+                onClick={() => void nudgeOffset(currentTrack.id, -0.5)}
+                className={`inline-flex ${touchBtnHeight} items-center rounded-xl bg-black/5 px-2.5 text-[12px] font-semibold text-[var(--label)] transition-opacity hover:opacity-80 dark:bg-white/10`}
+              >
+                -0.5s
+              </button>
+              <span
+                aria-live="polite"
+                className="min-w-[56px] text-center font-mono text-[12px] font-semibold tabular-nums text-[var(--label)]"
+              >
+                {formatOffsetSec(currentOffsetSec)}
+              </span>
+              <button
+                type="button"
+                aria-label="Tua lời tới 0.5 giây"
+                onClick={() => void nudgeOffset(currentTrack.id, 0.5)}
+                className={`inline-flex ${touchBtnHeight} items-center rounded-xl bg-black/5 px-2.5 text-[12px] font-semibold text-[var(--label)] transition-opacity hover:opacity-80 dark:bg-white/10`}
+              >
+                +0.5s
+              </button>
+              <button
+                type="button"
+                disabled={Math.abs(currentOffsetSec) < 0.0005}
+                onClick={() => void setOffset(currentTrack.id, 0)}
+                className={`inline-flex ${touchBtnHeight} items-center gap-1 rounded-xl bg-black/5 px-2.5 text-[12px] font-semibold text-[var(--label-2)] transition-opacity hover:text-[var(--label)] disabled:opacity-40 dark:bg-white/10`}
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Đặt lại</span>
+              </button>
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={pickSyncLineMode}
+              onClick={() => setPickSyncLineMode((prev) => !prev)}
+              className={`inline-flex ${touchBtnHeight} items-center gap-1.5 rounded-xl px-3 text-[12px] font-semibold transition-colors motion-reduce:transition-none ${
+                pickSyncLineMode
+                  ? "bg-[var(--accent)] text-white"
+                  : "bg-black/5 text-[var(--label)] hover:opacity-85 dark:bg-white/10"
+              }`}
+            >
+              <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chọn câu đang hát</span>
+            </button>
+          </div>
+
+          {pickSyncLineMode && (
+            <p className="text-[12px] font-medium text-[var(--accent-text)]">
+              Bấm vào câu ca sĩ đang hát để khớp ngay
+            </p>
+          )}
+          {savingOffset && (
+            <p className="text-[11px] text-[var(--label-2)]">Đang lưu độ lệch...</p>
+          )}
+          {offsetError && (
+            <p className="text-[11px] text-[var(--danger-text)]">{offsetError}</p>
+          )}
+        </div>
+      )}
+
       <div
         ref={containerRef}
         onWheel={pauseAutoScroll}
@@ -467,6 +605,16 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
                 type="button"
                 aria-current={isActive ? "true" : undefined}
                 onClick={() => {
+                  if (pickSyncLineMode) {
+                    void syncLineToCurrentTime(currentTrack.id, index);
+                    setPickSyncLineMode(false);
+                    if (pauseTimerRef.current) {
+                      clearTimeout(pauseTimerRef.current);
+                      pauseTimerRef.current = null;
+                    }
+                    setAutoScrollPaused(false);
+                    return;
+                  }
                   seekToLine(index);
                   if (pauseTimerRef.current) {
                     clearTimeout(pauseTimerRef.current);
@@ -476,6 +624,10 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
                 }}
                 className={`block w-full rounded-xl px-3 py-2 text-left transition-all motion-reduce:transition-none hover:bg-[var(--fill-subtle)] ${
                   variant === "mobile" ? "min-h-[44px]" : "min-h-[36px]"
+                } ${
+                  pickSyncLineMode
+                    ? "border border-dashed border-[var(--accent)]/40"
+                    : ""
                 } ${
                   isActive
                     ? "bg-[var(--fill-subtle)] font-bold text-[var(--label)]"

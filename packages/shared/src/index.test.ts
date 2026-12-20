@@ -5,11 +5,14 @@ import {
   DESKTOP_CLIENT_HEADER,
   DESKTOP_CLIENT_VALUE,
   MAX_IMPORT_PLAYLIST_TRACKS,
+  MAX_LYRICS_OFFSET_SEC,
   MAX_UPLOAD_SIZE_BYTES,
   STREAM_UNAVAILABLE,
   authResponseSchema,
   cacheTriggerResponseSchema,
   computeCacheThresholdSec,
+  computeNonMusicDurationSec,
+  computeSyncOffsetForLine,
   extractYouTubePlaylistId,
   extractYouTubeVideoId,
   findActiveLyricIndex,
@@ -18,9 +21,13 @@ import {
   importYouTubePlaylistResponseSchema,
   isAllowedAudioExtension,
   lyricLineSchema,
+  lyricTimeToPlaybackTime,
   lyricsSourceSchema,
   lyricsStatusSchema,
+  nonMusicSegmentSchema,
+  normalizeNonMusicSegments,
   parseLrc,
+  playbackTimeToLyricTime,
   registerInputSchema,
   relatedTracksResponseSchema,
   relatedTracksSourceSchema,
@@ -32,6 +39,7 @@ import {
   trackLyricsResponseSchema,
   trackLyricsSchema,
   trackResponseSchema,
+  updateTrackLyricsOffsetInputSchema,
   uploadTrackMetadataSchema,
   uploadTrackResponseSchema,
 } from "./index.js";
@@ -358,5 +366,84 @@ describe("lyrics schemas", () => {
         status: "unknown",
       })
     ).toThrow();
+
+    expect(synced.offsetSec).toBe(0);
+    expect(synced.nonMusicSegments).toEqual([]);
+    expect(nonMusicSegmentSchema.parse({ startSec: 0, endSec: 18.5 })).toEqual({
+      startSec: 0,
+      endSec: 18.5,
+    });
+    expect(() => nonMusicSegmentSchema.parse({ startSec: 10, endSec: 10 })).toThrow();
+    expect(updateTrackLyricsOffsetInputSchema.parse({ offsetSec: 2.5 })).toEqual({
+      offsetSec: 2.5,
+    });
+    expect(() =>
+      updateTrackLyricsOffsetInputSchema.parse({ offsetSec: MAX_LYRICS_OFFSET_SEC + 1 })
+    ).toThrow();
+  });
+});
+
+describe("non-music segments and lyrics offset time mapping", () => {
+  it("normalizes, sorts, filters, and merges overlapping or touching segments", () => {
+    const raw = [
+      { startSec: 120.1234, endSec: 140.5678 },
+      { startSec: 0, endSec: 15 },
+      { startSec: 15, endSec: 22.5 },
+      { startSec: 10, endSec: 18 },
+      { startSec: 50, endSec: 50 },
+      { startSec: -5, endSec: 10 },
+      { startSec: 200, endSec: 210 },
+    ];
+    expect(normalizeNonMusicSegments(raw)).toEqual([
+      { startSec: 0, endSec: 22.5 },
+      { startSec: 120.123, endSec: 140.568 },
+      { startSec: 200, endSec: 210 },
+    ]);
+    expect(computeNonMusicDurationSec(raw)).toBe(52.945);
+    expect(computeNonMusicDurationSec(raw, 205)).toBe(47.945);
+  });
+
+  it("maps playbackTime ↔ lyricTime across intro, mid-MV skit, outro, and freezes inside segments", () => {
+    const segments = [
+      { startSec: 0, endSec: 20 },
+      { startSec: 80, endSec: 110 },
+      { startSec: 240, endSec: 270 },
+    ];
+
+    // Inside intro: frozen at 0
+    expect(playbackTimeToLyricTime(0, segments, 0)).toBe(0);
+    expect(playbackTimeToLyricTime(12, segments, 0)).toBe(0);
+    // Just after intro ends
+    expect(playbackTimeToLyricTime(25, segments, 0)).toBe(5);
+    // Before mid-MV skit
+    expect(playbackTimeToLyricTime(75, segments, 0)).toBe(55);
+    // Inside mid-MV skit (80..110): frozen at 60
+    expect(playbackTimeToLyricTime(95, segments, 0)).toBe(60);
+    // After mid-MV skit (total removed = 50s)
+    expect(playbackTimeToLyricTime(120, segments, 0)).toBe(70);
+    // Inside outro (240..270): frozen at 190
+    expect(playbackTimeToLyricTime(255, segments, 0)).toBe(190);
+
+    // Reverse mapping round-trip
+    expect(lyricTimeToPlaybackTime(5, segments, 0)).toBe(25);
+    expect(lyricTimeToPlaybackTime(55, segments, 0)).toBe(75);
+    expect(lyricTimeToPlaybackTime(70, segments, 0)).toBe(120);
+
+    // Positive offset delays lyrics; negative offset advances lyrics
+    expect(playbackTimeToLyricTime(25, segments, 2.5)).toBe(2.5);
+    expect(lyricTimeToPlaybackTime(2.5, segments, 2.5)).toBe(25);
+    expect(playbackTimeToLyricTime(25, segments, -1.5)).toBe(6.5);
+    expect(lyricTimeToPlaybackTime(6.5, segments, -1.5)).toBe(25);
+  });
+
+  it("computes sync offset for a lyric line and clamps to [-MAX_LYRICS_OFFSET_SEC, MAX_LYRICS_OFFSET_SEC]", () => {
+    const introOnly = [{ startSec: 0, endSec: 20 }];
+    // At video 35s with 20s intro, musicTime = 15s; aligning line at 12.5s -> offset +2.5s
+    expect(computeSyncOffsetForLine(35, 12.5, introOnly)).toBe(2.5);
+    // Aligning line at 18s -> offset -3s
+    expect(computeSyncOffsetForLine(35, 18, introOnly)).toBe(-3);
+    // Clamping extremes
+    expect(computeSyncOffsetForLine(2000, 10)).toBe(MAX_LYRICS_OFFSET_SEC);
+    expect(computeSyncOffsetForLine(10, 2000)).toBe(-MAX_LYRICS_OFFSET_SEC);
   });
 });

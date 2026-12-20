@@ -31,6 +31,7 @@ import {
   type TrackLyricsResponse,
   type TrackResponse,
   type UpdatePlaylistInput,
+  type UpdateTrackLyricsOffsetInput,
   type UploadTrackResponse,
   type User,
 } from "@musound/shared";
@@ -263,6 +264,20 @@ export async function selectTrackLyrics(
     `/api/tracks/${encodeURIComponent(trackId)}/lyrics`,
     {
       method: "PUT",
+      body: JSON.stringify(input),
+    }
+  );
+  return res.lyrics;
+}
+
+export async function updateTrackLyricsOffset(
+  trackId: string,
+  input: UpdateTrackLyricsOffsetInput
+): Promise<TrackLyrics> {
+  const res = await apiFetch<TrackLyricsResponse>(
+    `/api/tracks/${encodeURIComponent(trackId)}/lyrics/offset`,
+    {
+      method: "PATCH",
       body: JSON.stringify(input),
     }
   );

@@ -1,5 +1,11 @@
-import type { CacheStatus, LyricsSource, LyricsStatus, TrackSourceType } from "@musound/shared";
-import { index, integer, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import type {
+  CacheStatus,
+  LyricsSource,
+  LyricsStatus,
+  NonMusicSegment,
+  TrackSourceType,
+} from "@musound/shared";
+import { index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -107,6 +113,8 @@ export const trackLyrics = pgTable("track_lyrics", {
   syncedLyrics: text("synced_lyrics"),
   plainLyrics: text("plain_lyrics"),
   source: text("source").$type<LyricsSource>().default("lrclib").notNull(),
+  offsetMs: integer("offset_ms").default(0).notNull(),
+  nonMusicSegments: jsonb("non_music_segments").$type<NonMusicSegment[]>().default([]).notNull(),
   fetchedAt: timestamp("fetched_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
