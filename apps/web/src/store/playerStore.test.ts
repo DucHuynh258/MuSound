@@ -106,22 +106,30 @@ describe("playerStore", () => {
     expect(usePlayerStore.getState().isPlaying).toBe(false);
   });
 
-  it("manages queue with playNow, enqueue, playNext, removeFromQueue, reorderQueue, and clearQueue", () => {
+  it("enforces Up Next invariants across playNow, playTrack, enqueue, playNext, removeFromQueue, reorderQueue, clearUpcoming, and clearQueue", () => {
     const store = usePlayerStore.getState();
 
-    // playNow with explicit queue sets queueIndex to the chosen track
-    store.playNow(trackB, [trackA, trackB]);
+    // playNow with explicit queue slices from the chosen track so queue[0] === currentTrack
+    store.playNow(trackB, [trackA, trackB, trackC]);
     expect(usePlayerStore.getState().currentTrack).toEqual(trackB);
-    expect(usePlayerStore.getState().queue).toEqual([trackA, trackB]);
-    expect(usePlayerStore.getState().queueIndex).toBe(1);
+    expect(usePlayerStore.getState().queue).toEqual([trackB, trackC]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().historyStack).toEqual([]);
     expect(usePlayerStore.getState().isPlaying).toBe(true);
 
-    // enqueue appends to the end without altering currentTrack
-    usePlayerStore.getState().enqueue(trackC);
-    expect(usePlayerStore.getState().queue).toEqual([trackA, trackB, trackC]);
-    expect(usePlayerStore.getState().queueIndex).toBe(1);
+    // playNow with a list that does not contain the track prepends it and pushes prior currentTrack to historyStack
+    usePlayerStore.getState().playNow(trackA, [trackC]);
+    expect(usePlayerStore.getState().currentTrack).toEqual(trackA);
+    expect(usePlayerStore.getState().queue).toEqual([trackA, trackC]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().historyStack).toEqual([trackB]);
 
-    // playNext inserts right after queueIndex
+    // enqueue appends to the end without altering currentTrack
+    usePlayerStore.getState().enqueue(trackB);
+    expect(usePlayerStore.getState().queue).toEqual([trackA, trackC, trackB]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+
+    // playNext inserts at index 1 when queue is non-empty
     usePlayerStore.getState().playNow(trackA);
     expect(usePlayerStore.getState().queue).toEqual([trackA]);
     expect(usePlayerStore.getState().queueIndex).toBe(0);
@@ -131,40 +139,127 @@ describe("playerStore", () => {
     expect(usePlayerStore.getState().queue).toEqual([trackA, trackB, trackC]);
     expect(usePlayerStore.getState().queueIndex).toBe(0);
 
-    // reorderQueue moves trackC before trackA and keeps queueIndex pointing to trackA
+    // reorderQueue locks index 0 (rejects moving from/to index 0)
     usePlayerStore.getState().reorderQueue(2, 0);
-    expect(usePlayerStore.getState().queue).toEqual([trackC, trackA, trackB]);
-    expect(usePlayerStore.getState().queueIndex).toBe(1);
+    expect(usePlayerStore.getState().queue).toEqual([trackA, trackB, trackC]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+
+    usePlayerStore.getState().reorderQueue(0, 1);
+    expect(usePlayerStore.getState().queue).toEqual([trackA, trackB, trackC]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+
+    // reorderQueue allows reordering upcoming tracks (index >= 1)
+    usePlayerStore.getState().reorderQueue(2, 1);
+    expect(usePlayerStore.getState().queue).toEqual([trackA, trackC, trackB]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
     expect(usePlayerStore.getState().currentTrack).toEqual(trackA);
 
-    // removeFromQueue before current index shifts queueIndex down
-    usePlayerStore.getState().removeFromQueue(0);
+    // removeFromQueue on upcoming index keeps currentTrack at index 0
+    usePlayerStore.getState().removeFromQueue(1);
     expect(usePlayerStore.getState().queue).toEqual([trackA, trackB]);
     expect(usePlayerStore.getState().queueIndex).toBe(0);
     expect(usePlayerStore.getState().currentTrack).toEqual(trackA);
 
-    // removeFromQueue on current index advances to the next track
+    // removeFromQueue on index 0 promotes the next track to index 0
     usePlayerStore.getState().removeFromQueue(0);
     expect(usePlayerStore.getState().queue).toEqual([trackB]);
     expect(usePlayerStore.getState().queueIndex).toBe(0);
     expect(usePlayerStore.getState().currentTrack).toEqual(trackB);
+
+    // clearUpcoming clears queue.slice(1) while preserving currentTrack playing
+    usePlayerStore.getState().enqueue(trackA);
+    usePlayerStore.getState().enqueue(trackC);
+    expect(usePlayerStore.getState().queue).toEqual([trackB, trackA, trackC]);
+    usePlayerStore.getState().clearUpcoming();
+    expect(usePlayerStore.getState().queue).toEqual([trackB]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().currentTrack).toEqual(trackB);
+    expect(usePlayerStore.getState().isPlaying).toBe(true);
+
+    // playTrack on a track already in upcoming promotes it without losing other unplayed tracks
+    usePlayerStore.getState().enqueue(trackA);
+    usePlayerStore.getState().enqueue(trackC);
+    usePlayerStore.getState().playTrack(trackC);
+    expect(usePlayerStore.getState().queue).toEqual([trackC, trackA]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().currentTrack).toEqual(trackC);
+    expect(usePlayerStore.getState().historyStack.at(-1)).toEqual(trackB);
 
     // clearQueue empties queue and stops playback
     usePlayerStore.getState().clearQueue();
     expect(usePlayerStore.getState().queue).toEqual([]);
     expect(usePlayerStore.getState().queueIndex).toBe(-1);
     expect(usePlayerStore.getState().currentTrack).toBeNull();
+    expect(usePlayerStore.getState().historyStack).toEqual([]);
     expect(usePlayerStore.getState().isPlaying).toBe(false);
   });
 
-  it("advances and rewinds with Repeat Off, All, and One, including >3s restart on prevTrack", () => {
+  it("preserves unplayed tracks #4 and #5 when jumping #3 -> #6 and restores #3 on prevTrack", () => {
+    const makeItem = (num: number): Track => ({
+      ...trackA,
+      id: `00000000-0000-4000-8000-00000000000${num}`,
+      title: `Bài #${num}`,
+    });
+    const t3 = makeItem(3);
+    const t4 = makeItem(4);
+    const t5 = makeItem(5);
+    const t6 = makeItem(6);
+    const t7 = makeItem(7);
+
+    usePlayerStore.getState().playNow(t3, [t3, t4, t5, t6, t7]);
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([
+      t3.id,
+      t4.id,
+      t5.id,
+      t6.id,
+      t7.id,
+    ]);
+
+    // Jump from #3 (index 0) directly to #6 (index 3)
+    usePlayerStore.getState().playQueueIndex(3);
+    let state = usePlayerStore.getState();
+    expect(state.currentTrack?.id).toBe(t6.id);
+    expect(state.queueIndex).toBe(0);
+    expect(state.queue.map((t) => t.id)).toEqual([t6.id, t4.id, t5.id, t7.id]);
+    expect(state.historyStack.map((t) => t.id)).toEqual([t3.id]);
+
+    // Ignoring invalid indices and index 0 keeps historyStack intact
+    usePlayerStore.getState().playQueueIndex(0);
+    usePlayerStore.getState().playQueueIndex(-1);
+    usePlayerStore.getState().playQueueIndex(99);
+    state = usePlayerStore.getState();
+    expect(state.currentTrack?.id).toBe(t6.id);
+    expect(state.historyStack.map((t) => t.id)).toEqual([t3.id]);
+
+    // prevTrack (> 3s) restarts #6 without popping historyStack
+    usePlayerStore.getState().syncProgress(4, t6.durationSec);
+    usePlayerStore.getState().prevTrack();
+    state = usePlayerStore.getState();
+    expect(state.currentTrack?.id).toBe(t6.id);
+    expect(state.currentTime).toBe(0);
+    expect(state.seekRequest?.time).toBe(0);
+    expect(state.historyStack.map((t) => t.id)).toEqual([t3.id]);
+
+    // prevTrack (<= 3s) pops #3 and moves #6 to top of Up Next (queue[1])
+    usePlayerStore.getState().syncProgress(3, t6.durationSec);
+    usePlayerStore.getState().prevTrack();
+    state = usePlayerStore.getState();
+    expect(state.currentTrack?.id).toBe(t3.id);
+    expect(state.queueIndex).toBe(0);
+    expect(state.queue.map((t) => t.id)).toEqual([t3.id, t6.id, t4.id, t5.id, t7.id]);
+    expect(state.historyStack).toEqual([]);
+  });
+
+  it("advances and rewinds with Repeat Off, All, and One using Up Next pruning and historyStack", () => {
     usePlayerStore.getState().playNow(trackA, [trackA, trackB, trackC]);
 
-    // Repeat Off: nextTrack advances linearly, stops at end
+    // Repeat Off: nextTrack removes trackA into historyStack
     expect(usePlayerStore.getState().repeatMode).toBe("off");
     usePlayerStore.getState().nextTrack();
     expect(usePlayerStore.getState().currentTrack).toEqual(trackB);
-    expect(usePlayerStore.getState().queueIndex).toBe(1);
+    expect(usePlayerStore.getState().queue).toEqual([trackB, trackC]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().historyStack).toEqual([trackA]);
 
     // prevTrack restarts current track when currentTime > 3s
     usePlayerStore.getState().syncProgress(12, 254);
@@ -172,64 +267,119 @@ describe("playerStore", () => {
     expect(usePlayerStore.getState().currentTrack).toEqual(trackB);
     expect(usePlayerStore.getState().currentTime).toBe(0);
     expect(usePlayerStore.getState().seekRequest?.time).toBe(0);
+    expect(usePlayerStore.getState().historyStack).toEqual([trackA]);
 
-    // prevTrack moves to previous track when currentTime <= 3s
+    // prevTrack pops trackA and pushes trackB to queue[1] when currentTime <= 3s
     usePlayerStore.getState().syncProgress(2, 254);
     usePlayerStore.getState().prevTrack();
     expect(usePlayerStore.getState().currentTrack).toEqual(trackA);
+    expect(usePlayerStore.getState().queue).toEqual([trackA, trackB, trackC]);
     expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().historyStack).toEqual([]);
 
-    // Move to end of queue and finish with Repeat Off -> stops playing
-    usePlayerStore.getState().playQueueIndex(2);
+    // Advance to end of queue (trackC) and finish with Repeat Off -> stops playing
+    usePlayerStore.getState().nextTrack();
+    usePlayerStore.getState().nextTrack();
+    expect(usePlayerStore.getState().queue).toEqual([trackC]);
     usePlayerStore.getState().handleTrackEnded();
     expect(usePlayerStore.getState().currentTrack).toEqual(trackC);
     expect(usePlayerStore.getState().isPlaying).toBe(false);
 
-    // Cycle Repeat Off -> All -> wraps around on nextTrack and prevTrack
+    // Cycle Repeat Off -> All on single-track queue -> seeks to 0 without duplicating
     usePlayerStore.getState().cycleRepeatMode();
     expect(usePlayerStore.getState().repeatMode).toBe("all");
+    usePlayerStore.getState().syncProgress(50, 230);
     usePlayerStore.getState().handleTrackEnded();
-    expect(usePlayerStore.getState().currentTrack).toEqual(trackA);
-    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().currentTrack).toEqual(trackC);
+    expect(usePlayerStore.getState().queue).toEqual([trackC]);
+    expect(usePlayerStore.getState().currentTime).toBe(0);
+    expect(usePlayerStore.getState().seekRequest?.time).toBe(0);
     expect(usePlayerStore.getState().isPlaying).toBe(true);
 
+    // Repeat All with multiple tracks cycles played track to tail of queue and records historyStack
+    usePlayerStore.getState().playNow(trackA, [trackA, trackB, trackC]);
+    usePlayerStore.getState().nextTrack();
+    expect(usePlayerStore.getState().currentTrack).toEqual(trackB);
+    expect(usePlayerStore.getState().queue).toEqual([trackB, trackC, trackA]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().historyStack.at(-1)).toEqual(trackA);
+
+    // Reset queue with empty historyStack -> prevTrack wraps last track to index 0 under Repeat All
+    usePlayerStore.getState().reset();
+    usePlayerStore.getState().cycleRepeatMode();
+    usePlayerStore.getState().playNow(trackA, [trackA, trackB, trackC]);
     usePlayerStore.getState().prevTrack();
     expect(usePlayerStore.getState().currentTrack).toEqual(trackC);
-    expect(usePlayerStore.getState().queueIndex).toBe(2);
+    expect(usePlayerStore.getState().queue).toEqual([trackC, trackA, trackB]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
 
-    // Cycle Repeat All -> One -> replays current track when ended, but manual nextTrack still advances
+    // Cycle Repeat All -> One -> replays current track when ended, manual nextTrack still advances
     usePlayerStore.getState().cycleRepeatMode();
     expect(usePlayerStore.getState().repeatMode).toBe("one");
-    usePlayerStore.getState().playQueueIndex(0);
-    usePlayerStore.getState().syncProgress(90, 245);
+    usePlayerStore.getState().syncProgress(90, 230);
     usePlayerStore.getState().handleTrackEnded();
-    expect(usePlayerStore.getState().currentTrack).toEqual(trackA);
+    expect(usePlayerStore.getState().currentTrack).toEqual(trackC);
     expect(usePlayerStore.getState().currentTime).toBe(0);
     expect(usePlayerStore.getState().seekRequest?.time).toBe(0);
     expect(usePlayerStore.getState().isPlaying).toBe(true);
 
     usePlayerStore.getState().nextTrack();
-    expect(usePlayerStore.getState().currentTrack).toEqual(trackB);
+    expect(usePlayerStore.getState().currentTrack).toEqual(trackA);
+    expect(usePlayerStore.getState().queue).toEqual([trackA, trackB]);
+    expect(usePlayerStore.getState().historyStack).toEqual([trackC]);
 
     // Cycle Repeat One -> Off
     usePlayerStore.getState().cycleRepeatMode();
     expect(usePlayerStore.getState().repeatMode).toBe("off");
   });
 
-  it("picks a different track when Shuffle is enabled", () => {
+  it("pulls from Up Next without losing unplayed tracks when Shuffle is enabled", () => {
     usePlayerStore.getState().playNow(trackA, [trackA, trackB, trackC]);
     usePlayerStore.getState().toggleShuffle();
     expect(usePlayerStore.getState().isShuffled).toBe(true);
 
-    // With 2 remaining candidates ([1, 2]), Math.random() = 0.9 picks index 2 (trackC)
+    // With upcoming [trackB, trackC], Math.random() = 0.9 picks index 2 (trackC)
     vi.spyOn(Math, "random").mockReturnValue(0.9);
     usePlayerStore.getState().nextTrack();
     expect(usePlayerStore.getState().currentTrack).toEqual(trackC);
-    expect(usePlayerStore.getState().queueIndex).toBe(2);
+    expect(usePlayerStore.getState().queue).toEqual([trackC, trackB]);
+    expect(usePlayerStore.getState().queueIndex).toBe(0);
+    expect(usePlayerStore.getState().historyStack).toEqual([trackA]);
     expect(usePlayerStore.getState().isPlaying).toBe(true);
+
+    // Shuffle + Repeat All appends played track to tail while keeping unplayed tracks intact
+    usePlayerStore.getState().cycleRepeatMode();
+    expect(usePlayerStore.getState().repeatMode).toBe("all");
+    vi.spyOn(Math, "random").mockReturnValue(0);
+    usePlayerStore.getState().nextTrack();
+    expect(usePlayerStore.getState().currentTrack).toEqual(trackB);
+    expect(usePlayerStore.getState().queue).toEqual([trackB, trackC]);
+    expect(usePlayerStore.getState().historyStack).toEqual([trackA, trackC]);
   });
 
-  it("clamps volume, toggles mute, and manages queue/player sheet visibility", () => {
+  it("caps historyStack at 50 entries and clears it on reset", () => {
+    const tracks55 = Array.from({ length: 55 }, (_, idx) => ({
+      ...trackA,
+      id: `00000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
+      title: `Track ${idx + 1}`,
+    }));
+
+    usePlayerStore.getState().playNow(tracks55[0]!, tracks55);
+    for (let i = 0; i < 54; i += 1) {
+      usePlayerStore.getState().nextTrack();
+    }
+
+    const state = usePlayerStore.getState();
+    expect(state.currentTrack?.id).toBe(tracks55[54]!.id);
+    expect(state.historyStack).toHaveLength(50);
+    expect(state.historyStack[0]?.id).toBe(tracks55[4]!.id);
+    expect(state.historyStack[49]?.id).toBe(tracks55[53]!.id);
+
+    usePlayerStore.getState().reset();
+    expect(usePlayerStore.getState().historyStack).toEqual([]);
+  });
+
+  it("clamps volume, toggles mute, and manages queue/player sheet/now playing visibility", () => {
     expect(usePlayerStore.getState().volume).toBe(1);
     expect(usePlayerStore.getState().isMuted).toBe(false);
 
@@ -251,8 +401,22 @@ describe("playerStore", () => {
 
     usePlayerStore.getState().toggleQueue();
     expect(usePlayerStore.getState().isQueueOpen).toBe(true);
-    usePlayerStore.getState().setQueueOpen(false);
+
+    // openNowPlaying automatically closes isQueueOpen
+    usePlayerStore.getState().openNowPlaying();
+    expect(usePlayerStore.getState().isNowPlayingOpen).toBe(true);
     expect(usePlayerStore.getState().isQueueOpen).toBe(false);
+
+    usePlayerStore.getState().closeNowPlaying();
+    expect(usePlayerStore.getState().isNowPlayingOpen).toBe(false);
+
+    usePlayerStore.getState().setQueueOpen(true);
+    usePlayerStore.getState().setNowPlayingOpen(true);
+    expect(usePlayerStore.getState().isNowPlayingOpen).toBe(true);
+    expect(usePlayerStore.getState().isQueueOpen).toBe(false);
+
+    usePlayerStore.getState().reset();
+    expect(usePlayerStore.getState().isNowPlayingOpen).toBe(false);
 
     usePlayerStore.getState().openPlayerSheet();
     expect(usePlayerStore.getState().isPlayerSheetOpen).toBe(true);

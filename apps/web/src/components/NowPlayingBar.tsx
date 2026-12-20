@@ -45,6 +45,7 @@ export function NowPlayingBar() {
   const sliderMax = effectiveDuration > 0 ? effectiveDuration : 1;
   const sliderValue = effectiveDuration > 0 ? Math.min(currentTime, effectiveDuration) : 0;
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
+  const upcomingCount = Math.max(0, queue.length - 1);
   const currentIsLocal = isLocalTrack(currentTrack);
 
   return (
@@ -217,8 +218,8 @@ export function NowPlayingBar() {
               }}
             >
               <ListMusic className="h-4 w-4 shrink-0" aria-hidden="true" />
-              {queue.length > 0 ? (
-                <span className="tabular-nums text-[11px] font-semibold">{queue.length}</span>
+              {upcomingCount > 0 ? (
+                <span className="tabular-nums text-[11px] font-semibold">{upcomingCount}</span>
               ) : null}
             </button>
           </div>
