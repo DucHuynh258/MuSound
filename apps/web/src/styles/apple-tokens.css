@@ -20,6 +20,15 @@
   --glass-bg: rgba(255, 255, 255, 0.72);
   --glass-border: rgba(60, 60, 67, 0.12);
   --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
+
+  --glass-clear-bg: rgba(20, 20, 24, 0.44);
+  --glass-clear-border: rgba(255, 255, 255, 0.16);
+  --glass-clear-shadow: 0 8px 32px rgba(0, 0, 0, 0.36);
+
+  --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-fast: 160ms;
+  --duration-normal: 260ms;
+  --duration-sheet: 340ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -54,9 +63,125 @@
   backdrop-filter: blur(24px) saturate(180%);
 }
 
+/* Dark-tinted Clear Liquid Glass — ONLY for floating controls over dark/media artwork */
+.apple-glass-clear {
+  background: var(--glass-clear-bg);
+  border: 1px solid var(--glass-clear-border);
+  box-shadow: var(--glass-clear-shadow);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+}
+
+.apple-press {
+  transition:
+    transform var(--duration-fast) var(--ease-apple),
+    background-color var(--duration-fast) var(--ease-apple),
+    color var(--duration-fast) var(--ease-apple),
+    opacity var(--duration-fast) var(--ease-apple),
+    border-color var(--duration-fast) var(--ease-apple);
+}
+
+.apple-press:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.apple-row {
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-apple),
+    transform var(--duration-fast) var(--ease-apple);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .apple-row:hover {
+    background-color: var(--fill-subtle);
+  }
+}
+
+.apple-row:active {
+  background-color: var(--fill-subtle);
+  transform: scale(0.992);
+}
+
+.apple-card-interactive {
+  cursor: pointer;
+  transition:
+    transform var(--duration-fast) var(--ease-apple),
+    background-color var(--duration-fast) var(--ease-apple),
+    box-shadow var(--duration-normal) var(--ease-apple);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .apple-card-interactive:hover {
+    transform: translateY(-2px);
+  }
+}
+
+.apple-card-interactive:active {
+  transform: scale(0.98);
+}
+
+.apple-transition-overlay {
+  transition-property: opacity, transform;
+  transition-duration: var(--duration-normal);
+  transition-timing-function: var(--ease-apple);
+}
+
+.apple-transition-sheet {
+  transition-property: opacity, transform;
+  transition-duration: var(--duration-sheet);
+  transition-timing-function: var(--ease-apple);
+}
+
+.apple-transition-fade {
+  transition-property: opacity;
+  transition-duration: var(--duration-normal);
+  transition-timing-function: var(--ease-apple);
+}
+
+.apple-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--duration-normal) var(--ease-apple),
+    opacity var(--duration-fast) var(--ease-apple);
+}
+
+.apple-collapse[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+@keyframes apple-eq-bounce {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.apple-eq-bar {
+  transform-origin: bottom center;
+  transform: scaleY(0.38);
+}
+
+.apple-eq-bar-playing {
+  animation: apple-eq-bounce 0.9s var(--ease-apple) infinite;
+  will-change: transform;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .apple-glass {
     background: var(--bg-cell);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .apple-glass-clear {
+    background: rgba(20, 20, 24, 0.96);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -68,6 +193,8 @@
     --label-2: rgba(44, 44, 48, 0.88);
     --glass-bg: #ffffff;
     --glass-border: rgba(60, 60, 67, 0.45);
+    --glass-clear-bg: rgba(16, 16, 20, 0.94);
+    --glass-clear-border: rgba(255, 255, 255, 0.52);
   }
 }
 
@@ -88,5 +215,21 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .apple-eq-bar-playing {
+    animation: none !important;
+  }
+
+  .apple-eq-bar-playing[data-bar="1"] {
+    transform: scaleY(0.5);
+  }
+
+  .apple-eq-bar-playing[data-bar="2"] {
+    transform: scaleY(0.9);
+  }
+
+  .apple-eq-bar-playing[data-bar="3"] {
+    transform: scaleY(0.66);
   }
 }

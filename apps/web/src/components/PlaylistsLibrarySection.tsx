@@ -2,6 +2,7 @@
 
 import { AlertCircle, ChevronRight, Disc3, Download, ListMusic, Plus, RefreshCw } from "lucide-react";
 import { useState } from "react";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
 import { ImportYouTubePlaylistDialog } from "./ImportYouTubePlaylistDialog";
@@ -18,6 +19,7 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
   const loadPlaylists = usePlaylistsStore((state) => state.loadPlaylists);
   const [showCreate, setShowCreate] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const createPresence = useAnimatedPresence(showCreate, { durationMs: 260 });
 
   return (
     <section
@@ -40,7 +42,7 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
             onClick={() => void loadPlaylists()}
             disabled={loadingList}
             aria-label="Làm mới danh sách playlist"
-            className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:opacity-50 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+            className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:opacity-50 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
           >
             <RefreshCw
               className={`h-4 w-4 ${loadingList ? "animate-spin" : ""}`}
@@ -51,7 +53,7 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
           <button
             type="button"
             onClick={() => setShowImport(true)}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-3.5 text-[14px] font-semibold text-[var(--label)] transition-opacity hover:opacity-85 min-[900px]:min-h-[34px] min-[900px]:text-[13px]"
+            className="apple-press flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-3.5 text-[14px] font-semibold text-[var(--label)] hover:opacity-85 min-[900px]:min-h-[34px] min-[900px]:text-[13px]"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
             <span>Nhập từ YouTube</span>
@@ -60,7 +62,7 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
           <button
             type="button"
             onClick={() => setShowCreate((prev) => !prev)}
-            className="flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-3.5 text-[14px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85 min-[900px]:min-h-[34px] min-[900px]:text-[13px]"
+            className="apple-press flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[var(--fill-subtle)] px-3.5 text-[14px] font-semibold text-[var(--accent-text)] hover:opacity-85 min-[900px]:min-h-[34px] min-[900px]:text-[13px]"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Tạo playlist</span>
@@ -68,15 +70,23 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
         </div>
       </div>
 
-      {showCreate ? (
-        <div className="border-b border-[var(--separator)] px-5 py-4">
-          <CreatePlaylistForm
-            onCreated={(created) => {
-              setShowCreate(false);
-              onSelectPlaylist(created.id);
-            }}
-            onCancel={() => setShowCreate(false)}
-          />
+      {createPresence.shouldRender ? (
+        <div
+          data-open={createPresence.isVisible ? "true" : "false"}
+          aria-hidden={!createPresence.isVisible || undefined}
+          className={`apple-collapse ${createPresence.isVisible ? "" : "pointer-events-none"}`}
+        >
+          <div className="min-h-0 overflow-hidden">
+            <div className="border-b border-[var(--separator)] px-5 py-4">
+              <CreatePlaylistForm
+                onCreated={(created) => {
+                  setShowCreate(false);
+                  onSelectPlaylist(created.id);
+                }}
+                onCancel={() => setShowCreate(false)}
+              />
+            </div>
+          </div>
         </div>
       ) : null}
 
@@ -118,11 +128,11 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
           <p className="mt-1 text-[14px] text-[var(--label-2)]">
             Tạo playlist đầu tiên để gom những bài hát yêu thích và phát liền mạch.
           </p>
-          {!showCreate ? (
+          {!showCreate && !createPresence.shouldRender ? (
             <button
               type="button"
               onClick={() => setShowCreate(true)}
-              className="mt-4 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-4 text-[14px] font-semibold text-white transition-opacity hover:opacity-95 min-[900px]:min-h-[36px]"
+              className="apple-press mt-4 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-4 text-[14px] font-semibold text-white hover:opacity-95 min-[900px]:min-h-[36px]"
               style={{ backgroundColor: "var(--accent-fill)" }}
             >
               <Plus className="h-4 w-4" aria-hidden="true" />
@@ -137,7 +147,7 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
               <button
                 type="button"
                 onClick={() => onSelectPlaylist(playlist.id)}
-                className="flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--fill-subtle)] sm:px-5"
+                className="apple-row flex min-h-[60px] w-full items-center justify-between gap-3 px-4 py-3 text-left sm:px-5"
               >
                 <div className="flex min-w-0 flex-1 items-center gap-3">
                   <PlaylistArtwork

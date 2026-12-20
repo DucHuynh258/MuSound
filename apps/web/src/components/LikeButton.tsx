@@ -3,6 +3,7 @@
 import { Heart } from "lucide-react";
 import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
 import { useLibraryStore } from "../store/libraryStore";
+import { useToastStore } from "../store/toastStore";
 
 interface LikeButtonProps {
   track: PlayableTrack | null;
@@ -11,11 +12,11 @@ interface LikeButtonProps {
 }
 
 const VARIANT_CLASSES: Record<NonNullable<LikeButtonProps["variant"]>, string> = {
-  row: "flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]",
+  row: "apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]",
   "desktop-bar":
-    "flex h-8 w-8 min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40",
+    "apple-press flex h-8 w-8 min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-full hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40",
   "mobile-sheet":
-    "flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40",
+    "apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40",
 };
 
 export function LikeButton({ track, variant = "row", className = "" }: LikeButtonProps) {
@@ -42,10 +43,24 @@ export function LikeButton({ track, variant = "row", className = "" }: LikeButto
     <button
       type="button"
       disabled={!track || isPending}
-      onClick={() => {
-        if (track) {
-          void toggleLike(track);
+      onClick={(event) => {
+        event.stopPropagation();
+        if (!track) {
+          return;
         }
+        const nextLiked = !isLiked;
+        useToastStore
+          .getState()
+          .showToast(
+            nextLiked ? "Đã thêm vào Yêu thích" : "Đã xóa khỏi Yêu thích",
+            nextLiked ? { tone: "success" } : undefined
+          );
+        void toggleLike(track).then(() => {
+          const afterState = useLibraryStore.getState();
+          if (afterState.likesError && afterState.likedIds.has(track.id) !== nextLiked) {
+            useToastStore.getState().showToast("Không thể cập nhật Yêu thích", { tone: "error" });
+          }
+        });
       }}
       aria-label={label}
       aria-pressed={isLiked}
