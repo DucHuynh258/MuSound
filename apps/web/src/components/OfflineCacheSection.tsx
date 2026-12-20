@@ -17,6 +17,8 @@ import { formatDuration, formatFileSize } from "../lib/format";
 import { type OfflineTrackRecord, toOfflineTrack } from "../lib/offlineCache";
 import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
+import { useToastStore } from "../store/toastStore";
+import { PlayingEqualizer } from "./PlayingEqualizer";
 import { TrackArtwork } from "./TrackArtwork";
 
 export function OfflineCacheSection() {
@@ -301,44 +303,51 @@ export function OfflineCacheSection() {
             return (
               <li
                 key={record.trackId}
-                className="flex items-center justify-between gap-2 px-4 py-3 transition-colors hover:bg-[var(--fill-subtle)] sm:px-5"
+                onClick={() => handleTrackAction(record)}
+                className="apple-row group flex items-center justify-between gap-2 px-4 py-3 sm:px-5"
               >
-                <div className="flex min-w-0 flex-1 items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => handleTrackAction(record)}
-                    aria-label={isRowPlaying ? `Tạm dừng ${record.title}` : `Phát ${record.title}`}
-                    className={`relative flex h-10 w-10 min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-xl transition-opacity hover:opacity-90 ${
-                      record.thumbnailUrl
-                        ? "overflow-hidden"
-                        : "border border-[var(--separator)] bg-[var(--bg-grouped)] text-[var(--label)]"
-                    }`}
-                  >
-                    {record.thumbnailUrl ? (
-                      <>
-                        <TrackArtwork
-                          track={track}
-                          isPlaying={isRowPlaying}
-                          sizeClass="h-10 w-10"
-                          roundedClass="rounded-xl"
-                        />
-                        <span className="absolute inset-0 flex items-center justify-center rounded-xl bg-black/50 text-white">
-                          {isRowPlaying ? (
-                            <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
-                          ) : (
-                            <Play className="h-4 w-4 translate-x-[0.5px] fill-current" aria-hidden="true" />
-                          )}
-                        </span>
-                      </>
-                    ) : isRowPlaying ? (
-                      <Pause
-                        className="h-4 w-4 fill-current text-[var(--accent-text)]"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Play className="h-4 w-4 translate-x-[0.5px] fill-current" aria-hidden="true" />
-                    )}
-                  </button>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  aria-label={isRowPlaying ? `Tạm dừng ${record.title}` : `Phát ${record.title}`}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      handleTrackAction(record);
+                    }
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-3 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)]"
+                >
+                  <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-xl border border-[var(--separator)]">
+                    <TrackArtwork
+                      track={track}
+                      isPlaying={isRowPlaying}
+                      sizeClass="h-10 w-10"
+                      iconSizeClass="h-4 w-4"
+                      roundedClass="rounded-xl"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className={`apple-transition-fade absolute inset-0 flex items-center justify-center bg-black/50 text-white ${
+                        isCurrent
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                      }`}
+                    >
+                      {isRowPlaying ? (
+                        <>
+                          <PlayingEqualizer
+                            isPlaying
+                            theme="immersive"
+                            className="group-hover:hidden group-focus-within:hidden"
+                          />
+                          <Pause className="hidden h-4 w-4 fill-current group-hover:block group-focus-within:block" />
+                        </>
+                      ) : (
+                        <Play className="h-4 w-4 translate-x-[0.5px] fill-current" />
+                      )}
+                    </span>
+                  </div>
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
@@ -349,9 +358,12 @@ export function OfflineCacheSection() {
                         {record.title}
                       </p>
                       {isCurrent ? (
-                        <span className="shrink-0 rounded-md bg-[var(--fill-subtle)] px-1.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]">
-                          {isRowPlaying ? "Đang phát" : "Tạm dừng"}
-                        </span>
+                        <>
+                          <PlayingEqualizer isPlaying={isRowPlaying} className="shrink-0" />
+                          <span className="sr-only">
+                            {isRowPlaying ? "Đang phát" : "Tạm dừng"}
+                          </span>
+                        </>
                       ) : null}
                     </div>
                     <p className="truncate text-[13px] text-[var(--label-2)]">
@@ -362,16 +374,21 @@ export function OfflineCacheSection() {
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1">
+                <div
+                  className="flex shrink-0 items-center gap-1"
+                  onClick={(event) => event.stopPropagation()}
+                >
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={(event) => {
+                      event.stopPropagation();
                       playNext(track);
+                      useToastStore.getState().showToast("Đã thêm vào phát tiếp theo");
                       flashQueuedFeedback(record.trackId, "next");
                     }}
                     title="Phát tiếp theo"
                     aria-label={`Phát tiếp theo ${record.title}`}
-                    className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
+                    className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                     style={{ color: nextAdded ? "var(--accent-text)" : undefined }}
                   >
                     {nextAdded ? (
@@ -383,13 +400,15 @@ export function OfflineCacheSection() {
 
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={(event) => {
+                      event.stopPropagation();
                       enqueue(track);
+                      useToastStore.getState().showToast("Đã thêm vào hàng đợi");
                       flashQueuedFeedback(record.trackId, "end");
                     }}
                     title="Thêm vào hàng đợi"
                     aria-label={`Thêm ${record.title} vào hàng đợi`}
-                    className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
+                    className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                     style={{ color: endAdded ? "var(--accent-text)" : undefined }}
                   >
                     {endAdded ? (
@@ -401,10 +420,13 @@ export function OfflineCacheSection() {
 
                   <button
                     type="button"
-                    onClick={() => void deleteOfflineTrack(record.trackId)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void deleteOfflineTrack(record.trackId);
+                    }}
                     title="Xóa khỏi bộ nhớ đệm offline"
                     aria-label={`Xóa ${record.title} khỏi danh sách offline`}
-                    className="flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)]"
+                    className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)] min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                   >
                     <Trash2 className="h-4 w-4" aria-hidden="true" />
                   </button>
