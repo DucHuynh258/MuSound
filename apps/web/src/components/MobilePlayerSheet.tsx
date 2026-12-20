@@ -3,7 +3,6 @@
 import { AlertCircle, ChevronDown, Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { type CSSProperties, useState } from "react";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
-import { formatDuration } from "../lib/format";
 import { usePlayerStore } from "../store/playerStore";
 import { LikeButton } from "./LikeButton";
 import { LyricsContent } from "./LyricsContent";
@@ -15,6 +14,8 @@ import {
 } from "./PlayerControlPrimitives";
 import { QueueListContent } from "./QueueListContent";
 import { TrackArtwork } from "./TrackArtwork";
+import { VolumeSlider } from "./VolumeSlider";
+import { WaveformScrubber } from "./WaveformScrubber";
 
 type SheetTab = "now-playing" | "lyrics" | "queue";
 
@@ -46,8 +47,6 @@ export function MobilePlayerSheet() {
   const ambientTint = useTrackAmbientTint(currentTrack, "glow");
 
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
-  const sliderMax = effectiveDuration > 0 ? effectiveDuration : 1;
-  const sliderValue = effectiveDuration > 0 ? Math.min(currentTime, effectiveDuration) : 0;
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const displayVolumePercent = Math.round((isMuted ? 0 : volume) * 100);
 
@@ -208,25 +207,17 @@ export function MobilePlayerSheet() {
             ) : null}
 
             {/* Scrubber */}
-            <div className="space-y-1">
-              <div className="flex min-h-[44px] items-center">
-                <input
-                  type="range"
-                  min={0}
-                  max={sliderMax}
-                  step={0.5}
-                  value={sliderValue}
-                  disabled={!currentTrack || effectiveDuration <= 0}
-                  onChange={(event) => seekTo(Number(event.target.value))}
-                  aria-label="Tua thời gian phát"
-                  className="h-2 w-full cursor-pointer accent-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-40"
-                />
-              </div>
-              <div className="flex items-center justify-between text-[12px] tabular-nums text-[var(--label-2)]">
-                <span>{formatDuration(currentTime)}</span>
-                <span>{formatDuration(effectiveDuration)}</span>
-              </div>
-            </div>
+            <WaveformScrubber
+              trackId={currentTrack?.id}
+              currentTime={currentTime}
+              duration={effectiveDuration}
+              onSeek={seekTo}
+              disabled={!currentTrack || effectiveDuration <= 0}
+              theme="adaptive"
+              timeLayout="stacked"
+              size="comfortable"
+              barCount={44}
+            />
 
             {/* Playback controls */}
             <div className="flex items-center justify-between gap-2">
@@ -286,18 +277,13 @@ export function MobilePlayerSheet() {
                 onClick={toggleMute}
                 sizeClass="h-11 w-11 min-h-[44px] min-w-[44px]"
               />
-              <div className="flex min-h-[44px] flex-1 items-center">
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.01}
-                  value={isMuted ? 0 : volume}
-                  onChange={(event) => setVolume(Number(event.target.value))}
-                  aria-label="Âm lượng"
-                  className="h-2 w-full cursor-pointer accent-[var(--accent)]"
-                />
-              </div>
+              <VolumeSlider
+                value={isMuted ? 0 : volume}
+                onChange={setVolume}
+                theme="adaptive"
+                size="comfortable"
+                className="flex-1"
+              />
               <span className="w-10 text-right text-[12px] tabular-nums text-[var(--label-2)]">
                 {displayVolumePercent}%
               </span>
