@@ -1,6 +1,15 @@
 "use client";
 
-import { AlertCircle, ListMusic, Pause, Play, Quote, SkipBack, SkipForward } from "lucide-react";
+import {
+  AlertCircle,
+  ListMusic,
+  Maximize2,
+  Pause,
+  Play,
+  Quote,
+  SkipBack,
+  SkipForward,
+} from "lucide-react";
 import { isLocalTrack } from "../lib/localLibrary";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
@@ -39,6 +48,7 @@ export function NowPlayingBar() {
   const toggleMute = usePlayerStore((state) => state.toggleMute);
   const toggleQueue = usePlayerStore((state) => state.toggleQueue);
   const setQueueOpen = usePlayerStore((state) => state.setQueueOpen);
+  const openNowPlaying = usePlayerStore((state) => state.openNowPlaying);
   const toggleLyrics = useLyricsStore((state) => state.toggle);
   const setLyricsOpen = useLyricsStore((state) => state.setOpen);
 
@@ -56,7 +66,32 @@ export function NowPlayingBar() {
         <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-4">
           {/* Track identity */}
           <div className="flex min-w-0 items-center gap-3">
-            <TrackArtwork track={currentTrack} isPlaying={isPlaying} />
+            <button
+              type="button"
+              disabled={!currentTrack}
+              onClick={() => {
+                if (!currentTrack) {
+                  return;
+                }
+                setLyricsOpen(false);
+                openNowPlaying();
+              }}
+              aria-label="Mở trình phát toàn màn hình"
+              title="Mở trình phát toàn màn hình"
+              className="group apple-press relative shrink-0 cursor-pointer overflow-hidden rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              <div className="transition-transform duration-200 ease-[var(--ease-apple)] group-hover:scale-105 group-focus-visible:scale-105 motion-reduce:transition-none">
+                <TrackArtwork track={currentTrack} isPlaying={isPlaying} />
+              </div>
+              {currentTrack ? (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-black/45 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </span>
+              ) : null}
+            </button>
             <div className="min-w-0 flex-1">
               <p className="truncate text-[14px] font-semibold text-[var(--label)]">
                 {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}

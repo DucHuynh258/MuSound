@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import {
   handlePlayerShortcutKeyDown,
+  resolvePlayerEscapeAction,
   type ShortcutTargetLike,
 } from "../lib/playerShortcuts";
 import { useLyricsStore } from "../store/lyricsStore";
@@ -63,11 +64,19 @@ export function usePlayerShortcuts(options?: UsePlayerShortcutsOptions) {
             }
           },
           onEscape: () => {
-            if (state.isPlayerSheetOpen) {
+            const action = resolvePlayerEscapeAction({
+              isNowPlayingOpen: state.isNowPlayingOpen,
+              isPlayerSheetOpen: state.isPlayerSheetOpen,
+              isLyricsOpen: useLyricsStore.getState().isOpen,
+              isQueueOpen: state.isQueueOpen,
+            });
+            if (action === "close-now-playing") {
+              state.closeNowPlaying();
+            } else if (action === "close-player-sheet") {
               state.closePlayerSheet();
-            } else if (useLyricsStore.getState().isOpen) {
+            } else if (action === "close-lyrics") {
               useLyricsStore.getState().setOpen(false);
-            } else if (state.isQueueOpen) {
+            } else if (action === "close-queue") {
               state.setQueueOpen(false);
             }
           },

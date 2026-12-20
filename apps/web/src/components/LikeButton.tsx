@@ -8,18 +8,24 @@ import { useToastStore } from "../store/toastStore";
 interface LikeButtonProps {
   track: PlayableTrack | null;
   variant?: "row" | "desktop-bar" | "mobile-sheet";
+  theme?: "adaptive" | "immersive";
   className?: string;
 }
 
 const VARIANT_CLASSES: Record<NonNullable<LikeButtonProps["variant"]>, string> = {
-  row: "apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]",
+  row: "apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-40 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]",
   "desktop-bar":
-    "apple-press flex h-8 w-8 min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-full hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40",
+    "apple-press flex h-8 w-8 min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-40",
   "mobile-sheet":
-    "apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40",
+    "apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-full disabled:cursor-not-allowed disabled:opacity-40",
 };
 
-export function LikeButton({ track, variant = "row", className = "" }: LikeButtonProps) {
+export function LikeButton({
+  track,
+  variant = "row",
+  theme = "adaptive",
+  className = "",
+}: LikeButtonProps) {
   const likedIds = useLibraryStore((state) => state.likedIds);
   const pendingLikeIds = useLibraryStore((state) => state.pendingLikeIds);
   const toggleLike = useLibraryStore((state) => state.toggleLike);
@@ -37,6 +43,10 @@ export function LikeButton({ track, variant = "row", className = "" }: LikeButto
       : `Yêu thích ${track.title}`
     : "Yêu thích bài hát";
 
+  const isImmersive = theme === "immersive";
+  const hoverClass = isImmersive
+    ? "cursor-pointer hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+    : "cursor-pointer hover:bg-[var(--fill-subtle)]";
   const iconSize = variant === "mobile-sheet" ? "h-5 w-5" : "h-4 w-4";
 
   return (
@@ -65,9 +75,15 @@ export function LikeButton({ track, variant = "row", className = "" }: LikeButto
       aria-label={label}
       aria-pressed={isLiked}
       title={isLiked ? "Bỏ yêu thích" : "Yêu thích"}
-      className={`${VARIANT_CLASSES[variant]} ${className}`.trim()}
+      className={`${VARIANT_CLASSES[variant]} ${hoverClass} ${className}`.trim()}
       style={{
-        color: isLiked ? "var(--accent-text)" : "var(--label-2)",
+        color: isImmersive
+          ? isLiked
+            ? "#ff7a92"
+            : "rgba(255, 255, 255, 0.86)"
+          : isLiked
+            ? "var(--accent-text)"
+            : "var(--label-2)",
       }}
     >
       <Heart

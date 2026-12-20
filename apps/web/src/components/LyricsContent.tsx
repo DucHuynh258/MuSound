@@ -23,6 +23,7 @@ const MANUAL_SCROLL_PAUSE_MS = 4_000;
 interface LyricsContentProps {
   variant: "desktop" | "mobile";
   active?: boolean;
+  theme?: "adaptive" | "immersive";
 }
 
 function prefersReducedMotion(): boolean {
@@ -63,7 +64,11 @@ function getStatusBadgeLabel(status: LyricsSearchCandidate["status"]): string {
   return "";
 }
 
-export function LyricsContent({ variant, active = true }: LyricsContentProps) {
+export function LyricsContent({
+  variant,
+  active = true,
+  theme = "adaptive",
+}: LyricsContentProps) {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const currentTime = usePlayerStore((state) => state.currentTime);
 
@@ -223,11 +228,21 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
     clearManualSearch();
   };
 
+  const isImmersive = theme === "immersive";
+  const rootThemeClass = isImmersive ? "np-immersive" : "";
   const paddingClass = variant === "mobile" ? "px-6 py-4" : "px-4 py-4";
+  const accentBadgeClass = isImmersive
+    ? "bg-[#ff375f]/25 text-[#ff99ac]"
+    : "bg-[var(--accent)]/15 text-[var(--accent-text)]";
+  const syncControlSurfaceClass = isImmersive
+    ? "bg-white/15 hover:bg-white/25"
+    : "bg-black/5 hover:opacity-80 dark:bg-white/10";
 
   if (!currentTrack) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+      <div
+        className={`flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center ${rootThemeClass}`.trim()}
+      >
         <Music2 className="h-8 w-8 text-[var(--label-2)] opacity-60" aria-hidden="true" />
         <p className="text-[15px] font-semibold text-[var(--label)]">Chưa phát bài hát nào</p>
         <p className="text-[13px] text-[var(--label-2)]">
@@ -239,7 +254,9 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
 
   if (isLocalTrack(currentTrack)) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center">
+      <div
+        className={`flex flex-1 flex-col items-center justify-center gap-2 px-6 py-12 text-center ${rootThemeClass}`.trim()}
+      >
         <Music2 className="h-8 w-8 text-[var(--label-2)] opacity-60" aria-hidden="true" />
         <p className="text-[15px] font-semibold text-[var(--label)]">
           Không hỗ trợ lời bài hát cho nhạc trên máy
@@ -253,13 +270,13 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
 
   if (manualSearchOpen) {
     return (
-      <div className={`flex min-h-0 flex-1 flex-col gap-3 ${paddingClass}`}>
+      <div className={`flex min-h-0 flex-1 flex-col gap-3 ${paddingClass} ${rootThemeClass}`.trim()}>
         <div className="flex items-center justify-between gap-2">
           <p className="text-[14px] font-semibold text-[var(--label)]">Tìm lời thủ công</p>
           <button
             type="button"
             onClick={closeManualSearch}
-            className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[var(--fill-subtle)] px-3 text-[12px] font-semibold text-[var(--label-2)] hover:text-[var(--label)]"
+            className="apple-press inline-flex min-h-[36px] cursor-pointer items-center gap-1 rounded-full bg-[var(--fill-subtle)] px-3 text-[12px] font-semibold text-[var(--label-2)] hover:text-[var(--label)]"
           >
             <X className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Đóng</span>
@@ -273,12 +290,14 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
             onChange={(event) => setManualQuery(event.target.value)}
             placeholder="Nhập tên bài hát hoặc nghệ sĩ..."
             aria-label="Từ khóa tìm lời bài hát"
-            className="min-h-[40px] min-w-0 flex-1 rounded-xl bg-[var(--fill-subtle)] px-3 text-[13px] text-[var(--label)] placeholder:text-[var(--label-2)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
+            className={`min-h-[40px] min-w-0 flex-1 rounded-xl bg-[var(--fill-subtle)] px-3 text-[13px] text-[var(--label)] placeholder:text-[var(--label-2)] focus:outline-none focus:ring-2 ${
+              isImmersive ? "focus:ring-white/80" : "focus:ring-[var(--accent)]"
+            }`}
           />
           <button
             type="submit"
             disabled={searching || applyingSelection}
-            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[var(--accent)] px-3.5 text-[13px] font-semibold text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+            className="apple-press inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--accent-fill)] px-3.5 text-[13px] font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {searching ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -328,8 +347,10 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
               <span
                 className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                   candidate.status === "synced"
-                    ? "bg-[var(--accent)]/15 text-[var(--accent-text)]"
-                    : "bg-white/10 text-[var(--label-2)]"
+                    ? accentBadgeClass
+                    : isImmersive
+                      ? "bg-white/15 text-[var(--label-2)]"
+                      : "bg-white/10 text-[var(--label-2)]"
                 }`}
               >
                 {getStatusBadgeLabel(candidate.status)}
@@ -347,7 +368,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
       <div
         role="status"
         aria-live="polite"
-        className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center"
+        className={`flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center ${rootThemeClass}`.trim()}
       >
         <Loader2 className="h-6 w-6 animate-spin text-[var(--accent-text)]" aria-hidden="true" />
         <p className="text-[14px] text-[var(--label-2)]">Đang tìm lời bài hát...</p>
@@ -357,7 +378,9 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
 
   if (error) {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center">
+      <div
+        className={`flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center ${rootThemeClass}`.trim()}
+      >
         <AlertCircle className="h-7 w-7 text-[var(--danger-text)]" aria-hidden="true" />
         <div className="space-y-1">
           <p className="text-[15px] font-semibold text-[var(--label)]">
@@ -389,7 +412,9 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
 
   if (!lyrics || lyrics.status === "not_found") {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center">
+      <div
+        className={`flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center ${rootThemeClass}`.trim()}
+      >
         <Music2 className="h-8 w-8 text-[var(--label-2)] opacity-60" aria-hidden="true" />
         <div className="space-y-1">
           <p className="text-[15px] font-semibold text-[var(--label)]">
@@ -425,7 +450,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
     <button
       type="button"
       onClick={openManualSearch}
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--fill-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--label-2)] transition-opacity hover:text-[var(--label)]"
+      className="apple-press inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--fill-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--label-2)] hover:text-[var(--label)]"
     >
       <Search className="h-3 w-3" aria-hidden="true" />
       <span>Đổi lời</span>
@@ -434,7 +459,9 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
 
   if (lyrics.status === "instrumental") {
     return (
-      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center">
+      <div
+        className={`flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center ${rootThemeClass}`.trim()}
+      >
         <Music2 className="h-8 w-8 text-[var(--accent-text)]" aria-hidden="true" />
         <p className="text-[15px] font-semibold text-[var(--label)]">Nhạc không lời</p>
         <p className="text-[13px] text-[var(--label-2)]">
@@ -447,7 +474,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
 
   if (lyrics.status === "plain") {
     return (
-      <div className={`min-h-0 flex-1 overflow-y-auto ${paddingClass}`}>
+      <div className={`min-h-0 flex-1 overflow-y-auto ${paddingClass} ${rootThemeClass}`.trim()}>
         <div className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-[var(--fill-subtle)] px-3 py-2">
           <p className="text-[12px] text-[var(--label-2)]">
             Lời bài hát chưa có mốc thời gian đồng bộ.
@@ -467,10 +494,10 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
 
   const currentOffsetSec = lyrics.offsetSec ?? 0;
   const hasNonMusicSegments = (lyrics.nonMusicSegments?.length ?? 0) > 0;
-  const touchBtnHeight = variant === "mobile" ? "min-h-[40px]" : "min-h-[32px]";
+  const touchBtnHeight = variant === "mobile" ? "min-h-[44px]" : "min-h-[32px]";
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className={`relative flex min-h-0 flex-1 flex-col ${rootThemeClass}`.trim()}>
       <div
         className={`flex flex-wrap items-center justify-between gap-2 ${
           variant === "mobile" ? "px-6 pt-3" : "px-4 pt-3"
@@ -478,7 +505,9 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
       >
         <div className="flex flex-wrap items-center gap-1.5">
           {hasNonMusicSegments && (
-            <span className="inline-flex items-center rounded-full bg-[var(--accent)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)]">
+            <span
+              className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${accentBadgeClass}`}
+            >
               Đã trừ intro/outro
             </span>
           )}
@@ -495,9 +524,9 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
                 return !prev;
               });
             }}
-            className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-colors motion-reduce:transition-none ${
+            className={`apple-press inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold motion-reduce:transition-none ${
               syncPanelOpen || Math.abs(currentOffsetSec) >= 0.0005
-                ? "bg-[var(--accent)]/15 text-[var(--accent-text)]"
+                ? accentBadgeClass
                 : "bg-[var(--fill-subtle)] text-[var(--label-2)] hover:text-[var(--label)]"
             }`}
           >
@@ -522,7 +551,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
                 type="button"
                 aria-label="Lùi lời 0.5 giây"
                 onClick={() => void nudgeOffset(currentTrack.id, -0.5)}
-                className={`inline-flex ${touchBtnHeight} items-center rounded-xl bg-black/5 px-2.5 text-[12px] font-semibold text-[var(--label)] transition-opacity hover:opacity-80 dark:bg-white/10`}
+                className={`apple-press inline-flex ${touchBtnHeight} cursor-pointer items-center rounded-xl px-2.5 text-[12px] font-semibold text-[var(--label)] ${syncControlSurfaceClass}`}
               >
                 -0.5s
               </button>
@@ -536,7 +565,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
                 type="button"
                 aria-label="Tua lời tới 0.5 giây"
                 onClick={() => void nudgeOffset(currentTrack.id, 0.5)}
-                className={`inline-flex ${touchBtnHeight} items-center rounded-xl bg-black/5 px-2.5 text-[12px] font-semibold text-[var(--label)] transition-opacity hover:opacity-80 dark:bg-white/10`}
+                className={`apple-press inline-flex ${touchBtnHeight} cursor-pointer items-center rounded-xl px-2.5 text-[12px] font-semibold text-[var(--label)] ${syncControlSurfaceClass}`}
               >
                 +0.5s
               </button>
@@ -544,7 +573,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
                 type="button"
                 disabled={Math.abs(currentOffsetSec) < 0.0005}
                 onClick={() => void setOffset(currentTrack.id, 0)}
-                className={`inline-flex ${touchBtnHeight} items-center gap-1 rounded-xl bg-black/5 px-2.5 text-[12px] font-semibold text-[var(--label-2)] transition-opacity hover:text-[var(--label)] disabled:opacity-40 dark:bg-white/10`}
+                className={`apple-press inline-flex ${touchBtnHeight} cursor-pointer items-center gap-1 rounded-xl px-2.5 text-[12px] font-semibold text-[var(--label-2)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-40 ${syncControlSurfaceClass}`}
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Đặt lại</span>
@@ -555,10 +584,10 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
               type="button"
               aria-pressed={pickSyncLineMode}
               onClick={() => setPickSyncLineMode((prev) => !prev)}
-              className={`inline-flex ${touchBtnHeight} items-center gap-1.5 rounded-xl px-3 text-[12px] font-semibold transition-colors motion-reduce:transition-none ${
+              className={`apple-press inline-flex ${touchBtnHeight} cursor-pointer items-center gap-1.5 rounded-xl px-3 text-[12px] font-semibold motion-reduce:transition-none ${
                 pickSyncLineMode
-                  ? "bg-[var(--accent)] text-white"
-                  : "bg-black/5 text-[var(--label)] hover:opacity-85 dark:bg-white/10"
+                  ? "bg-[var(--accent-fill)] text-white"
+                  : `text-[var(--label)] ${syncControlSurfaceClass}`
               }`}
             >
               <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
@@ -622,16 +651,20 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
                   }
                   setAutoScrollPaused(false);
                 }}
-                className={`block w-full rounded-xl px-3 py-2 text-left transition-all motion-reduce:transition-none hover:bg-[var(--fill-subtle)] ${
+                className={`block w-full cursor-pointer rounded-xl px-3 py-2 text-left transition-all motion-reduce:transition-none hover:bg-[var(--fill-subtle)] ${
                   variant === "mobile" ? "min-h-[44px]" : "min-h-[36px]"
                 } ${
                   pickSyncLineMode
-                    ? "border border-dashed border-[var(--accent)]/40"
+                    ? "border border-dashed border-[var(--accent)]/50"
                     : ""
                 } ${
                   isActive
-                    ? "bg-[var(--fill-subtle)] font-bold text-[var(--label)]"
-                    : "font-semibold text-[var(--label-2)] opacity-75 hover:opacity-100"
+                    ? isImmersive
+                      ? "bg-white/15 font-bold text-white"
+                      : "bg-[var(--fill-subtle)] font-bold text-[var(--label)]"
+                    : isImmersive
+                      ? "font-semibold text-[var(--label-2)] hover:text-white"
+                      : "font-semibold text-[var(--label-2)] opacity-75 hover:opacity-100"
                 } ${
                   variant === "mobile"
                     ? isActive
@@ -658,7 +691,7 @@ export function LyricsContent({ variant, active = true }: LyricsContentProps) {
         <button
           type="button"
           onClick={resumeAutoScroll}
-          className="absolute bottom-3 left-1/2 inline-flex min-h-[36px] -translate-x-1/2 items-center gap-1.5 rounded-full bg-[var(--accent)] px-3.5 text-[12px] font-semibold text-white shadow-lg transition-opacity hover:opacity-90"
+          className="apple-press absolute bottom-3 left-1/2 inline-flex min-h-[36px] -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-fill)] px-3.5 text-[12px] font-semibold text-white shadow-lg hover:opacity-90"
         >
           <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Quay lại câu đang hát</span>

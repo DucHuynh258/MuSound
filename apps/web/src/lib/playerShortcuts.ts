@@ -14,6 +14,36 @@ export interface ShortcutEventLike {
   preventDefault: () => void;
 }
 
+export interface PlayerOverlayEscapeState {
+  isNowPlayingOpen: boolean;
+  isPlayerSheetOpen: boolean;
+  isLyricsOpen: boolean;
+  isQueueOpen: boolean;
+}
+
+export type PlayerEscapeAction =
+  | "close-now-playing"
+  | "close-player-sheet"
+  | "close-lyrics"
+  | "close-queue"
+  | null;
+
+export function resolvePlayerEscapeAction(state: PlayerOverlayEscapeState): PlayerEscapeAction {
+  if (state.isNowPlayingOpen) {
+    return "close-now-playing";
+  }
+  if (state.isPlayerSheetOpen) {
+    return "close-player-sheet";
+  }
+  if (state.isLyricsOpen) {
+    return "close-lyrics";
+  }
+  if (state.isQueueOpen) {
+    return "close-queue";
+  }
+  return null;
+}
+
 export interface PlayerShortcutActions {
   currentTime: number;
   volume: number;
