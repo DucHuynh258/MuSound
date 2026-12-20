@@ -18,6 +18,7 @@ import {
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { desktopBridge } from "../lib/desktopBridge";
@@ -41,6 +42,7 @@ import { PlaylistArtwork } from "./PlaylistArtwork";
 import { PlaylistDetailView } from "./PlaylistDetailView";
 import { QueueDrawer } from "./QueueDrawer";
 import { RecentHistorySection } from "./RecentHistorySection";
+import { ToastViewport } from "./ToastViewport";
 import { TrackList } from "./TrackList";
 import { TrackUploadCard } from "./TrackUploadCard";
 import { YouTubeSearchView } from "./YouTubeSearchView";
@@ -101,6 +103,7 @@ export function AppShell() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
   const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
+  const sidebarCreatePresence = useAnimatedPresence(showSidebarCreatePlaylist, { durationMs: 260 });
   const [loggingOut, setLoggingOut] = useState(false);
   const offlineInitializedRef = useRef(false);
   const ambientTint = useTrackAmbientTint(currentTrack, "tint");
@@ -408,27 +411,35 @@ export function AppShell() {
                 onClick={() => setShowSidebarCreatePlaylist((prev) => !prev)}
                 aria-label="Tạo playlist mới"
                 title="Tạo playlist"
-                className="flex h-7 w-7 min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
+                className="apple-press flex h-7 w-7 min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
               >
                 <Plus className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            {showSidebarCreatePlaylist ? (
-              <div className="rounded-xl border border-[var(--separator)] bg-[var(--bg-cell)] p-2.5">
-                <CreatePlaylistForm
-                  compact
-                  onCreated={(created) => {
-                    setShowSidebarCreatePlaylist(false);
-                    setSelectedPlaylistId(created.id);
-                    setActiveTab("library");
-                  }}
-                  onCancel={() => setShowSidebarCreatePlaylist(false)}
-                />
+            {sidebarCreatePresence.shouldRender ? (
+              <div
+                data-open={sidebarCreatePresence.isVisible ? "true" : "false"}
+                aria-hidden={!sidebarCreatePresence.isVisible || undefined}
+                className={`apple-collapse ${sidebarCreatePresence.isVisible ? "" : "pointer-events-none"}`}
+              >
+                <div className="min-h-0 overflow-hidden">
+                  <div className="rounded-xl border border-[var(--separator)] bg-[var(--bg-cell)] p-2.5">
+                    <CreatePlaylistForm
+                      compact
+                      onCreated={(created) => {
+                        setShowSidebarCreatePlaylist(false);
+                        setSelectedPlaylistId(created.id);
+                        setActiveTab("library");
+                      }}
+                      onCancel={() => setShowSidebarCreatePlaylist(false)}
+                    />
+                  </div>
+                </div>
               </div>
             ) : null}
 
-            {playlists.length === 0 && !showSidebarCreatePlaylist ? (
+            {playlists.length === 0 && !showSidebarCreatePlaylist && !sidebarCreatePresence.shouldRender ? (
               <button
                 type="button"
                 onClick={() => setShowSidebarCreatePlaylist(true)}
@@ -689,6 +700,7 @@ export function AppShell() {
       <QueueDrawer />
       <MobileMiniPlayer />
       <MobilePlayerSheet />
+      <ToastViewport />
 
       {/* Tab Bar Mobile (< 900px) — Floating functional layer (Liquid Glass) */}
       <nav
