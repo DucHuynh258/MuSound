@@ -300,7 +300,7 @@ export function YouTubeIframePlayer() {
           type="button"
           onClick={() => setCollapsed((prev) => !prev)}
           aria-label={collapsed ? "Mở rộng trình phát YouTube" : "Thu gọn trình phát YouTube"}
-          className="flex h-11 w-11 items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:h-7 min-[900px]:w-7"
+          className="apple-press flex h-11 w-11 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:h-7 min-[900px]:w-7"
         >
           {collapsed ? (
             <ChevronUp className="h-4 w-4" aria-hidden="true" />

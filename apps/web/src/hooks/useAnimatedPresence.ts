@@ -19,6 +19,8 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+const UNMOUNT_BUFFER_MS = 50;
+
 /**
  * Manages mount/unmount lifecycle so modals, drawers, sheets, and inline panels
  * complete CSS exit transitions before unmounting from the DOM.
@@ -27,7 +29,7 @@ export function useAnimatedPresence(
   open: boolean,
   options?: UseAnimatedPresenceOptions
 ): AnimatedPresenceState {
-  const durationMs = options?.durationMs ?? 260;
+  const durationMs = options?.durationMs ?? 280;
   const [shouldRender, setShouldRender] = useState(open);
   const [isVisible, setIsVisible] = useState(false);
 
@@ -63,7 +65,7 @@ export function useAnimatedPresence(
 
     const timer = window.setTimeout(() => {
       setShouldRender(false);
-    }, durationMs);
+    }, durationMs + UNMOUNT_BUFFER_MS);
 
     return () => {
       window.clearTimeout(timer);

@@ -242,7 +242,7 @@ export function AppShell() {
   const offlineActive = isOfflineMode && !user;
 
   return (
-    <div className="flex min-h-dvh flex-col min-[900px]:flex-row">
+    <div className="flex min-h-dvh flex-col overflow-x-clip min-[900px]:flex-row">
       {/* Sidebar Desktop (>= 900px) — Floating functional layer (Liquid Glass) */}
       <aside className="apple-glass hidden w-64 shrink-0 flex-col justify-between border-r border-[var(--separator)] p-4 min-[900px]:flex">
         <div className="space-y-6">
@@ -534,7 +534,7 @@ export function AppShell() {
 
       {/* Main Content Layer (Opaque surfaces only — NEVER .apple-glass) */}
       <main
-        className="flex-1 bg-[var(--bg-grouped)] px-4 pb-44 pt-6 min-[900px]:px-8 min-[900px]:pb-32 min-[900px]:pt-8"
+        className="min-w-0 flex-1 overflow-x-clip bg-[var(--bg-grouped)] px-4 pb-44 pt-6 min-[900px]:px-8 min-[900px]:pb-32 min-[900px]:pt-8"
         style={
           ambientTint
             ? ({

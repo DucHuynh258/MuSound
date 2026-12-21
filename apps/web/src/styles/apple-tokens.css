@@ -26,9 +26,10 @@
   --glass-clear-shadow: 0 8px 32px rgba(0, 0, 0, 0.36);
 
   --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-apple-spring: cubic-bezier(0.22, 1.25, 0.36, 1);
   --duration-fast: 160ms;
-  --duration-normal: 260ms;
-  --duration-sheet: 340ms;
+  --duration-normal: 280ms;
+  --duration-sheet: 380ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -88,8 +89,10 @@
 }
 
 .apple-press {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
   transition:
-    transform var(--duration-fast) var(--ease-apple),
+    transform 220ms var(--ease-apple-spring),
     background-color var(--duration-fast) var(--ease-apple),
     color var(--duration-fast) var(--ease-apple),
     opacity var(--duration-fast) var(--ease-apple),
@@ -97,14 +100,37 @@
 }
 
 .apple-press:active:not(:disabled) {
-  transform: scale(0.95);
+  transform: scale(0.93);
+  opacity: 0.86;
+  transition-duration: 90ms;
+  transition-timing-function: var(--ease-apple);
+}
+
+.apple-press-subtle {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition:
+    transform 200ms var(--ease-apple-spring),
+    background-color var(--duration-fast) var(--ease-apple),
+    color var(--duration-fast) var(--ease-apple),
+    opacity var(--duration-fast) var(--ease-apple),
+    border-color var(--duration-fast) var(--ease-apple);
+}
+
+.apple-press-subtle:active:not(:disabled) {
+  transform: scale(0.97);
+  opacity: 0.92;
+  transition-duration: 90ms;
+  transition-timing-function: var(--ease-apple);
 }
 
 .apple-row {
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
   transition:
     background-color var(--duration-fast) var(--ease-apple),
-    transform var(--duration-fast) var(--ease-apple);
+    transform 200ms var(--ease-apple-spring);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -116,12 +142,16 @@
 .apple-row:active {
   background-color: var(--fill-subtle);
   transform: scale(0.992);
+  transition-duration: 90ms;
+  transition-timing-function: var(--ease-apple);
 }
 
 .apple-card-interactive {
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
   transition:
-    transform var(--duration-fast) var(--ease-apple),
+    transform 220ms var(--ease-apple-spring),
     background-color var(--duration-fast) var(--ease-apple),
     box-shadow var(--duration-normal) var(--ease-apple);
 }
@@ -133,25 +163,44 @@
 }
 
 .apple-card-interactive:active {
-  transform: scale(0.98);
+  transform: scale(0.975);
+  transition-duration: 90ms;
+  transition-timing-function: var(--ease-apple);
 }
 
 .apple-transition-overlay {
   transition-property: opacity, transform;
   transition-duration: var(--duration-normal);
   transition-timing-function: var(--ease-apple);
+  will-change: transform, opacity;
 }
 
 .apple-transition-sheet {
   transition-property: opacity, transform;
   transition-duration: var(--duration-sheet);
   transition-timing-function: var(--ease-apple);
+  will-change: transform, opacity;
 }
 
 .apple-transition-fade {
   transition-property: opacity;
   transition-duration: var(--duration-normal);
   transition-timing-function: var(--ease-apple);
+}
+
+@keyframes apple-panel-swap {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.apple-panel-swap {
+  animation: apple-panel-swap 240ms var(--ease-apple) both;
 }
 
 .apple-collapse {

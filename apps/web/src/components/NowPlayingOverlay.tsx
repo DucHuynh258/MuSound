@@ -60,8 +60,8 @@ export function NowPlayingOverlay() {
 
   const [activePanel, setActivePanel] = useState<OverlayPanel>("queue");
   const [renderedPanel, setRenderedPanel] = useState<"queue" | "lyrics">("queue");
-  const dialogPresence = useAnimatedPresence(isNowPlayingOpen, { durationMs: 340 });
-  const panelPresence = useAnimatedPresence(activePanel !== "none", { durationMs: 260 });
+  const dialogPresence = useAnimatedPresence(isNowPlayingOpen, { durationMs: 380 });
+  const panelPresence = useAnimatedPresence(activePanel !== "none", { durationMs: 380 });
   const isDesktopViewport = useIsDesktopViewport();
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -121,7 +121,7 @@ export function NowPlayingOverlay() {
         className={`np-immersive apple-transition-sheet fixed inset-0 z-40 hidden flex-col overflow-hidden bg-[#141416] text-white min-[900px]:flex ${
           dialogPresence.isVisible
             ? "translate-y-0 scale-100 opacity-100"
-            : "pointer-events-none translate-y-4 scale-[0.985] opacity-0"
+            : "pointer-events-none translate-y-6 scale-[0.975] opacity-0"
         }`}
       >
         <NowPlayingBackdrop track={currentTrack} />
@@ -159,7 +159,7 @@ export function NowPlayingOverlay() {
 
           {/* Main 2-column Apple Music stage */}
           <div className="flex min-h-0 flex-1 items-center justify-center px-6 pb-20 pt-2 min-[1100px]:px-10">
-            <div className="mx-auto flex h-full w-full max-w-6xl items-center justify-center gap-8">
+            <div className="mx-auto flex h-full w-full max-w-6xl items-center justify-center">
               {/* Left column: Hero artwork + Metadata + Actions + Waveform + Transport */}
               <div className="flex w-full min-w-0 max-w-[440px] flex-1 flex-col items-stretch justify-center gap-5">
                 <div className="flex justify-center">
@@ -174,6 +174,8 @@ export function NowPlayingOverlay() {
                       sizeClass="h-full w-full"
                       iconSizeClass="h-20 w-20"
                       roundedClass="rounded-3xl"
+                      quality="high"
+                      priority
                     />
                   </div>
                 </div>
@@ -290,17 +292,21 @@ export function NowPlayingOverlay() {
               {panelPresence.shouldRender ? (
                 <div
                   aria-hidden={!panelPresence.isVisible || undefined}
-                  className={`apple-transition-overlay flex h-full min-h-0 min-w-0 max-w-[440px] flex-1 items-center ${
+                  className={`flex h-full min-h-0 shrink-0 items-center overflow-hidden transition-[max-width,margin-left,opacity] duration-[380ms] ease-[var(--ease-apple)] will-change-[max-width,margin-left,opacity] ${
                     panelPresence.isVisible
-                      ? "translate-x-0 scale-100 opacity-100"
-                      : "pointer-events-none translate-x-5 scale-[0.98] opacity-0"
+                      ? "ml-8 max-w-[420px] opacity-100"
+                      : "pointer-events-none ml-0 max-w-0 opacity-0"
                   }`}
                 >
                   <section
                     aria-label={
                       renderedPanel === "queue" ? "Hàng đợi phát" : "Lời bài hát"
                     }
-                    className="flex h-full max-h-[min(640px,calc(100dvh-10rem))] w-full max-w-[440px] min-w-[320px] flex-col overflow-hidden rounded-3xl border border-white/10 bg-[rgba(10,10,12,0.38)]"
+                    className={`apple-transition-sheet flex h-full max-h-[min(640px,calc(100dvh-10rem))] w-[min(420px,38vw)] min-w-[320px] shrink-0 flex-col overflow-hidden rounded-3xl border border-white/10 bg-[rgba(10,10,12,0.38)] ${
+                      panelPresence.isVisible
+                        ? "translate-x-0 scale-100"
+                        : "translate-x-6 scale-[0.96]"
+                    }`}
                   >
                     <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
                       <div className="min-w-0 flex-1">
@@ -315,19 +321,24 @@ export function NowPlayingOverlay() {
                       </div>
                     </header>
 
-                    {renderedPanel === "queue" ? (
-                      <QueueListContent
-                        variant="desktop"
-                        theme="immersive"
-                        hideCurrent
-                      />
-                    ) : (
-                      <LyricsContent
-                        variant="desktop"
-                        theme="immersive"
-                        active={isNowPlayingOpen && activePanel === "lyrics"}
-                      />
-                    )}
+                    <div
+                      key={renderedPanel}
+                      className="apple-panel-swap flex min-h-0 flex-1 flex-col"
+                    >
+                      {renderedPanel === "queue" ? (
+                        <QueueListContent
+                          variant="desktop"
+                          theme="immersive"
+                          hideCurrent
+                        />
+                      ) : (
+                        <LyricsContent
+                          variant="desktop"
+                          theme="immersive"
+                          active={isNowPlayingOpen && activePanel === "lyrics"}
+                        />
+                      )}
+                    </div>
                   </section>
                 </div>
               ) : null}

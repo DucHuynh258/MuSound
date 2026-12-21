@@ -108,7 +108,7 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
             <button
               type="button"
               onClick={() => void loadPlaylists()}
-              className="min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
+              className="apple-press min-h-[44px] shrink-0 rounded-lg px-3 text-[13px] font-semibold underline underline-offset-4 min-[900px]:min-h-[36px]"
             >
               Thử lại
             </button>

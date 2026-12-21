@@ -84,7 +84,7 @@ export function QueueListContent({
         aria-checked={autoplayEnabled}
         aria-label="Tự động phát tiếp (Autoplay)"
         onClick={toggleAutoplay}
-        className={`relative inline-flex shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors ${
+        className={`apple-press relative inline-flex shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 ease-[var(--ease-apple)] ${
           variant === "mobile" ? "h-7 w-12" : "h-6 w-11"
         }`}
         style={{
@@ -102,7 +102,7 @@ export function QueueListContent({
       >
         <span
           aria-hidden="true"
-          className={`pointer-events-none inline-block rounded-full bg-white shadow-sm transition-transform ${
+          className={`pointer-events-none inline-block rounded-full bg-white shadow-sm transition-transform duration-200 ease-[var(--ease-apple)] ${
             variant === "mobile" ? "h-6 w-6" : "h-5 w-5"
           } ${autoplayEnabled ? "translate-x-5" : "translate-x-0"}`}
         />
@@ -189,7 +189,7 @@ export function QueueListContent({
                       clearUpcoming();
                       setConfirmingClear(false);
                     }}
-                    className={`${actionBtnMinH} cursor-pointer rounded-lg px-2.5 text-[12px] font-semibold text-white transition-opacity hover:opacity-90`}
+                    className={`apple-press ${actionBtnMinH} cursor-pointer rounded-lg px-2.5 text-[12px] font-semibold text-white hover:opacity-90`}
                     style={{ backgroundColor: "var(--accent-fill)" }}
                   >
                     Xóa
@@ -197,7 +197,7 @@ export function QueueListContent({
                   <button
                     type="button"
                     onClick={() => setConfirmingClear(false)}
-                    className={`${actionBtnMinH} cursor-pointer rounded-lg bg-[var(--fill-subtle)] px-2.5 text-[12px] font-medium text-[var(--label)] transition-opacity hover:opacity-80`}
+                    className={`apple-press ${actionBtnMinH} cursor-pointer rounded-lg bg-[var(--fill-subtle)] px-2.5 text-[12px] font-medium text-[var(--label)] hover:opacity-80`}
                   >
                     Hủy
                   </button>
@@ -206,7 +206,7 @@ export function QueueListContent({
                 <button
                   type="button"
                   onClick={() => setConfirmingClear(true)}
-                  className={`${actionBtnMinH} cursor-pointer rounded-lg px-2.5 text-[12px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--fill-subtle)]`}
+                  className={`apple-press ${actionBtnMinH} cursor-pointer rounded-lg px-2.5 text-[12px] font-semibold text-[var(--accent-text)] hover:bg-[var(--fill-subtle)]`}
                 >
                   Xóa tiếp theo
                 </button>
@@ -245,7 +245,7 @@ export function QueueListContent({
                       setDragFromIndex(null);
                     }}
                     onDragEnd={() => setDragFromIndex(null)}
-                    className="flex items-center justify-between gap-2 rounded-xl px-2 py-2 transition-colors hover:bg-[var(--fill-subtle)]"
+                    className="apple-row flex items-center justify-between gap-2 rounded-xl px-2 py-2"
                   >
                     <button
                       type="button"
@@ -284,7 +284,7 @@ export function QueueListContent({
                         disabled={!canMoveUp}
                         onClick={() => reorderQueue(index, index - 1)}
                         aria-label={`Đưa ${track.title} lên`}
-                        className={`flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 ${iconBtnSize}`}
+                        className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 ${iconBtnSize}`}
                       >
                         <ChevronUp className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -294,7 +294,7 @@ export function QueueListContent({
                         disabled={!canMoveDown}
                         onClick={() => reorderQueue(index, index + 1)}
                         aria-label={`Đưa ${track.title} xuống`}
-                        className={`flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 ${iconBtnSize}`}
+                        className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 ${iconBtnSize}`}
                       >
                         <ChevronDown className="h-4 w-4" aria-hidden="true" />
                       </button>
@@ -303,7 +303,7 @@ export function QueueListContent({
                         type="button"
                         onClick={() => removeFromQueue(index)}
                         aria-label={`Xóa ${track.title} khỏi hàng đợi`}
-                        className={`flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)] ${iconBtnSize}`}
+                        className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)] ${iconBtnSize}`}
                       >
                         <Trash2 className="h-4 w-4" aria-hidden="true" />
                       </button>

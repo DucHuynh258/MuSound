@@ -8,7 +8,7 @@ import { QueueListContent } from "./QueueListContent";
 export function QueueDrawer() {
   const isQueueOpen = usePlayerStore((state) => state.isQueueOpen);
   const setQueueOpen = usePlayerStore((state) => state.setQueueOpen);
-  const { shouldRender, isVisible } = useAnimatedPresence(isQueueOpen, { durationMs: 260 });
+  const { shouldRender, isVisible } = useAnimatedPresence(isQueueOpen, { durationMs: 280 });
 
   if (!shouldRender) {
     return null;
@@ -21,7 +21,7 @@ export function QueueDrawer() {
       className={`apple-glass apple-transition-overlay fixed bottom-32 right-6 z-30 hidden max-h-[min(32rem,calc(100dvh-10rem))] w-96 origin-bottom-right flex-col overflow-hidden rounded-2xl min-[900px]:flex ${
         isVisible
           ? "translate-y-0 scale-100 opacity-100"
-          : "pointer-events-none translate-y-3 scale-[0.97] opacity-0"
+          : "pointer-events-none translate-y-4 scale-[0.96] opacity-0"
       }`}
     >
       <header className="flex items-center justify-between border-b border-[var(--separator)] px-4 py-3">

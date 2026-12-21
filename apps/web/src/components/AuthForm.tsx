@@ -225,7 +225,7 @@ export function AuthForm({ mode }: AuthFormProps) {
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-                  className="absolute right-0.5 flex h-11 w-11 items-center justify-center rounded-lg text-[var(--label-2)] transition-colors hover:text-[var(--label)]"
+                  className="apple-press absolute right-0.5 flex h-11 w-11 items-center justify-center rounded-lg text-[var(--label-2)] hover:text-[var(--label)]"
                 >
                   {showPassword ? (
                     <EyeOff className="h-4 w-4" aria-hidden="true" />
@@ -239,7 +239,7 @@ export function AuthForm({ mode }: AuthFormProps) {
             <button
               type="submit"
               disabled={submitting}
-              className="mt-2 flex min-h-[44px] w-full items-center justify-center rounded-xl px-4 text-[16px] font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
+              className="apple-press mt-2 flex min-h-[44px] w-full items-center justify-center rounded-xl px-4 text-[16px] font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
               style={{ backgroundColor: "var(--accent-fill)" }}
             >
               {submitting

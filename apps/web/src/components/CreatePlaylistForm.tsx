@@ -122,7 +122,7 @@ export function CreatePlaylistForm({
         <button
           type="submit"
           disabled={submitting}
-          className="flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-[14px] font-semibold text-white transition-opacity hover:opacity-95 disabled:opacity-60 min-[900px]:min-h-[34px] min-[900px]:text-[13px]"
+          className="apple-press flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 text-[14px] font-semibold text-white hover:opacity-95 disabled:opacity-60 min-[900px]:min-h-[34px] min-[900px]:text-[13px]"
           style={{ backgroundColor: "var(--accent-fill)" }}
         >
           {submitting ? (
@@ -140,7 +140,7 @@ export function CreatePlaylistForm({
             type="button"
             onClick={onCancel}
             disabled={submitting}
-            className="flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--fill-subtle)] px-3 text-[14px] font-medium text-[var(--label)] transition-opacity hover:opacity-80 min-[900px]:min-h-[34px] min-[900px]:text-[13px]"
+            className="apple-press flex min-h-[44px] items-center justify-center rounded-xl bg-[var(--fill-subtle)] px-3 text-[14px] font-medium text-[var(--label)] hover:opacity-80 min-[900px]:min-h-[34px] min-[900px]:text-[13px]"
           >
             Hủy
           </button>

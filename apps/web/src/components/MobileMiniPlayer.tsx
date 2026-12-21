@@ -36,7 +36,7 @@ export function MobileMiniPlayer() {
                 ? `Mở trình phát toàn màn hình: ${currentTrack.title}`
                 : "Mở trình phát toàn màn hình"
             }
-            className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
+            className="apple-press-subtle flex min-h-[44px] min-w-0 flex-1 items-center gap-3 rounded-xl text-left"
           >
             <TrackArtwork track={currentTrack} isPlaying={isPlaying} />
             <div className="min-w-0 flex-1">
@@ -57,7 +57,7 @@ export function MobileMiniPlayer() {
               onClick={togglePlayPause}
               disabled={!currentTrack}
               aria-label={isPlaying ? "Tạm dừng" : "Phát nhạc"}
-              className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
+              className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {isPlaying ? (
                 <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
@@ -71,7 +71,7 @@ export function MobileMiniPlayer() {
               onClick={() => nextTrack()}
               disabled={queue.length === 0 && !currentTrack}
               aria-label="Bài tiếp theo"
-              className="flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
+              className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <SkipForward className="h-5 w-5 fill-current" aria-hidden="true" />
             </button>

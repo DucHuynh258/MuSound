@@ -184,7 +184,7 @@ function HorizontalShelf({
   }
 
   return (
-    <section aria-labelledby={id} aria-busy={ariaBusy || undefined} className="space-y-3">
+    <section aria-labelledby={id} aria-busy={ariaBusy || undefined} className="min-w-0 space-y-3">
       <div className="flex items-end justify-between gap-3">
         <div className="min-w-0">
           <h2 id={id} className="text-[20px] font-bold tracking-tight text-[var(--label)]">
@@ -232,7 +232,7 @@ function HorizontalShelf({
 
       <div
         ref={scrollerRef}
-        className="flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2 pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain pb-2 pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {children}
       </div>
@@ -545,7 +545,7 @@ export function HomeView({
   const showRelatedShelf = relatedLoading || relatedTracks.length > 0;
 
   return (
-    <div className="space-y-8">
+    <div className="min-w-0 space-y-8">
       <header className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)] min-[900px]:text-[32px]">

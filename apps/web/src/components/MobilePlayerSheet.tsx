@@ -64,7 +64,9 @@ export function MobilePlayerSheet() {
   const toggleMute = usePlayerStore((state) => state.toggleMute);
 
   const [activeTab, setActiveTab] = useState<SheetTab>("now-playing");
-  const sheetPresence = useAnimatedPresence(isPlayerSheetOpen, { durationMs: 340 });
+  const [renderedSubTab, setRenderedSubTab] = useState<"lyrics" | "queue">("queue");
+  const sheetPresence = useAnimatedPresence(isPlayerSheetOpen, { durationMs: 380 });
+  const subPanelPresence = useAnimatedPresence(activeTab !== "now-playing", { durationMs: 380 });
   const isDesktopViewport = useIsDesktopViewport();
   const dialogRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -74,6 +76,12 @@ export function MobilePlayerSheet() {
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const upcomingCount = Math.max(0, queue.length - 1);
   const displayVolumePercent = Math.round((isMuted ? 0 : volume) * 100);
+
+  useEffect(() => {
+    if (activeTab === "lyrics" || activeTab === "queue") {
+      setRenderedSubTab(activeTab);
+    }
+  }, [activeTab]);
 
   useEffect(() => {
     if (currentIsLocal && activeTab === "lyrics") {
@@ -113,8 +121,8 @@ export function MobilePlayerSheet() {
       aria-hidden={!sheetPresence.isVisible || undefined}
       className={`np-immersive apple-transition-sheet fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#141416] text-white min-[900px]:hidden ${
         sheetPresence.isVisible
-          ? "translate-y-0 pointer-events-auto"
-          : "translate-y-full pointer-events-none"
+          ? "translate-y-0 opacity-100 pointer-events-auto"
+          : "translate-y-full opacity-0 pointer-events-none"
       }`}
       style={{
         paddingTop: "max(0.75rem, env(safe-area-inset-top))",
@@ -144,166 +152,17 @@ export function MobilePlayerSheet() {
           </div>
         </div>
 
-        {activeTab === "lyrics" || activeTab === "queue" ? (
-          <div className="flex min-h-0 flex-1 flex-col">
-            {/* Compact mini-header with artwork, title, Like, and Shuffle/Repeat/Autoplay pills */}
-            <div className="shrink-0 space-y-3 border-b border-white/12 px-5 pb-3 pt-1">
-              <div className="flex items-center gap-3">
-                <TrackArtwork
-                  track={currentTrack}
-                  isPlaying={isPlaying}
-                  sizeClass="h-11 w-11"
-                  iconSizeClass="h-5 w-5"
-                  roundedClass="rounded-lg"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-[15px] font-semibold text-white">
-                    {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
-                  </p>
-                  <p className="truncate text-[13px] text-white/80">
-                    {currentTrack
-                      ? currentTrack.artist
-                      : "Chọn một bài hát để bắt đầu"}
-                  </p>
-                </div>
-                <LikeButton
-                  track={currentTrack}
-                  variant="mobile-sheet"
-                  theme="immersive"
-                />
-              </div>
-
-              <div className="flex items-center gap-2 overflow-x-auto">
-                <button
-                  type="button"
-                  onClick={toggleShuffle}
-                  aria-pressed={isShuffled}
-                  aria-label={isShuffled ? "Tắt phát ngẫu nhiên" : "Bật phát ngẫu nhiên"}
-                  className={`apple-press inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
-                    isShuffled
-                      ? "bg-white text-[#141416]"
-                      : "bg-white/14 text-white/90 hover:bg-white/20"
-                  }`}
-                >
-                  <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Ngẫu nhiên</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={cycleRepeatMode}
-                  aria-pressed={repeatMode !== "off"}
-                  aria-label={getRepeatAriaLabel(repeatMode)}
-                  className={`apple-press inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
-                    repeatMode !== "off"
-                      ? "bg-white text-[#141416]"
-                      : "bg-white/14 text-white/90 hover:bg-white/20"
-                  }`}
-                >
-                  {repeatMode === "one" ? (
-                    <Repeat1 className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span>{repeatLabel}</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleAutoplay}
-                  aria-pressed={autoplayEnabled}
-                  aria-label="Tự động phát tiếp (Autoplay)"
-                  className={`apple-press inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
-                    autoplayEnabled
-                      ? "bg-white text-[#141416]"
-                      : "bg-white/14 text-white/90 hover:bg-white/20"
-                  }`}
-                >
-                  <InfinityIcon className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Autoplay</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Active panel content */}
-            <div
-              role="tabpanel"
-              aria-label={activeTab === "lyrics" ? "Lời bài hát" : "Hàng đợi"}
-              className="flex min-h-0 flex-1 flex-col bg-[rgba(10,10,12,0.28)]"
-            >
-              {activeTab === "lyrics" ? (
-                <LyricsContent
-                  variant="mobile"
-                  theme="immersive"
-                  active={isPlayerSheetOpen && activeTab === "lyrics"}
-                />
-              ) : (
-                <QueueListContent
-                  variant="mobile"
-                  theme="immersive"
-                  hideCurrent
-                  hideAutoplay
-                />
-              )}
-            </div>
-
-            {/* Persistent compact scrubber & transport */}
-            <div className="shrink-0 space-y-2 border-t border-white/12 px-5 pb-2 pt-3">
-              <WaveformScrubber
-                trackId={currentTrack?.id}
-                currentTime={currentTime}
-                duration={effectiveDuration}
-                onSeek={seekTo}
-                disabled={!currentTrack || effectiveDuration <= 0}
-                theme="immersive"
-                timeDisplay="remaining"
-                timeLayout="stacked"
-                size="comfortable"
-                barCount={44}
-              />
-
-              <div className="flex items-center justify-center gap-6">
-                <button
-                  type="button"
-                  onClick={prevTrack}
-                  disabled={!hasQueueControls}
-                  aria-label="Bài trước"
-                  className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <SkipBack className="h-6 w-6 fill-current" aria-hidden="true" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={togglePlayPause}
-                  disabled={!currentTrack}
-                  aria-label={isPlaying ? "Tạm dừng" : "Phát nhạc"}
-                  className="apple-press flex h-12 w-12 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-white text-[#141416] shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  {isPlaying ? (
-                    <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
-                  ) : (
-                    <Play className="h-5 w-5 translate-x-[0.5px] fill-current" aria-hidden="true" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => nextTrack()}
-                  disabled={!hasQueueControls}
-                  aria-label="Bài tiếp theo"
-                  className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <SkipForward className="h-6 w-6 fill-current" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-          </div>
-        ) : (
+        <div className="relative min-h-0 flex-1 overflow-hidden">
+          {/* Now Playing layer (stays mounted so transitions glide smoothly both ways) */}
           <div
             role="tabpanel"
             aria-label="Đang phát"
-            className="flex min-h-0 flex-1 flex-col justify-between overflow-y-auto px-6 py-2"
+            aria-hidden={activeTab !== "now-playing" || undefined}
+            className={`apple-transition-sheet absolute inset-0 flex flex-col justify-between overflow-y-auto px-6 py-2 ${
+              activeTab === "now-playing"
+                ? "translate-y-0 scale-100 opacity-100 pointer-events-auto"
+                : "-translate-y-3 scale-[0.94] opacity-0 pointer-events-none"
+            }`}
           >
             {/* Large Artwork */}
             <div className="flex flex-1 items-center justify-center py-4">
@@ -318,6 +177,8 @@ export function MobilePlayerSheet() {
                   sizeClass="h-full w-full"
                   iconSizeClass="h-20 w-20"
                   roundedClass="rounded-3xl"
+                  quality="high"
+                  priority
                 />
               </div>
             </div>
@@ -451,7 +312,177 @@ export function MobilePlayerSheet() {
               </div>
             </div>
           </div>
-        )}
+
+          {/* Queue / Lyrics sub-panel layer with smooth enter/exit */}
+          {subPanelPresence.shouldRender ? (
+            <div
+              aria-hidden={!subPanelPresence.isVisible || undefined}
+              className={`apple-transition-sheet absolute inset-0 flex flex-col ${
+                subPanelPresence.isVisible
+                  ? "translate-y-0 opacity-100 pointer-events-auto"
+                  : "translate-y-10 opacity-0 pointer-events-none"
+              }`}
+            >
+              {/* Compact mini-header with artwork, title, Like, and Shuffle/Repeat/Autoplay pills */}
+              <div className="shrink-0 space-y-3 border-b border-white/12 px-5 pb-3 pt-1">
+                <div className="flex items-center gap-3">
+                  <TrackArtwork
+                    track={currentTrack}
+                    isPlaying={isPlaying}
+                    sizeClass="h-11 w-11"
+                    iconSizeClass="h-5 w-5"
+                    roundedClass="rounded-lg"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[15px] font-semibold text-white">
+                      {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
+                    </p>
+                    <p className="truncate text-[13px] text-white/80">
+                      {currentTrack
+                        ? currentTrack.artist
+                        : "Chọn một bài hát để bắt đầu"}
+                    </p>
+                  </div>
+                  <LikeButton
+                    track={currentTrack}
+                    variant="mobile-sheet"
+                    theme="immersive"
+                  />
+                </div>
+
+                <div className="flex items-center gap-2 overflow-x-auto">
+                  <button
+                    type="button"
+                    onClick={toggleShuffle}
+                    aria-pressed={isShuffled}
+                    aria-label={isShuffled ? "Tắt phát ngẫu nhiên" : "Bật phát ngẫu nhiên"}
+                    className={`apple-press inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
+                      isShuffled
+                        ? "bg-white text-[#141416]"
+                        : "bg-white/14 text-white/90 hover:bg-white/20"
+                    }`}
+                  >
+                    <Shuffle className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Ngẫu nhiên</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={cycleRepeatMode}
+                    aria-pressed={repeatMode !== "off"}
+                    aria-label={getRepeatAriaLabel(repeatMode)}
+                    className={`apple-press inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
+                      repeatMode !== "off"
+                        ? "bg-white text-[#141416]"
+                        : "bg-white/14 text-white/90 hover:bg-white/20"
+                    }`}
+                  >
+                    {repeatMode === "one" ? (
+                      <Repeat1 className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <Repeat className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{repeatLabel}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={toggleAutoplay}
+                    aria-pressed={autoplayEnabled}
+                    aria-label="Tự động phát tiếp (Autoplay)"
+                    className={`apple-press inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
+                      autoplayEnabled
+                        ? "bg-white text-[#141416]"
+                        : "bg-white/14 text-white/90 hover:bg-white/20"
+                    }`}
+                  >
+                    <InfinityIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Autoplay</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Active panel content */}
+              <div
+                role="tabpanel"
+                aria-label={renderedSubTab === "lyrics" ? "Lời bài hát" : "Hàng đợi"}
+                className="flex min-h-0 flex-1 flex-col bg-[rgba(10,10,12,0.28)]"
+              >
+                <div
+                  key={renderedSubTab}
+                  className="apple-panel-swap flex min-h-0 flex-1 flex-col"
+                >
+                  {renderedSubTab === "lyrics" ? (
+                    <LyricsContent
+                      variant="mobile"
+                      theme="immersive"
+                      active={isPlayerSheetOpen && activeTab === "lyrics"}
+                    />
+                  ) : (
+                    <QueueListContent
+                      variant="mobile"
+                      theme="immersive"
+                      hideCurrent
+                      hideAutoplay
+                    />
+                  )}
+                </div>
+              </div>
+
+              {/* Persistent compact scrubber & transport */}
+              <div className="shrink-0 space-y-2 border-t border-white/12 px-5 pb-2 pt-3">
+                <WaveformScrubber
+                  trackId={currentTrack?.id}
+                  currentTime={currentTime}
+                  duration={effectiveDuration}
+                  onSeek={seekTo}
+                  disabled={!currentTrack || effectiveDuration <= 0}
+                  theme="immersive"
+                  timeDisplay="remaining"
+                  timeLayout="stacked"
+                  size="comfortable"
+                  barCount={44}
+                />
+
+                <div className="flex items-center justify-center gap-6">
+                  <button
+                    type="button"
+                    onClick={prevTrack}
+                    disabled={!hasQueueControls}
+                    aria-label="Bài trước"
+                    className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <SkipBack className="h-6 w-6 fill-current" aria-hidden="true" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={togglePlayPause}
+                    disabled={!currentTrack}
+                    aria-label={isPlaying ? "Tạm dừng" : "Phát nhạc"}
+                    className="apple-press flex h-12 w-12 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-white text-[#141416] shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    {isPlaying ? (
+                      <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+                    ) : (
+                      <Play className="h-5 w-5 translate-x-[0.5px] fill-current" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => nextTrack()}
+                    disabled={!hasQueueControls}
+                    aria-label="Bài tiếp theo"
+                    className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    <SkipForward className="h-6 w-6 fill-current" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
 
         {/* Bottom bar: Lyrics & Queue toggles (no SharePlay emoji reaction bar) */}
         <footer className="flex shrink-0 items-center justify-center gap-6 px-6 pt-1">

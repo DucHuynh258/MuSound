@@ -330,7 +330,7 @@ export function LyricsContent({
               type="button"
               disabled={applyingSelection}
               onClick={() => void handleApplyCandidate(candidate)}
-              className="flex w-full items-center justify-between gap-3 rounded-xl bg-[var(--fill-subtle)] px-3 py-2.5 text-left transition-opacity hover:opacity-90 disabled:opacity-50"
+              className="apple-press flex w-full items-center justify-between gap-3 rounded-xl bg-[var(--fill-subtle)] px-3 py-2.5 text-left hover:opacity-90 disabled:opacity-50"
             >
               <div className="min-w-0 flex-1">
                 <p className="truncate text-[13px] font-semibold text-[var(--label)]">
@@ -388,7 +388,7 @@ export function LyricsContent({
           <button
             type="button"
             onClick={() => void loadLyrics(currentTrack.id, { force: true })}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85"
+            className="apple-press inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--accent-text)] hover:opacity-85"
           >
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
             <span>Thử lại</span>
@@ -396,7 +396,7 @@ export function LyricsContent({
           <button
             type="button"
             onClick={openManualSearch}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--label)] transition-opacity hover:opacity-85"
+            className="apple-press inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--label)] hover:opacity-85"
           >
             <Search className="h-4 w-4" aria-hidden="true" />
             <span>Tìm lời thủ công</span>
@@ -424,7 +424,7 @@ export function LyricsContent({
           <button
             type="button"
             onClick={() => void loadLyrics(currentTrack.id, { force: true })}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--accent-text)] transition-opacity hover:opacity-85"
+            className="apple-press inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--accent-text)] hover:opacity-85"
           >
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
             <span>Thử lại</span>
@@ -432,7 +432,7 @@ export function LyricsContent({
           <button
             type="button"
             onClick={openManualSearch}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--label)] transition-opacity hover:opacity-85"
+            className="apple-press inline-flex min-h-[44px] items-center gap-2 rounded-full bg-[var(--fill-subtle)] px-4 text-[13px] font-semibold text-[var(--label)] hover:opacity-85"
           >
             <Search className="h-4 w-4" aria-hidden="true" />
             <span>Tìm lời thủ công</span>
@@ -641,7 +641,7 @@ export function LyricsContent({
                   clearPauseTimer();
                   setAutoScrollPaused(false);
                 }}
-                className={`block w-full cursor-pointer rounded-xl px-3 py-2 text-left transition-all motion-reduce:transition-none hover:bg-[var(--fill-subtle)] ${
+                className={`apple-press-subtle block w-full cursor-pointer rounded-xl px-3 py-2 text-left transition-all motion-reduce:transition-none hover:bg-[var(--fill-subtle)] ${
                   variant === "mobile" ? "min-h-[44px]" : "min-h-[36px]"
                 } ${
                   pickSyncLineMode

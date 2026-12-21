@@ -1,6 +1,12 @@
 "use client";
 
 import { Disc3 } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  type ArtworkQuality,
+  getArtworkCandidates,
+  isYouTubePlaceholderDimensions,
+} from "../lib/artworkUrl";
 import type { PlayableTrack } from "../lib/localLibrary";
 
 interface TrackArtworkProps {
@@ -9,6 +15,8 @@ interface TrackArtworkProps {
   sizeClass?: string;
   iconSizeClass?: string;
   roundedClass?: string;
+  quality?: ArtworkQuality;
+  priority?: boolean;
 }
 
 export function TrackArtwork({
@@ -17,17 +25,59 @@ export function TrackArtwork({
   sizeClass = "h-10 w-10",
   iconSizeClass = "h-5 w-5",
   roundedClass = "rounded-lg",
+  quality = "standard",
+  priority = false,
 }: TrackArtworkProps) {
-  if (track?.thumbnailUrl) {
+  const thumbnailUrl = track?.thumbnailUrl ?? null;
+  const candidates = useMemo(
+    () => getArtworkCandidates(thumbnailUrl, { quality }),
+    [thumbnailUrl, quality]
+  );
+
+  const sourceKey = `${thumbnailUrl ?? ""}|${quality}`;
+  const [attempt, setAttempt] = useState<{ key: string; index: number }>({
+    key: sourceKey,
+    index: 0,
+  });
+
+  const activeIndex = attempt.key === sourceKey ? attempt.index : 0;
+  const activeSrc = candidates[activeIndex] ?? null;
+
+  const advanceCandidate = () => {
+    setAttempt((prev) => {
+      const currentIndex = prev.key === sourceKey ? prev.index : 0;
+      return {
+        key: sourceKey,
+        index: currentIndex + 1,
+      };
+    });
+  };
+
+  if (activeSrc && track) {
     return (
       <div
         className={`relative shrink-0 overflow-hidden bg-[var(--fill-subtle)] ${sizeClass} ${roundedClass}`}
       >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={track.thumbnailUrl}
+          src={activeSrc}
           alt={`Ảnh bìa ${track.title}`}
           className="h-full w-full object-cover"
-          loading="lazy"
+          loading={priority ? "eager" : "lazy"}
+          decoding="async"
+          fetchPriority={priority ? "high" : undefined}
+          onError={advanceCandidate}
+          onLoad={(event) => {
+            if (
+              activeIndex < candidates.length - 1 &&
+              isYouTubePlaceholderDimensions(
+                event.currentTarget.naturalWidth,
+                event.currentTarget.naturalHeight
+              )
+            ) {
+              advanceCandidate();
+            }
+          }}
         />
       </div>
     );

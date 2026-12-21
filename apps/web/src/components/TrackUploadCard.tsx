@@ -182,7 +182,7 @@ export function TrackUploadCard() {
               type="button"
               onClick={() => fileInputRef.current?.click()}
               disabled={uploading}
-              className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-4 text-[14px] font-medium text-[var(--label)] transition-colors hover:bg-[var(--fill-subtle)] disabled:opacity-60 min-[900px]:min-h-[36px]"
+              className="apple-press flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-4 text-[14px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:opacity-60 min-[900px]:min-h-[36px]"
             >
               <FileAudio className="h-4 w-4 shrink-0 text-[var(--label-2)]" aria-hidden="true" />
               <span>{selectedFile ? "Đổi tệp khác" : "Chọn tệp từ máy"}</span>
@@ -240,7 +240,7 @@ export function TrackUploadCard() {
           <button
             type="submit"
             disabled={uploading}
-            className="flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:min-h-[38px]"
+            className="apple-press flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60 min-[900px]:min-h-[38px]"
             style={{ backgroundColor: "var(--accent-fill)" }}
           >
             <Upload className="h-4 w-4 shrink-0" aria-hidden="true" />

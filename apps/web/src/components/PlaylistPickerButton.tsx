@@ -36,7 +36,7 @@ export function PlaylistPickerButton({
   const [addingPlaylistId, setAddingPlaylistId] = useState<string | null>(null);
   const [addedPlaylistId, setAddedPlaylistId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const dialogPresence = useAnimatedPresence(open, { durationMs: 340 });
+  const dialogPresence = useAnimatedPresence(open, { durationMs: 380 });
   const dialogRef = useRef<HTMLDivElement | null>(null);
 
   const handleClose = useCallback(() => {
@@ -110,7 +110,7 @@ export function PlaylistPickerButton({
         <Portal>
           <div
             aria-hidden={!dialogPresence.isVisible || undefined}
-            className={`apple-transition-sheet fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 min-[900px]:items-center min-[900px]:p-4 ${
+            className={`apple-transition-fade fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 min-[900px]:items-center min-[900px]:p-4 ${
               dialogPresence.isVisible ? "opacity-100" : "pointer-events-none opacity-0"
             }`}
             onClick={(event) => {
@@ -125,12 +125,16 @@ export function PlaylistPickerButton({
               aria-modal="true"
               aria-label={`Thêm ${trackTitle} vào playlist`}
               onClick={(event) => event.stopPropagation()}
-              className={`apple-glass apple-transition-sheet flex max-h-[80dvh] w-full flex-col rounded-t-3xl border border-[var(--separator)] p-5 min-[900px]:max-w-md min-[900px]:rounded-2xl ${
+              className={`apple-glass apple-transition-sheet flex max-h-[80dvh] w-full flex-col rounded-t-3xl border border-[var(--separator)] p-5 pt-3 min-[900px]:max-w-md min-[900px]:rounded-2xl min-[900px]:pt-5 ${
                 dialogPresence.isVisible
-                  ? "translate-y-0 scale-100 opacity-100 min-[900px]:translate-y-0 min-[900px]:scale-100"
-                  : "translate-y-8 opacity-0 min-[900px]:translate-y-2 min-[900px]:scale-[0.96]"
+                  ? "translate-y-0 opacity-100 min-[900px]:translate-y-0 min-[900px]:scale-100"
+                  : "translate-y-full opacity-0 min-[900px]:translate-y-3 min-[900px]:scale-[0.96]"
               }`}
             >
+            <div
+              aria-hidden="true"
+              className="mx-auto mb-3 h-1 w-9 shrink-0 rounded-full bg-[var(--separator)] min-[900px]:hidden"
+            />
             <div className="flex items-start justify-between gap-3 border-b border-[var(--separator)] pb-3">
               <div className="min-w-0">
                 <h3 className="text-[17px] font-semibold text-[var(--label)]">
