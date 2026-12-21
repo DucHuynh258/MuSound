@@ -3,6 +3,8 @@ import {
   likesListResponseSchema,
   recordHistoryInputSchema,
   recordHistoryResponseSchema,
+  recordTrackFeedbackInputSchema,
+  recordTrackFeedbackResponseSchema,
   toggleLikeResponseSchema,
 } from "@musound/shared";
 import { and, desc, eq, or, sql } from "drizzle-orm";
@@ -13,10 +15,12 @@ import { type TrackRow, likes, playHistory, tracks } from "../db/schema.js";
 import { toPublicTrack } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
 import type { CacheManager } from "../services/cacheManager.js";
+import { applyTrackFeedback, clearTrackFeedback } from "../services/feedback.js";
 import { recordPlayHistory } from "../services/history.js";
 
 const trackIdParamSchema = z.string().uuid();
 const HISTORY_LIMIT = 50;
+const DEFAULT_HISTORY_PAGE_SIZE = 20;
 
 async function findAccessibleTrack(
   trackId: string,
@@ -96,6 +100,8 @@ export function createLibraryRouter(cacheManager: CacheManager): Router {
       .values({ userId, trackId: track.id })
       .onConflictDoNothing();
 
+    await clearTrackFeedback(userId, track.id);
+
     let responseTrack = toPublicTrack(track);
     let cacheTriggered = false;
 
@@ -155,6 +161,63 @@ export function createLibraryRouter(cacheManager: CacheManager): Router {
 
     const userId = req.user!.id;
     const latestPlayedAt = sql<Date | string>`max(${playHistory.playedAt})`.as("latest_played_at");
+    const hasPagination = req.query.page !== undefined || req.query.pageSize !== undefined;
+    const visibilityFilter = and(
+      eq(playHistory.userId, userId),
+      or(eq(tracks.sourceType, "youtube"), eq(tracks.uploadedBy, userId))
+    );
+
+    if (hasPagination) {
+      const rawPage = Number(Array.isArray(req.query.page) ? req.query.page[0] : req.query.page);
+      const rawPageSize = Number(
+        Array.isArray(req.query.pageSize) ? req.query.pageSize[0] : req.query.pageSize
+      );
+      const pageSize =
+        Number.isFinite(rawPageSize) && rawPageSize > 0
+          ? Math.min(HISTORY_LIMIT, Math.max(1, Math.floor(rawPageSize)))
+          : DEFAULT_HISTORY_PAGE_SIZE;
+
+      const [countRow] = await db
+        .select({ total: sql<number>`count(distinct ${tracks.id})::int` })
+        .from(playHistory)
+        .innerJoin(tracks, eq(playHistory.trackId, tracks.id))
+        .where(visibilityFilter);
+      const total = countRow?.total ?? 0;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      const requestedPage =
+        Number.isFinite(rawPage) && rawPage > 0 ? Math.floor(rawPage) : 1;
+      const page = Math.min(requestedPage, totalPages);
+      const offset = (page - 1) * pageSize;
+
+      const rows = await db
+        .select({
+          track: tracks,
+          playedAt: latestPlayedAt,
+        })
+        .from(playHistory)
+        .innerJoin(tracks, eq(playHistory.trackId, tracks.id))
+        .where(visibilityFilter)
+        .groupBy(tracks.id)
+        .orderBy(desc(latestPlayedAt))
+        .limit(pageSize)
+        .offset(offset);
+
+      const entries = rows.map((row) => ({
+        track: toPublicTrack(row.track),
+        playedAt: new Date(row.playedAt).toISOString(),
+      }));
+
+      res.status(200).json(
+        historyListResponseSchema.parse({
+          tracks: entries.map((entry) => entry.track),
+          entries,
+          page,
+          pageSize,
+          total,
+        })
+      );
+      return;
+    }
 
     const rows = await db
       .select({
@@ -163,12 +226,7 @@ export function createLibraryRouter(cacheManager: CacheManager): Router {
       })
       .from(playHistory)
       .innerJoin(tracks, eq(playHistory.trackId, tracks.id))
-      .where(
-        and(
-          eq(playHistory.userId, userId),
-          or(eq(tracks.sourceType, "youtube"), eq(tracks.uploadedBy, userId))
-        )
-      )
+      .where(visibilityFilter)
       .groupBy(tracks.id)
       .orderBy(desc(latestPlayedAt))
       .limit(HISTORY_LIMIT);
@@ -214,6 +272,31 @@ export function createLibraryRouter(cacheManager: CacheManager): Router {
         playedAt: (recorded?.playedAt ?? new Date()).toISOString(),
       })
     );
+  });
+
+  router.post("/library/feedback", requireAuth, async (req, res) => {
+    const parsed = recordTrackFeedbackInputSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      const flattened = parsed.error.flatten();
+      const firstErr =
+        Object.values(flattened.fieldErrors).flat().find(Boolean) ??
+        "Dữ liệu phản hồi không hợp lệ";
+      res.status(400).json({
+        error: firstErr,
+        code: "VALIDATION_ERROR",
+        fieldErrors: flattened.fieldErrors,
+      });
+      return;
+    }
+
+    const userId = req.user!.id;
+    const track = await findAccessibleTrack(parsed.data.trackId, userId, res);
+    if (!track) {
+      return;
+    }
+
+    const result = await applyTrackFeedback(userId, track.id, parsed.data.event);
+    res.status(200).json(recordTrackFeedbackResponseSchema.parse(result));
   });
 
   return router;

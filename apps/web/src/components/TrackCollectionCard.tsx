@@ -11,15 +11,25 @@ import {
   Play,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { usePagination } from "../hooks/usePagination";
 import { formatDuration, formatFileSize } from "../lib/format";
+import { paginate } from "../lib/pagination";
 import { usePlayerStore } from "../store/playerStore";
 import { useToastStore } from "../store/toastStore";
 import { LikeButton } from "./LikeButton";
 import { OfflineDownloadButton } from "./OfflineDownloadButton";
+import { Pager } from "./Pager";
 import { PlayingEqualizer } from "./PlayingEqualizer";
 import { PlaylistPickerButton } from "./PlaylistPickerButton";
 import { TrackArtwork } from "./TrackArtwork";
+
+interface ServerPaginationConfig {
+  page: number;
+  totalPages: number;
+  onPageChange: (page: number) => void;
+  disabled?: boolean;
+}
 
 interface TrackCollectionCardProps {
   title: string;
@@ -36,6 +46,8 @@ interface TrackCollectionCardProps {
   emptyActionLabel?: string;
   onEmptyAction?: () => void;
   maxItems?: number;
+  pageSize?: number;
+  serverPagination?: ServerPaginationConfig;
 }
 
 export function TrackCollectionCard({
@@ -53,6 +65,8 @@ export function TrackCollectionCard({
   emptyActionLabel,
   onEmptyAction,
   maxItems,
+  pageSize = 20,
+  serverPagination,
 }: TrackCollectionCardProps) {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
@@ -85,18 +99,48 @@ export function TrackCollectionCard({
     }, 1500);
   }
 
-  const visibleTracks = typeof maxItems === "number" ? tracks.slice(0, maxItems) : tracks;
+  const baseTracks = useMemo(
+    () => (typeof maxItems === "number" ? tracks.slice(0, maxItems) : tracks),
+    [tracks, maxItems]
+  );
+  const clientPaging = usePagination(baseTracks.length, pageSize);
+  const paged = useMemo(
+    () =>
+      serverPagination
+        ? { pageItems: baseTracks, page: serverPagination.page, totalPages: serverPagination.totalPages }
+        : paginate(baseTracks, clientPaging.page, pageSize),
+    [baseTracks, clientPaging.page, pageSize, serverPagination]
+  );
+  const visibleTracks = paged.pageItems;
+  const activePage = serverPagination ? serverPagination.page : paged.page;
+  const activeTotalPages = serverPagination ? serverPagination.totalPages : paged.totalPages;
+  const handlePageChange = (nextPage: number) => {
+    if (serverPagination) {
+      serverPagination.onPageChange(nextPage);
+      const el = clientPaging.containerRef.current;
+      if (el && typeof el.scrollIntoView === "function") {
+        const prefersReducedMotion =
+          typeof window !== "undefined" &&
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        el.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion ? "auto" : "smooth" });
+      }
+      return;
+    }
+    clientPaging.setPage(nextPage);
+  };
 
   function handleTrackAction(track: Track) {
     if (currentTrack?.id === track.id) {
       togglePlayPause();
     } else {
-      playNow(track, visibleTracks);
+      playNow(track, baseTracks);
     }
   }
 
   return (
     <section
+      ref={clientPaging.containerRef}
       aria-label={ariaLabel}
       className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
     >
@@ -306,6 +350,17 @@ export function TrackCollectionCard({
           })}
         </ul>
       )}
+      {!error && visibleTracks.length > 0 && activeTotalPages > 1 ? (
+        <div className="border-t border-[var(--separator)] px-5 pb-4 pt-2">
+          <Pager
+            page={activePage}
+            totalPages={activeTotalPages}
+            onPageChange={handlePageChange}
+            ariaLabel={`Phân trang ${ariaLabel}`}
+            disabled={serverPagination?.disabled ?? loading}
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

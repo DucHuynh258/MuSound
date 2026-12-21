@@ -14,14 +14,19 @@ import {
   RefreshCw,
   Trash2,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { usePagination } from "../hooks/usePagination";
 import { formatDuration, formatFileSize } from "../lib/format";
 import type { LocalTrack } from "../lib/localLibrary";
+import { paginate } from "../lib/pagination";
 import { useLocalLibraryStore } from "../store/localLibraryStore";
 import { usePlayerStore } from "../store/playerStore";
 import { useToastStore } from "../store/toastStore";
+import { Pager } from "./Pager";
 import { PlayingEqualizer } from "./PlayingEqualizer";
 import { TrackArtwork } from "./TrackArtwork";
+
+const LOCAL_LIBRARY_PAGE_SIZE = 20;
 
 function folderDisplayName(folderPath: string): string {
   const cleaned = folderPath.replace(/[\\/]+$/, "");
@@ -87,9 +92,15 @@ export function LocalLibrarySection() {
   }
 
   const busy = loading || scanning;
+  const paging = usePagination(tracks.length, LOCAL_LIBRARY_PAGE_SIZE);
+  const pagedTracks = useMemo(
+    () => paginate(tracks, paging.page, LOCAL_LIBRARY_PAGE_SIZE),
+    [tracks, paging.page]
+  );
 
   return (
     <section
+      ref={paging.containerRef}
       aria-label="Nhạc trên máy"
       className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
     >
@@ -236,7 +247,7 @@ export function LocalLibrarySection() {
         </div>
       ) : (
         <ul className="divide-y divide-[var(--separator)]">
-          {tracks.map((track) => {
+          {pagedTracks.pageItems.map((track) => {
             const isCurrent = currentTrack?.id === track.id;
             const isRowPlaying = isCurrent && isPlaying;
             const sizeLabel = formatFileSize(track.fileSizeBytes);
@@ -375,6 +386,16 @@ export function LocalLibrarySection() {
           })}
         </ul>
       )}
+      {!error && pagedTracks.pageItems.length > 0 && pagedTracks.totalPages > 1 ? (
+        <div className="border-t border-[var(--separator)] px-5 pb-4 pt-2">
+          <Pager
+            page={pagedTracks.page}
+            totalPages={pagedTracks.totalPages}
+            onPageChange={paging.setPage}
+            ariaLabel="Phân trang nhạc trên máy"
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

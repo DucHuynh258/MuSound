@@ -390,5 +390,31 @@ describe("Library Likes & Play History HTTP seam", () => {
     const parsedHistory = historyListResponseSchema.parse(historyRes.body);
     expect(parsedHistory.tracks.map((t) => t.id)).toEqual([trackA.id, trackC.id, trackB.id]);
     expect(parsedHistory.entries.map((e) => e.track.id)).toEqual([trackA.id, trackC.id, trackB.id]);
+    expect(parsedHistory.page).toBeUndefined();
+    expect(parsedHistory.total).toBeUndefined();
+
+    // Verify server-side pagination returns accurate page, pageSize, total, and sliced tracks
+    const page1Res = await agent.get("/api/history?page=1&pageSize=2");
+    expect(page1Res.status).toBe(200);
+    const page1 = historyListResponseSchema.parse(page1Res.body);
+    expect(page1.page).toBe(1);
+    expect(page1.pageSize).toBe(2);
+    expect(page1.total).toBe(3);
+    expect(page1.tracks.map((t) => t.id)).toEqual([trackA.id, trackC.id]);
+
+    const page2Res = await agent.get("/api/history?page=2&pageSize=2");
+    expect(page2Res.status).toBe(200);
+    const page2 = historyListResponseSchema.parse(page2Res.body);
+    expect(page2.page).toBe(2);
+    expect(page2.pageSize).toBe(2);
+    expect(page2.total).toBe(3);
+    expect(page2.tracks.map((t) => t.id)).toEqual([trackB.id]);
+
+    // Out-of-range page clamps to last page
+    const page99Res = await agent.get("/api/history?page=99&pageSize=2");
+    expect(page99Res.status).toBe(200);
+    const page99 = historyListResponseSchema.parse(page99Res.body);
+    expect(page99.page).toBe(2);
+    expect(page99.tracks.map((t) => t.id)).toEqual([trackB.id]);
   });
 });

@@ -3,19 +3,27 @@
 import { create } from "zustand";
 
 export const DEFAULT_TOAST_DURATION_MS = 2400;
+export const ACTION_TOAST_DURATION_MS = 5000;
 
 export type ToastTone = "default" | "success" | "error";
+
+export interface ToastAction {
+  label: string;
+  onAction: () => void;
+}
 
 export interface ToastItem {
   id: number;
   message: string;
   tone: ToastTone;
   durationMs: number;
+  action?: ToastAction;
 }
 
 export interface ShowToastOptions {
   tone?: ToastTone;
   durationMs?: number;
+  action?: ToastAction;
 }
 
 interface ToastState {
@@ -49,12 +57,15 @@ export const useToastStore = create<ToastState>((set, get) => ({
     const id = ++nextToastId;
     const tone: ToastTone = options?.tone ?? "default";
     const requestedDuration = options?.durationMs;
+    const defaultDuration = options?.action
+      ? ACTION_TOAST_DURATION_MS
+      : DEFAULT_TOAST_DURATION_MS;
     const durationMs =
       typeof requestedDuration === "number" &&
       Number.isFinite(requestedDuration) &&
       requestedDuration > 0
         ? requestedDuration
-        : DEFAULT_TOAST_DURATION_MS;
+        : defaultDuration;
 
     set({
       toast: {
@@ -62,6 +73,7 @@ export const useToastStore = create<ToastState>((set, get) => ({
         message: trimmed,
         tone,
         durationMs,
+        action: options?.action,
       },
     });
 

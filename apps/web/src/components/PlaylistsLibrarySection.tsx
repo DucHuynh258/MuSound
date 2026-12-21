@@ -1,12 +1,17 @@
 "use client";
 
 import { AlertCircle, ChevronRight, Disc3, Download, ListMusic, Plus, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
+import { usePagination } from "../hooks/usePagination";
+import { paginate } from "../lib/pagination";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
 import { ImportYouTubePlaylistDialog } from "./ImportYouTubePlaylistDialog";
+import { Pager } from "./Pager";
 import { PlaylistArtwork } from "./PlaylistArtwork";
+
+const PLAYLISTS_PAGE_SIZE = 12;
 
 interface PlaylistsLibrarySectionProps {
   onSelectPlaylist: (playlistId: string) => void;
@@ -20,9 +25,15 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
   const [showCreate, setShowCreate] = useState(false);
   const [showImport, setShowImport] = useState(false);
   const createPresence = useAnimatedPresence(showCreate, { durationMs: 260 });
+  const paging = usePagination(playlists.length, PLAYLISTS_PAGE_SIZE);
+  const paged = useMemo(
+    () => paginate(playlists, paging.page, PLAYLISTS_PAGE_SIZE),
+    [playlists, paging.page]
+  );
 
   return (
     <section
+      ref={paging.containerRef}
       aria-label="Playlist của bạn"
       className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
     >
@@ -142,7 +153,7 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
         </div>
       ) : (
         <ul className="divide-y divide-[var(--separator)]">
-          {playlists.map((playlist) => (
+          {paged.pageItems.map((playlist) => (
             <li key={playlist.id}>
               <button
                 type="button"
@@ -176,6 +187,16 @@ export function PlaylistsLibrarySection({ onSelectPlaylist }: PlaylistsLibrarySe
           ))}
         </ul>
       )}
+      {!error && paged.pageItems.length > 0 && paged.totalPages > 1 ? (
+        <div className="border-t border-[var(--separator)] px-5 pb-4 pt-2">
+          <Pager
+            page={paged.page}
+            totalPages={paged.totalPages}
+            onPageChange={paging.setPage}
+            ariaLabel="Phân trang danh sách playlist"
+          />
+        </div>
+      ) : null}
 
       <ImportYouTubePlaylistDialog
         open={showImport}

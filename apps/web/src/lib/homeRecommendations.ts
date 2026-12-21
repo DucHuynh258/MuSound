@@ -1,11 +1,12 @@
 import type { RelatedTracksResponse, Track } from "@musound/shared";
-import { fetchRelatedTracks } from "./api";
+import { fetchRecommendations } from "./api";
 import { type PlayableTrack, isLocalTrack } from "./localLibrary";
 
-export const HOME_RECOMMENDATIONS_LIMIT = 12;
+export const HOME_RECOMMENDATIONS_LIMIT = 20;
+export const MAX_HOME_SEED_TRACKS = 3;
 
-export type RelatedTracksFetcher = (
-  seedTrackId: string,
+export type RecommendationsFetcher = (
+  seedIds: string[],
   options?: { limit?: number }
 ) => Promise<RelatedTracksResponse>;
 
@@ -13,56 +14,94 @@ const recommendationsCache = new Map<string, Track[]>();
 const inFlightRequests = new Map<string, Promise<Track[]>>();
 let cacheGeneration = 0;
 
+export function pickRecommendationSeedTracks(
+  historyTracks: readonly PlayableTrack[],
+  likedTracks: readonly PlayableTrack[],
+  maxSeeds = MAX_HOME_SEED_TRACKS
+): Track[] {
+  const picked: Track[] = [];
+  const seen = new Set<string>();
+
+  for (const track of historyTracks) {
+    if (picked.length >= maxSeeds) {
+      return picked;
+    }
+    if (!isLocalTrack(track) && !seen.has(track.id)) {
+      seen.add(track.id);
+      picked.push(track);
+    }
+  }
+  for (const track of likedTracks) {
+    if (picked.length >= maxSeeds) {
+      return picked;
+    }
+    if (!isLocalTrack(track) && !seen.has(track.id)) {
+      seen.add(track.id);
+      picked.push(track);
+    }
+  }
+  return picked;
+}
+
 export function pickRecommendationSeedTrack(
   historyTracks: readonly PlayableTrack[],
   likedTracks: readonly PlayableTrack[]
 ): Track | null {
-  for (const track of historyTracks) {
-    if (!isLocalTrack(track)) {
-      return track;
-    }
-  }
-  for (const track of likedTracks) {
-    if (!isLocalTrack(track)) {
-      return track;
-    }
-  }
-  return null;
+  return pickRecommendationSeedTracks(historyTracks, likedTracks, 1)[0] ?? null;
 }
 
-export function getCachedHomeRecommendations(seedTrackId: string): Track[] | undefined {
-  return recommendationsCache.get(seedTrackId);
+function normalizeSeedKey(seedInput: string | readonly string[]): {
+  seedIds: string[];
+  cacheKey: string;
+} {
+  const raw = Array.isArray(seedInput) ? seedInput : [seedInput];
+  const seedIds = Array.from(new Set(raw.filter(Boolean))).slice(0, MAX_HOME_SEED_TRACKS);
+  return { seedIds, cacheKey: seedIds.join(",") };
+}
+
+export function getCachedHomeRecommendations(
+  seedInput: string | readonly string[]
+): Track[] | undefined {
+  const { cacheKey } = normalizeSeedKey(seedInput);
+  if (!cacheKey) {
+    return undefined;
+  }
+  return recommendationsCache.get(cacheKey);
 }
 
 export function loadHomeRecommendations(
-  seedTrackId: string,
-  fetcher: RelatedTracksFetcher = fetchRelatedTracks
+  seedInput: string | readonly string[],
+  fetcher: RecommendationsFetcher = fetchRecommendations
 ): Promise<Track[]> {
-  if (recommendationsCache.has(seedTrackId)) {
-    return Promise.resolve(recommendationsCache.get(seedTrackId) ?? []);
+  const { seedIds, cacheKey } = normalizeSeedKey(seedInput);
+  if (!cacheKey) {
+    return Promise.resolve([]);
+  }
+  if (recommendationsCache.has(cacheKey)) {
+    return Promise.resolve(recommendationsCache.get(cacheKey) ?? []);
   }
 
-  const existing = inFlightRequests.get(seedTrackId);
+  const existing = inFlightRequests.get(cacheKey);
   if (existing) {
     return existing;
   }
 
   const generation = cacheGeneration;
-  const promise = fetcher(seedTrackId, { limit: HOME_RECOMMENDATIONS_LIMIT })
+  const promise = fetcher(seedIds, { limit: HOME_RECOMMENDATIONS_LIMIT })
     .then((response) => {
       const tracks = response?.tracks ?? [];
       if (generation === cacheGeneration) {
-        recommendationsCache.set(seedTrackId, tracks);
+        recommendationsCache.set(cacheKey, tracks);
       }
       return tracks;
     })
     .finally(() => {
       if (generation === cacheGeneration) {
-        inFlightRequests.delete(seedTrackId);
+        inFlightRequests.delete(cacheKey);
       }
     });
 
-  inFlightRequests.set(seedTrackId, promise);
+  inFlightRequests.set(cacheKey, promise);
   return promise;
 }
 

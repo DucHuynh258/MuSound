@@ -11,16 +11,21 @@ import {
   Play,
   RefreshCw,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { usePagination } from "../hooks/usePagination";
 import { formatDuration, formatFileSize } from "../lib/format";
+import { paginate } from "../lib/pagination";
 import { usePlayerStore } from "../store/playerStore";
 import { useToastStore } from "../store/toastStore";
 import { useTracksStore } from "../store/tracksStore";
 import { LikeButton } from "./LikeButton";
 import { OfflineDownloadButton } from "./OfflineDownloadButton";
+import { Pager } from "./Pager";
 import { PlayingEqualizer } from "./PlayingEqualizer";
 import { PlaylistPickerButton } from "./PlaylistPickerButton";
 import { TrackArtwork } from "./TrackArtwork";
+
+const TRACKS_PAGE_SIZE = 20;
 
 export function TrackList() {
   const { tracks, loading, error, loadTracks } = useTracksStore();
@@ -30,6 +35,11 @@ export function TrackList() {
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const playNext = usePlayerStore((state) => state.playNext);
   const enqueue = usePlayerStore((state) => state.enqueue);
+  const paging = usePagination(tracks.length, TRACKS_PAGE_SIZE);
+  const paged = useMemo(
+    () => paginate(tracks, paging.page, TRACKS_PAGE_SIZE),
+    [tracks, paging.page]
+  );
 
   const [queuedFeedback, setQueuedFeedback] = useState<{
     trackId: string;
@@ -65,6 +75,7 @@ export function TrackList() {
 
   return (
     <section
+      ref={paging.containerRef}
       aria-label="Kho nhạc đã tải lên và đã lưu đệm"
       className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
     >
@@ -130,7 +141,7 @@ export function TrackList() {
         </div>
       ) : (
         <ul className="divide-y divide-[var(--separator)]">
-          {tracks.map((track) => {
+          {paged.pageItems.map((track) => {
             const isCurrent = currentTrack?.id === track.id;
             const isRowPlaying = isCurrent && isPlaying;
             const sizeLabel = formatFileSize(track.fileSizeBytes);
@@ -273,6 +284,16 @@ export function TrackList() {
           })}
         </ul>
       )}
+      {!error && paged.pageItems.length > 0 && paged.totalPages > 1 ? (
+        <div className="border-t border-[var(--separator)] px-5 pb-4 pt-2">
+          <Pager
+            page={paged.page}
+            totalPages={paged.totalPages}
+            onPageChange={paging.setPage}
+            ariaLabel="Phân trang kho nhạc đã tải lên"
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

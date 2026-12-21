@@ -8,6 +8,7 @@ import {
   getAudioExtension,
   getDefaultMimeTypeForExtension,
   lyricsSearchResponseSchema,
+  prefetchTrackResponseSchema,
   relatedTracksResponseSchema,
   resolveYouTubeInputSchema,
   selectTrackLyricsInputSchema,
@@ -16,13 +17,13 @@ import {
   updateTrackLyricsOffsetInputSchema,
   uploadTrackMetadataSchema,
 } from "@musound/shared";
-import { and, desc, eq, notInArray, or, sql } from "drizzle-orm";
+import { and, desc, eq, or, sql } from "drizzle-orm";
 import { type NextFunction, type Request, type Response, Router } from "express";
 import multer from "multer";
 import { z } from "zod";
 import { db } from "../db/index.js";
-import { type TrackRow, likes, playHistory, trackLyrics, tracks } from "../db/schema.js";
-import { deriveTitleFromFilename, toPublicTrack, upsertYouTubeTracks } from "../lib/tracks.js";
+import { trackLyrics, tracks } from "../db/schema.js";
+import { deriveTitleFromFilename, toPublicTrack } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
 import { type CacheManager, createCacheManager } from "../services/cacheManager.js";
 import { recordPlayHistory, shouldRecordStreamHistory } from "../services/history.js";
@@ -33,6 +34,11 @@ import {
   toPublicTrackLyrics,
 } from "../services/lyrics.js";
 import { type MusicProvider, StreamUnavailableError } from "../services/music.js";
+import {
+  DEFAULT_RECOMMENDATION_LIMIT,
+  MAX_RECOMMENDATION_LIMIT,
+  getRecommendations,
+} from "../services/recommendations.js";
 import { type SponsorBlockProvider, createSponsorBlockProvider } from "../services/sponsorblock.js";
 import {
   DEFAULT_SIGNED_URL_EXPIRES_SEC,
@@ -48,8 +54,8 @@ class InvalidAudioFormatError extends Error {
 }
 
 const trackIdParamSchema = z.string().uuid();
-const DEFAULT_RELATED_LIMIT = 10;
-const MAX_RELATED_LIMIT = 25;
+const DEFAULT_RELATED_LIMIT = DEFAULT_RECOMMENDATION_LIMIT;
+const MAX_RELATED_LIMIT = MAX_RECOMMENDATION_LIMIT;
 
 function parseRelatedLimit(raw: unknown): number {
   const first = Array.isArray(raw) ? raw[0] : raw;
@@ -75,125 +81,6 @@ function parseExcludeTrackIds(raw: unknown): string[] {
     }
   }
   return ids;
-}
-
-async function queryFallbackRelatedTracks(
-  seedTrack: TrackRow,
-  userId: string,
-  excludeIds: Set<string>,
-  needed: number
-): Promise<TrackRow[]> {
-  if (!db || needed <= 0) {
-    return [];
-  }
-
-  const picked: TrackRow[] = [];
-  const visibleToUser = or(eq(tracks.sourceType, "youtube"), eq(tracks.uploadedBy, userId));
-  const seedArtistLower = seedTrack.artist.trim().toLowerCase();
-
-  const appendUnique = (rows: TrackRow[]) => {
-    for (const row of rows) {
-      if (picked.length >= needed) {
-        break;
-      }
-      if (!excludeIds.has(row.id)) {
-        excludeIds.add(row.id);
-        picked.push(row);
-      }
-    }
-  };
-
-  // 1. Same artist (prefer cached tracks, then newest)
-  if (seedArtistLower && picked.length < needed) {
-    const sameArtistRows = await db
-      .select()
-      .from(tracks)
-      .where(
-        and(
-          visibleToUser,
-          sql`lower(btrim(${tracks.artist})) = ${seedArtistLower}`,
-          notInArray(tracks.id, Array.from(excludeIds))
-        )
-      )
-      .orderBy(
-        sql`CASE WHEN ${tracks.cacheStatus} = 'cached' THEN 0 ELSE 1 END`,
-        desc(tracks.createdAt)
-      )
-      .limit(needed - picked.length);
-    appendUnique(sameArtistRows);
-  }
-
-  // 2. User's Library tracks (liked tracks, then user's uploads)
-  if (picked.length < needed) {
-    const likedRows = await db
-      .select({ track: tracks })
-      .from(likes)
-      .innerJoin(tracks, eq(likes.trackId, tracks.id))
-      .where(
-        and(
-          eq(likes.userId, userId),
-          visibleToUser,
-          notInArray(tracks.id, Array.from(excludeIds))
-        )
-      )
-      .orderBy(desc(likes.createdAt))
-      .limit(needed - picked.length);
-    appendUnique(likedRows.map((entry) => entry.track));
-  }
-
-  if (picked.length < needed) {
-    const uploadedRows = await db
-      .select()
-      .from(tracks)
-      .where(
-        and(
-          eq(tracks.sourceType, "upload"),
-          eq(tracks.uploadedBy, userId),
-          notInArray(tracks.id, Array.from(excludeIds))
-        )
-      )
-      .orderBy(desc(tracks.createdAt))
-      .limit(needed - picked.length);
-    appendUnique(uploadedRows);
-  }
-
-  // 3. User's recent play history
-  if (picked.length < needed) {
-    const historyRows = await db
-      .select({ track: tracks })
-      .from(playHistory)
-      .innerJoin(tracks, eq(playHistory.trackId, tracks.id))
-      .where(
-        and(
-          eq(playHistory.userId, userId),
-          visibleToUser,
-          notInArray(tracks.id, Array.from(excludeIds))
-        )
-      )
-      .groupBy(tracks.id)
-      .orderBy(desc(sql`max(${playHistory.playedAt})`))
-      .limit(needed - picked.length);
-    appendUnique(historyRows.map((entry) => entry.track));
-  }
-
-  // 4. Recently cached tracks visible to user
-  if (picked.length < needed) {
-    const cachedRows = await db
-      .select()
-      .from(tracks)
-      .where(
-        and(
-          visibleToUser,
-          eq(tracks.cacheStatus, "cached"),
-          notInArray(tracks.id, Array.from(excludeIds))
-        )
-      )
-      .orderBy(desc(tracks.createdAt))
-      .limit(needed - picked.length);
-    appendUnique(cachedRows);
-  }
-
-  return picked;
 }
 
 const upload = multer({
@@ -697,59 +584,23 @@ export function createTracksRouter(
     }
 
     const limit = parseRelatedLimit(req.query.limit);
-    const excludeIds = new Set<string>([seedTrack.id, ...parseExcludeTrackIds(req.query.exclude)]);
-    const selectedTracks: TrackRow[] = [];
-    let gotFromProvider = false;
-    let gotFromFallback = false;
+    const excludeIds = parseExcludeTrackIds(req.query.exclude);
 
-    if (seedTrack.sourceType === "youtube" && seedTrack.sourceId) {
-      try {
-        const providerLimit = Math.min(MAX_RELATED_LIMIT, limit + excludeIds.size);
-        const candidates = await musicProvider.getRelated(seedTrack.sourceId, providerLimit);
-        const upsertedRows = await upsertYouTubeTracks(
-          db,
-          candidates.filter((candidate) => candidate.sourceId.trim() !== seedTrack.sourceId)
-        );
-        for (const row of upsertedRows) {
-          if (selectedTracks.length >= limit) {
-            break;
-          }
-          if (!excludeIds.has(row.id)) {
-            excludeIds.add(row.id);
-            selectedTracks.push(row);
-            gotFromProvider = true;
-          }
-        }
-      } catch {
-        // Fall through to PostgreSQL fallback when YouTube Mix/Radio fails
-      }
-    }
-
-    if (selectedTracks.length < limit) {
-      const fallbackRows = await queryFallbackRelatedTracks(
-        seedTrack,
-        userId,
-        excludeIds,
-        limit - selectedTracks.length
-      );
-      if (fallbackRows.length > 0) {
-        selectedTracks.push(...fallbackRows);
-        gotFromFallback = true;
-      }
-    }
-
-    const source =
-      gotFromProvider && gotFromFallback
-        ? "mixed"
-        : gotFromProvider
-          ? "youtube_radio"
-          : "library_fallback";
+    const result = await getRecommendations({
+      database: db,
+      musicProvider,
+      userId,
+      seedTracks: [seedTrack],
+      excludeIds,
+      limit,
+    });
 
     res.status(200).json(
       relatedTracksResponseSchema.parse({
-        seedTrackId: seedTrack.id,
-        source,
-        tracks: selectedTracks.map(toPublicTrack),
+        seedTrackId: result.seedTrackId,
+        source: result.source,
+        tracks: result.tracks.map(toPublicTrack),
+        reasonSeedByTrackId: result.reasonSeedByTrackId,
       })
     );
   });
@@ -1175,6 +1026,50 @@ export function createTracksRouter(
         },
       })
     );
+  });
+
+  router.post("/:id/prefetch", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const parsedId = trackIdParamSchema.safeParse(req.params.id);
+    if (!parsedId.success) {
+      res.status(400).json({ error: "Mã bài hát không hợp lệ", code: "INVALID_TRACK_ID" });
+      return;
+    }
+
+    const [track] = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.id, parsedId.data))
+      .limit(1);
+
+    if (!track) {
+      res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
+      return;
+    }
+
+    if (track.sourceType === "upload" && track.uploadedBy !== req.user!.id) {
+      res.status(403).json({
+        error: "Bạn không có quyền truy cập bài hát này",
+        code: "FORBIDDEN",
+      });
+      return;
+    }
+
+    if (track.sourceType !== "youtube" || !track.sourceId || track.cacheStatus === "cached") {
+      res.status(200).json(prefetchTrackResponseSchema.parse({ warmed: false }));
+      return;
+    }
+
+    try {
+      await musicProvider.getDirectStreamUrl(track.sourceId);
+      res.status(200).json(prefetchTrackResponseSchema.parse({ warmed: true }));
+    } catch {
+      res.status(200).json(prefetchTrackResponseSchema.parse({ warmed: false }));
+    }
   });
 
   return router;

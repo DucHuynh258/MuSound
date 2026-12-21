@@ -43,6 +43,13 @@
       "when": 1797752000000,
       "tag": "0005_track_lyrics_sync_offset",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797845000000,
+      "tag": "0006_track_feedback",
+      "breakpoints": true
     }
   ]
 }

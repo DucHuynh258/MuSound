@@ -19,13 +19,16 @@ import {
   type PlaylistDetailResponse,
   type PlaylistResponse,
   type PlaylistsListResponse,
+  type PrefetchTrackResponse,
   type RecordHistoryResponse,
+  type RecordTrackFeedbackResponse,
   type RegisterInput,
   type RelatedTracksResponse,
   type SearchResponse,
   type SelectTrackLyricsInput,
   type ToggleLikeResponse,
   type Track,
+  type TrackFeedbackEvent,
   type TrackListResponse,
   type TrackLyrics,
   type TrackLyricsResponse,
@@ -227,6 +230,42 @@ export async function fetchRelatedTracks(
       method: "GET",
     }
   );
+}
+
+export async function fetchRecommendations(
+  seeds: string[],
+  options?: { exclude?: string[]; limit?: number }
+): Promise<RelatedTracksResponse> {
+  const params = new URLSearchParams();
+  if (seeds.length > 0) {
+    params.set("seeds", seeds.slice(0, 3).join(","));
+  }
+  if (options?.exclude && options.exclude.length > 0) {
+    params.set("exclude", options.exclude.join(","));
+  }
+  if (typeof options?.limit === "number" && Number.isFinite(options.limit)) {
+    params.set("limit", String(Math.max(1, Math.floor(options.limit))));
+  }
+  const query = params.toString();
+  return apiFetch<RelatedTracksResponse>(`/api/recommendations${query ? `?${query}` : ""}`, {
+    method: "GET",
+  });
+}
+
+export async function recordTrackFeedback(
+  trackId: string,
+  event: TrackFeedbackEvent
+): Promise<RecordTrackFeedbackResponse> {
+  return apiFetch<RecordTrackFeedbackResponse>("/api/library/feedback", {
+    method: "POST",
+    body: JSON.stringify({ trackId, event }),
+  });
+}
+
+export async function prefetchTrackStream(trackId: string): Promise<PrefetchTrackResponse> {
+  return apiFetch<PrefetchTrackResponse>(`/api/tracks/${encodeURIComponent(trackId)}/prefetch`, {
+    method: "POST",
+  });
 }
 
 export async function fetchTrackLyrics(
@@ -453,6 +492,19 @@ export async function unlikeTrack(trackId: string): Promise<ToggleLikeResponse> 
 
 export async function fetchHistory(): Promise<HistoryListResponse> {
   return apiFetch<HistoryListResponse>("/api/history", {
+    method: "GET",
+  });
+}
+
+export async function fetchHistoryPage(
+  page: number,
+  pageSize = 20
+): Promise<HistoryListResponse> {
+  const params = new URLSearchParams({
+    page: String(Math.max(1, Math.floor(page))),
+    pageSize: String(Math.max(1, Math.floor(pageSize))),
+  });
+  return apiFetch<HistoryListResponse>(`/api/history?${params.toString()}`, {
     method: "GET",
   });
 }

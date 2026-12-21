@@ -146,8 +146,14 @@ export const relatedTracksResponseSchema = z.object({
   seedTrackId: z.string().uuid(),
   source: relatedTracksSourceSchema,
   tracks: z.array(trackSchema),
+  reasonSeedByTrackId: z.record(z.string().uuid(), z.string().uuid()).optional(),
 });
 export type RelatedTracksResponse = z.infer<typeof relatedTracksResponseSchema>;
+
+export const prefetchTrackResponseSchema = z.object({
+  warmed: z.boolean(),
+});
+export type PrefetchTrackResponse = z.infer<typeof prefetchTrackResponseSchema>;
 
 export const STREAM_UNAVAILABLE = "STREAM_UNAVAILABLE" as const;
 
@@ -414,8 +420,35 @@ export type PlayHistoryEntry = z.infer<typeof playHistoryEntrySchema>;
 export const historyListResponseSchema = z.object({
   tracks: z.array(trackSchema),
   entries: z.array(playHistoryEntrySchema),
+  page: z.number().int().positive().optional(),
+  pageSize: z.number().int().positive().optional(),
+  total: z.number().int().nonnegative().optional(),
 });
 export type HistoryListResponse = z.infer<typeof historyListResponseSchema>;
+
+export const trackFeedbackEventSchema = z.enum([
+  "suggestion_removed",
+  "suggestion_skipped",
+  "suggestion_ignored",
+  "suggestion_completed",
+  "not_interested",
+  "undo_removed",
+  "undo_not_interested",
+]);
+export type TrackFeedbackEvent = z.infer<typeof trackFeedbackEventSchema>;
+
+export const recordTrackFeedbackInputSchema = z.object({
+  trackId: z.string().uuid("Mã bài hát không hợp lệ"),
+  event: trackFeedbackEventSchema,
+});
+export type RecordTrackFeedbackInput = z.infer<typeof recordTrackFeedbackInputSchema>;
+
+export const recordTrackFeedbackResponseSchema = z.object({
+  trackId: z.string().uuid(),
+  score: z.number(),
+  suppressed: z.boolean(),
+});
+export type RecordTrackFeedbackResponse = z.infer<typeof recordTrackFeedbackResponseSchema>;
 
 export const recordHistoryInputSchema = z.object({
   trackId: z.string().uuid("Mã bài hát không hợp lệ"),

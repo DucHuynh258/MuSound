@@ -11,19 +11,32 @@ import { create } from "zustand";
 import {
   ApiError,
   fetchHistory,
+  fetchHistoryPage,
   fetchLikes,
   likeTrack,
   recordTrackHistory,
   unlikeTrack,
 } from "../lib/api";
 
+export const HISTORY_PAGE_SIZE = 20;
+
 export interface LibraryApiClient {
   fetchLikes?: () => Promise<LikesListResponse>;
   likeTrack?: (trackId: string) => Promise<ToggleLikeResponse>;
   unlikeTrack?: (trackId: string) => Promise<ToggleLikeResponse>;
   fetchHistory?: () => Promise<HistoryListResponse>;
+  fetchHistoryPage?: (page: number, pageSize?: number) => Promise<HistoryListResponse>;
   recordTrackHistory?: (trackId: string) => Promise<RecordHistoryResponse>;
   onTrackUpdated?: (track: Track) => void;
+}
+
+export interface HistoryPageState {
+  page: number;
+  pageSize: number;
+  total: number;
+  tracks: Track[];
+  loading: boolean;
+  error: string | null;
 }
 
 let customClient: LibraryApiClient | null = null;
@@ -36,6 +49,7 @@ interface LibraryState {
   likedIds: Set<string>;
   likedTracks: Track[];
   historyTracks: Track[];
+  historyPage: HistoryPageState;
   likesLoading: boolean;
   historyLoading: boolean;
   likesLoaded: boolean;
@@ -46,6 +60,7 @@ interface LibraryState {
 
   loadLikes: () => Promise<void>;
   loadHistory: () => Promise<void>;
+  loadHistoryPage: (page?: number) => Promise<void>;
   toggleLike: (trackOrId: Track | string) => Promise<void>;
   recordPlay: (
     trackOrId: Track | string,
@@ -86,6 +101,14 @@ function createInitialState() {
     likedIds: new Set<string>(),
     likedTracks: [] as Track[],
     historyTracks: [] as Track[],
+    historyPage: {
+      page: 1,
+      pageSize: HISTORY_PAGE_SIZE,
+      total: 0,
+      tracks: [] as Track[],
+      loading: false,
+      error: null as string | null,
+    },
     likesLoading: false,
     historyLoading: false,
     likesLoaded: false,
@@ -137,6 +160,40 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
         historyLoaded: true,
         historyError: toErrorMessage(error, "Không thể tải lịch sử nghe gần đây"),
       });
+    }
+  },
+
+  loadHistoryPage: async (requestedPage) => {
+    const targetPage = Math.max(1, Math.floor(requestedPage ?? get().historyPage.page ?? 1));
+    set((state) => ({
+      historyPage: {
+        ...state.historyPage,
+        page: targetPage,
+        loading: true,
+        error: null,
+      },
+    }));
+    try {
+      const fn = customClient?.fetchHistoryPage ?? fetchHistoryPage;
+      const res = await fn(targetPage, HISTORY_PAGE_SIZE);
+      set({
+        historyPage: {
+          page: res.page ?? targetPage,
+          pageSize: res.pageSize ?? HISTORY_PAGE_SIZE,
+          total: res.total ?? res.tracks.length,
+          tracks: res.tracks,
+          loading: false,
+          error: null,
+        },
+      });
+    } catch (error) {
+      set((state) => ({
+        historyPage: {
+          ...state.historyPage,
+          loading: false,
+          error: toErrorMessage(error, "Không thể tải lịch sử nghe gần đây"),
+        },
+      }));
     }
   },
 
@@ -247,6 +304,9 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       try {
         const fn = customClient?.recordTrackHistory ?? recordTrackHistory;
         await fn(trackId);
+        if (get().historyPage.page === 1 && get().historyPage.tracks.length > 0) {
+          void get().loadHistoryPage(1);
+        }
       } catch {
         // Non-blocking history recording
       }
@@ -257,6 +317,10 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set((state) => ({
       likedTracks: state.likedTracks.map((item) => (item.id === track.id ? track : item)),
       historyTracks: state.historyTracks.map((item) => (item.id === track.id ? track : item)),
+      historyPage: {
+        ...state.historyPage,
+        tracks: state.historyPage.tracks.map((item) => (item.id === track.id ? track : item)),
+      },
     }));
   },
 

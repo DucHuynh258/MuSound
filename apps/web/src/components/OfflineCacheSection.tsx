@@ -13,13 +13,18 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { usePagination } from "../hooks/usePagination";
 import { formatDuration, formatFileSize } from "../lib/format";
 import { type OfflineTrackRecord, toOfflineTrack } from "../lib/offlineCache";
+import { paginate } from "../lib/pagination";
 import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
 import { useToastStore } from "../store/toastStore";
+import { Pager } from "./Pager";
 import { PlayingEqualizer } from "./PlayingEqualizer";
 import { TrackArtwork } from "./TrackArtwork";
+
+const OFFLINE_PAGE_SIZE = 20;
 
 export function OfflineCacheSection() {
   const records = useOfflineStore((state) => state.tracks);
@@ -67,6 +72,11 @@ export function OfflineCacheSection() {
   }, []);
 
   const offlineTracks = useMemo(() => records.map(toOfflineTrack), [records]);
+  const paging = usePagination(records.length, OFFLINE_PAGE_SIZE);
+  const pagedRecords = useMemo(
+    () => paginate(records, paging.page, OFFLINE_PAGE_SIZE),
+    [records, paging.page]
+  );
   const pendingItems = useMemo(
     () =>
       Object.entries(pendingTracksById).filter(([trackId]) => {
@@ -109,6 +119,7 @@ export function OfflineCacheSection() {
 
   return (
     <section
+      ref={paging.containerRef}
       aria-label="Đã tải về (Offline)"
       className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
     >
@@ -289,7 +300,7 @@ export function OfflineCacheSection() {
         </div>
       ) : (
         <ul className="divide-y divide-[var(--separator)]">
-          {records.map((record) => {
+          {pagedRecords.pageItems.map((record) => {
             const track = toOfflineTrack(record);
             const isCurrent = currentTrack?.id === record.trackId;
             const isRowPlaying = isCurrent && isPlaying;
@@ -442,6 +453,16 @@ export function OfflineCacheSection() {
           })}
         </ul>
       )}
+      {!error && pagedRecords.pageItems.length > 0 && pagedRecords.totalPages > 1 ? (
+        <div className="border-t border-[var(--separator)] px-5 pb-4 pt-2">
+          <Pager
+            page={pagedRecords.page}
+            totalPages={pagedRecords.totalPages}
+            onPageChange={paging.setPage}
+            ariaLabel="Phân trang danh sách offline"
+          />
+        </div>
+      ) : null}
     </section>
   );
 }

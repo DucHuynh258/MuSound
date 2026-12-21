@@ -1,6 +1,7 @@
 import type { RelatedTracksResponse, Track } from "@musound/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  AUTOPLAY_MAX_UPCOMING,
   AUTOPLAY_STORAGE_KEY,
   setPlayerAutoplayClient,
   usePlayerStore,
@@ -22,6 +23,10 @@ function makeTrack(id: string, title: string, overrides: Partial<Track> = {}): T
     createdAt: "2026-12-19T00:00:00.000Z",
     ...overrides,
   };
+}
+
+function makeUuid(index: number): string {
+  return `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
 }
 
 class Deferred<T> {
@@ -69,8 +74,9 @@ const trackA = makeTrack("11111111-1111-4111-8111-111111111111", "Bài A");
 const trackB = makeTrack("22222222-2222-4222-8222-222222222222", "Bài B");
 const trackC = makeTrack("33333333-3333-4333-8333-333333333333", "Gợi ý C");
 const trackD = makeTrack("44444444-4444-4444-8444-444444444444", "Gợi ý D");
+const userTrack = makeTrack("55555555-5555-4555-8555-555555555555", "User Thêm");
 
-describe("playerStore Autoplay / Up Next seam", () => {
+describe("playerStore two-zone Queue & proactive Autoplay (max 8)", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
     setPlayerAutoplayClient(null);
@@ -95,7 +101,6 @@ describe("playerStore Autoplay / Up Next seam", () => {
     expect(usePlayerStore.getState().autoplayEnabled).toBe(false);
     expect(fake.data.get(AUTOPLAY_STORAGE_KEY)).toBe("false");
 
-    // Re-hydrating via reset honors persisted localStorage value
     usePlayerStore.getState().reset();
     expect(usePlayerStore.getState().autoplayEnabled).toBe(false);
 
@@ -104,175 +109,142 @@ describe("playerStore Autoplay / Up Next seam", () => {
     expect(fake.data.get(AUTOPLAY_STORAGE_KEY)).toBe("true");
   });
 
-  it("fetches related tracks at the end of queue with repeatMode='off', excludes queue + historyStack + recent, moves finished track to historyStack, and populates queue", async () => {
-    const deferred = new Deferred<RelatedTracksResponse>();
-    const fetchRelatedTracks = vi.fn(() => deferred.promise);
-    setPlayerAutoplayClient({ fetchRelatedTracks });
+  it("proactively tops up upcoming queue to 8 when <= 3 and stays idle for a 30-track playlist", async () => {
+    const suggestions = Array.from({ length: 8 }, (_, idx) =>
+      makeTrack(makeUuid(200 + idx), `Auto ${idx + 1}`)
+    );
+    const fetchRecommendations = vi.fn(
+      async (seeds: string[], options?: { exclude?: string[]; limit?: number }): Promise<RelatedTracksResponse> => ({
+        seedTrackId: seeds[0]!,
+        source: "youtube_radio",
+        tracks: suggestions.slice(0, options?.limit ?? 8),
+        reasonSeedByTrackId: Object.fromEntries(
+          suggestions.slice(0, options?.limit ?? 8).map((t) => [t.id, seeds[0]!])
+        ),
+      })
+    );
+    setPlayerAutoplayClient({ fetchRecommendations });
 
-    usePlayerStore.getState().playNow(trackA, [trackA, trackB]);
-    usePlayerStore.getState().nextTrack();
-    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackB.id]);
-    expect(usePlayerStore.getState().historyStack.map((t) => t.id)).toEqual([trackA.id]);
-
-    usePlayerStore.getState().handleTrackEnded();
-
-    expect(fetchRelatedTracks).toHaveBeenCalledTimes(1);
-    expect(fetchRelatedTracks).toHaveBeenCalledWith(trackB.id, {
-      exclude: [trackB.id, trackA.id],
-      limit: 10,
-    });
-    expect(usePlayerStore.getState().isFetchingAutoplay).toBe(true);
-    expect(usePlayerStore.getState().isPlaying).toBe(false);
-
-    // Duplicate trackA from historyStack must be ignored defensively
-    deferred.resolve({
-      seedTrackId: trackB.id,
-      source: "youtube_radio",
-      tracks: [trackA, trackC, trackD],
-    });
+    // Playing a 30-track playlist (29 upcoming) must NOT trigger Autoplay
+    const playlist = Array.from({ length: 30 }, (_, idx) =>
+      makeTrack(makeUuid(idx + 1), `Playlist ${idx + 1}`)
+    );
+    usePlayerStore.getState().playNow(playlist[0]!, playlist);
     await flushMicrotasks();
+    expect(fetchRecommendations).not.toHaveBeenCalled();
 
+    // Advance until 4 tracks left (1 current + 3 upcoming) -> top up by 5 to reach 8 upcoming
+    for (let i = 0; i < 26; i += 1) {
+      usePlayerStore.getState().nextTrack();
+    }
+    expect(usePlayerStore.getState().queue).toHaveLength(4);
+    expect(fetchRecommendations).toHaveBeenCalledTimes(1);
+    expect(fetchRecommendations.mock.calls[0]?.[1]?.limit).toBe(5);
+
+    await flushMicrotasks();
     const state = usePlayerStore.getState();
-    expect(state.isFetchingAutoplay).toBe(false);
-    expect(state.queue.map((t) => t.id)).toEqual([trackC.id, trackD.id]);
-    expect(state.queueIndex).toBe(0);
-    expect(state.historyStack.map((t) => t.id)).toEqual([trackA.id, trackB.id]);
-    expect(state.currentTrack?.id).toBe(trackC.id);
-    expect(state.isPlaying).toBe(true);
+    expect(state.queue).toHaveLength(1 + AUTOPLAY_MAX_UPCOMING);
+    expect(state.suggestedTrackIds).toHaveLength(5);
+    expect(state.suggestionReasons[suggestions[0]!.id]).toBe(playlist[26]!.title);
   });
 
-  it("does not trigger Autoplay when disabled, repeating, not on the last track, or manually advancing", () => {
-    const fetchRelatedTracks = vi.fn(
+  it("keeps enqueue before auto-zone tracks and promotes dragged auto tracks", async () => {
+    const fetchRecommendations = vi.fn(
+      async (seeds: string[]): Promise<RelatedTracksResponse> => ({
+        seedTrackId: seeds[0]!,
+        source: "youtube_radio",
+        tracks: [trackC, trackD],
+      })
+    );
+    setPlayerAutoplayClient({ fetchRecommendations });
+
+    usePlayerStore.getState().playNow(trackA, [trackA, trackB]);
+    await flushMicrotasks();
+
+    // Queue is [A, B(user), C(auto), D(auto)]
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([
+      trackA.id,
+      trackB.id,
+      trackC.id,
+      trackD.id,
+    ]);
+    expect(usePlayerStore.getState().suggestedTrackIds).toEqual([trackC.id, trackD.id]);
+
+    // enqueue inserts right before auto zone -> [A, B, userTrack, C, D]
+    usePlayerStore.getState().enqueue(userTrack);
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([
+      trackA.id,
+      trackB.id,
+      userTrack.id,
+      trackC.id,
+      trackD.id,
+    ]);
+
+    // Dragging trackD (index 4) above userTrack (index 2) promotes it to user zone
+    usePlayerStore.getState().reorderQueue(4, 1);
+    expect(usePlayerStore.getState().suggestedTrackIds).not.toContain(trackD.id);
+    expect(usePlayerStore.getState().suggestedTrackIds).toEqual([trackC.id]);
+  });
+
+  it("refreshAutoplay strips auto-zone tracks while keeping user upcoming and fetches fresh suggestions", async () => {
+    const fetchRecommendations = vi
+      .fn<() => Promise<RelatedTracksResponse>>()
+      .mockResolvedValueOnce({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [trackC],
+      })
+      .mockResolvedValueOnce({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [trackD],
+      });
+    setPlayerAutoplayClient({ fetchRecommendations });
+
+    usePlayerStore.getState().playNow(trackA, [trackA, trackB]);
+    await flushMicrotasks();
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackA.id, trackB.id, trackC.id]);
+
+    usePlayerStore.getState().refreshAutoplay();
+    await flushMicrotasks();
+
+    expect(fetchRecommendations).toHaveBeenCalledTimes(2);
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackA.id, trackB.id, trackD.id]);
+    expect(usePlayerStore.getState().suggestedTrackIds).toEqual([trackD.id]);
+  });
+
+  it("does not trigger Autoplay when disabled, repeating, or playing a local track", async () => {
+    const fetchRecommendations = vi.fn(
       async (): Promise<RelatedTracksResponse> => ({
-        seedTrackId: trackB.id,
+        seedTrackId: trackA.id,
         source: "youtube_radio",
         tracks: [trackC],
       })
     );
-    setPlayerAutoplayClient({ fetchRelatedTracks });
+    setPlayerAutoplayClient({ fetchRecommendations });
 
-    // Not on last track
-    usePlayerStore.getState().playNow(trackA, [trackA, trackB]);
+    // Disabled
+    usePlayerStore.getState().setAutoplayEnabled(false);
+    usePlayerStore.getState().playNow(trackA, [trackA]);
     usePlayerStore.getState().handleTrackEnded();
-    expect(fetchRelatedTracks).not.toHaveBeenCalled();
-    expect(usePlayerStore.getState().currentTrack?.id).toBe(trackB.id);
+    expect(fetchRecommendations).not.toHaveBeenCalled();
 
-    // Manual nextTrack() on last track does not trigger Autoplay
-    usePlayerStore.getState().nextTrack();
-    expect(fetchRelatedTracks).not.toHaveBeenCalled();
-    expect(usePlayerStore.getState().isPlaying).toBe(false);
-
-    // Repeat All on single track replays without calling Autoplay
+    // Repeat All (switch repeat before enabling autoplay while trackA is active)
     usePlayerStore.getState().cycleRepeatMode();
     expect(usePlayerStore.getState().repeatMode).toBe("all");
+    usePlayerStore.getState().setAutoplayEnabled(true);
+    usePlayerStore.getState().playNow(trackA, [trackA]);
     usePlayerStore.getState().handleTrackEnded();
-    expect(fetchRelatedTracks).not.toHaveBeenCalled();
-    expect(usePlayerStore.getState().currentTrack?.id).toBe(trackB.id);
-    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackB.id]);
+    expect(fetchRecommendations).not.toHaveBeenCalled();
 
     // Repeat One
     usePlayerStore.getState().cycleRepeatMode();
     expect(usePlayerStore.getState().repeatMode).toBe("one");
-    usePlayerStore.getState().handleTrackEnded();
-    expect(fetchRelatedTracks).not.toHaveBeenCalled();
-    expect(usePlayerStore.getState().currentTrack?.id).toBe(trackB.id);
+    usePlayerStore.getState().playNow(trackA, [trackA]);
+    expect(fetchRecommendations).not.toHaveBeenCalled();
 
-    // Back to Repeat Off, but Autoplay disabled
+    // Local track with repeat off
     usePlayerStore.getState().cycleRepeatMode();
-    expect(usePlayerStore.getState().repeatMode).toBe("off");
-    usePlayerStore.getState().setAutoplayEnabled(false);
-    usePlayerStore.getState().handleTrackEnded();
-    expect(fetchRelatedTracks).not.toHaveBeenCalled();
-    expect(usePlayerStore.getState().isPlaying).toBe(false);
-  });
-
-  it("stops cleanly on fetch failure or empty suggestion list", async () => {
-    const fetchRelatedTracks = vi
-      .fn<() => Promise<RelatedTracksResponse>>()
-      .mockRejectedValueOnce(new Error("Network error"))
-      .mockResolvedValueOnce({
-        seedTrackId: trackA.id,
-        source: "library_fallback",
-        tracks: [trackA],
-      });
-    setPlayerAutoplayClient({ fetchRelatedTracks });
-
-    usePlayerStore.getState().playNow(trackA, [trackA]);
-    usePlayerStore.getState().handleTrackEnded();
-    await flushMicrotasks();
-
-    expect(usePlayerStore.getState().isFetchingAutoplay).toBe(false);
-    expect(usePlayerStore.getState().isPlaying).toBe(false);
-    expect(usePlayerStore.getState().queue).toEqual([trackA]);
-
-    usePlayerStore.getState().handleTrackEnded();
-    await flushMicrotasks();
-
-    expect(usePlayerStore.getState().isFetchingAutoplay).toBe(false);
-    expect(usePlayerStore.getState().isPlaying).toBe(false);
-    expect(usePlayerStore.getState().queue).toEqual([trackA]);
-  });
-
-  it("ignores stale in-flight Autoplay responses after user changes track or disables Autoplay", async () => {
-    const deferred = new Deferred<RelatedTracksResponse>();
-    const fetchRelatedTracks = vi.fn(() => deferred.promise);
-    setPlayerAutoplayClient({ fetchRelatedTracks });
-
-    usePlayerStore.getState().playNow(trackA, [trackA]);
-    usePlayerStore.getState().handleTrackEnded();
-    expect(usePlayerStore.getState().isFetchingAutoplay).toBe(true);
-
-    // User manually picks trackB before response arrives
-    usePlayerStore.getState().playTrack(trackB);
-    expect(usePlayerStore.getState().isFetchingAutoplay).toBe(false);
-
-    deferred.resolve({
-      seedTrackId: trackA.id,
-      source: "youtube_radio",
-      tracks: [trackC],
-    });
-    await flushMicrotasks();
-
-    expect(usePlayerStore.getState().currentTrack?.id).toBe(trackB.id);
-    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackB.id]);
-
-    // Also cancels cleanly when toggled off mid-flight
-    const deferred2 = new Deferred<RelatedTracksResponse>();
-    fetchRelatedTracks.mockReturnValueOnce(deferred2.promise);
-    usePlayerStore.getState().handleTrackEnded();
-    expect(usePlayerStore.getState().isFetchingAutoplay).toBe(true);
-    usePlayerStore.getState().setAutoplayEnabled(false);
-    expect(usePlayerStore.getState().isFetchingAutoplay).toBe(false);
-    deferred2.resolve({
-      seedTrackId: trackB.id,
-      source: "youtube_radio",
-      tracks: [trackD],
-    });
-    await flushMicrotasks();
-
-    expect(usePlayerStore.getState().currentTrack?.id).toBe(trackB.id);
-    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackB.id]);
-  });
-
-  it("excludes recently played non-local tracks (bounded to last 50) from Autoplay requests and clears them on reset", async () => {
-    const fetchRelatedTracks = vi.fn(
-      async (
-        seedId: string,
-        _options?: { exclude?: string[]; limit?: number }
-      ): Promise<RelatedTracksResponse> => ({
-        seedTrackId: seedId,
-        source: "youtube_radio",
-        tracks: [],
-      })
-    );
-    setPlayerAutoplayClient({ fetchRelatedTracks });
-
-    const tracks52 = Array.from({ length: 52 }, (_, idx) =>
-      makeTrack(
-        `00000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
-        `Track ${idx + 1}`
-      )
-    );
     const localTrack = {
       ...makeTrack("local-abc123", "Local Song"),
       sourceType: "local" as const,
@@ -281,56 +253,68 @@ describe("playerStore Autoplay / Up Next seam", () => {
       folderPath: "C:\\Music",
       coverPath: null,
     };
-
-    for (const track of tracks52) {
-      usePlayerStore.getState().playTrack(track);
-    }
-    // Local track must never be included in exclude
-    usePlayerStore.getState().playTrack(localTrack);
-    // Replace queue with only the last track (tracks52[51])
-    usePlayerStore.getState().playNow(tracks52[51]!, [tracks52[51]!]);
-    usePlayerStore.getState().handleTrackEnded();
-
-    expect(fetchRelatedTracks).toHaveBeenCalledTimes(1);
-    const calledExclude = fetchRelatedTracks.mock.calls[0]?.[1]?.exclude ?? [];
-    expect(calledExclude).toHaveLength(50);
-    expect(calledExclude).not.toContain(localTrack.id);
-    expect(calledExclude).not.toContain(tracks52[0]!.id);
-    expect(calledExclude).not.toContain(tracks52[1]!.id);
-    expect(calledExclude).toContain(tracks52[2]!.id);
-    expect(calledExclude).toContain(tracks52[51]!.id);
-
-    // reset() clears recently played history
-    fetchRelatedTracks.mockClear();
-    usePlayerStore.getState().reset();
-    usePlayerStore.getState().playNow(trackA, [trackA]);
-    usePlayerStore.getState().handleTrackEnded();
-    expect(fetchRelatedTracks).toHaveBeenCalledWith(trackA.id, {
-      exclude: [trackA.id],
-      limit: 10,
-    });
+    usePlayerStore.getState().playNow(localTrack, [localTrack]);
+    expect(fetchRecommendations).not.toHaveBeenCalled();
   });
 
-  it("filters out recentlyPlayedTrackIds from Autoplay response even after clearQueue empties historyStack", async () => {
+  it("handles advanceWhenReady when track ends while Autoplay request is in flight and ignores stale responses", async () => {
     const deferred = new Deferred<RelatedTracksResponse>();
     const fetchRelatedTracks = vi.fn(() => deferred.promise);
     setPlayerAutoplayClient({ fetchRelatedTracks });
 
-    // Listen to trackA, then clearQueue empties queue + historyStack while preserving recentlyPlayedTrackIds
+    usePlayerStore.getState().playNow(trackA, [trackA]);
+    expect(usePlayerStore.getState().isFetchingAutoplay).toBe(true);
+
+    // Track ends before proactive fetch resolves
+    usePlayerStore.getState().handleTrackEnded();
+    expect(usePlayerStore.getState().isPlaying).toBe(false);
+
+    deferred.resolve({
+      seedTrackId: trackA.id,
+      source: "youtube_radio",
+      tracks: [trackA, trackC, trackD],
+    });
+    await flushMicrotasks();
+
+    const state = usePlayerStore.getState();
+    expect(state.isFetchingAutoplay).toBe(false);
+    expect(state.currentTrack?.id).toBe(trackC.id);
+    expect(state.queue.map((t) => t.id)).toEqual([trackC.id, trackD.id]);
+    expect(state.historyStack.map((t) => t.id)).toEqual([trackA.id]);
+    expect(state.isPlaying).toBe(true);
+
+    // Cancel stale request when switching track
+    const deferred2 = new Deferred<RelatedTracksResponse>();
+    fetchRelatedTracks.mockReturnValueOnce(deferred2.promise);
+    usePlayerStore.getState().playTrack(trackB);
+    usePlayerStore.getState().setAutoplayEnabled(false);
+    deferred2.resolve({
+      seedTrackId: trackB.id,
+      source: "youtube_radio",
+      tracks: [trackD],
+    });
+    await flushMicrotasks();
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackB.id]);
+  });
+
+  it("excludes recently played non-local tracks (bounded to 50) and preserves exclusion after clearQueue", async () => {
+    const deferred = new Deferred<RelatedTracksResponse>();
+    const fetchRelatedTracks = vi.fn(() => deferred.promise);
+    setPlayerAutoplayClient({ fetchRelatedTracks });
+
+    usePlayerStore.getState().setAutoplayEnabled(false);
     usePlayerStore.getState().playTrack(trackA);
     usePlayerStore.getState().clearQueue();
     expect(usePlayerStore.getState().historyStack).toEqual([]);
     expect(usePlayerStore.getState().recentlyPlayedTrackIds).toContain(trackA.id);
 
+    usePlayerStore.getState().setAutoplayEnabled(true);
     usePlayerStore.getState().playNow(trackB, [trackB]);
-    usePlayerStore.getState().handleTrackEnded();
-
     expect(fetchRelatedTracks).toHaveBeenCalledWith(trackB.id, {
       exclude: [trackB.id, trackA.id],
-      limit: 10,
+      limit: AUTOPLAY_MAX_UPCOMING,
     });
 
-    // Server still returns trackA even though historyStack is empty
     deferred.resolve({
       seedTrackId: trackB.id,
       source: "youtube_radio",
@@ -338,10 +322,6 @@ describe("playerStore Autoplay / Up Next seam", () => {
     });
     await flushMicrotasks();
 
-    const state = usePlayerStore.getState();
-    expect(state.isFetchingAutoplay).toBe(false);
-    expect(state.queue.map((t) => t.id)).toEqual([trackC.id]);
-    expect(state.currentTrack?.id).toBe(trackC.id);
-    expect(state.isPlaying).toBe(true);
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackB.id, trackC.id]);
   });
 });

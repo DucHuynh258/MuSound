@@ -5,7 +5,17 @@ import type {
   NonMusicSegment,
   TrackSourceType,
 } from "@musound/shared";
-import { index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import {
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  real,
+  text,
+  timestamp,
+  uuid,
+} from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -120,3 +130,29 @@ export const trackLyrics = pgTable("track_lyrics", {
 
 export type TrackLyricsRow = typeof trackLyrics.$inferSelect;
 export type NewTrackLyricsRow = typeof trackLyrics.$inferInsert;
+
+export const trackFeedback = pgTable(
+  "track_feedback",
+  {
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    trackId: uuid("track_id")
+      .notNull()
+      .references(() => tracks.id, { onDelete: "cascade" }),
+    score: real("score").default(0).notNull(),
+    scoreBeforeBlock: real("score_before_block"),
+    removeCount: integer("remove_count").default(0).notNull(),
+    skipCount: integer("skip_count").default(0).notNull(),
+    ignoreCount: integer("ignore_count").default(0).notNull(),
+    suppressedUntil: timestamp("suppressed_until", { withTimezone: true }),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.trackId] }),
+    index("track_feedback_user_suppressed_idx").on(table.userId, table.suppressedUntil),
+  ]
+);
+
+export type TrackFeedbackRow = typeof trackFeedback.$inferSelect;
+export type NewTrackFeedbackRow = typeof trackFeedback.$inferInsert;

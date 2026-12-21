@@ -38,7 +38,9 @@ export function ToastViewport() {
       {shouldRender && activeToast ? (
         <div
           data-state={isVisible ? "open" : "closed"}
-          className={`apple-transition-overlay inline-flex max-w-sm items-center gap-2 rounded-full px-4 py-2 text-[13px] font-medium ${
+          className={`apple-transition-overlay inline-flex max-w-md items-center gap-2 rounded-full px-4 py-2 text-[13px] font-medium ${
+            activeToast.action ? "pointer-events-auto pr-2" : ""
+          } ${
             useClearGlass
               ? "np-immersive apple-glass-clear text-white"
               : "apple-glass text-[var(--label)]"
@@ -58,6 +60,19 @@ export function ToastViewport() {
             />
           ) : null}
           <span className="truncate">{activeToast.message}</span>
+          {activeToast.action ? (
+            <button
+              type="button"
+              onClick={() => {
+                const action = activeToast.action;
+                useToastStore.getState().dismissToast(activeToast.id);
+                action?.onAction();
+              }}
+              className="apple-press ml-1 inline-flex min-h-[44px] shrink-0 cursor-pointer items-center rounded-full px-3 text-[13px] font-semibold text-[var(--accent-text)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[32px]"
+            >
+              {activeToast.action.label}
+            </button>
+          ) : null}
         </div>
       ) : null}
     </div>

@@ -5,19 +5,26 @@ import {
   ChevronLeft,
   ChevronRight,
   Disc3,
+  EyeOff,
   Heart,
   Loader2,
+  MoreHorizontal,
   Pause,
   Play,
   Search,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { recordTrackFeedback } from "../lib/api";
 import { getHomeGreeting } from "../lib/homeGreeting";
 import {
   getCachedHomeRecommendations,
   loadHomeRecommendations,
-  pickRecommendationSeedTrack,
+  pickRecommendationSeedTracks,
 } from "../lib/homeRecommendations";
+import {
+  clearRecommendationImpression,
+  recordRecommendationImpressions,
+} from "../lib/recommendationImpressions";
 import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
@@ -39,7 +46,7 @@ export interface HomeViewProps {
 }
 
 const MAX_QUICK_PICKS = 8;
-const MAX_SHELF_ITEMS = 12;
+const MAX_SHELF_ITEMS = 20;
 const SKELETON_CARD_KEYS = ["sk-1", "sk-2", "sk-3", "sk-4", "sk-5", "sk-6"] as const;
 
 type QuickPickItem =
@@ -176,7 +183,7 @@ function HorizontalShelf({
     const prefersReducedMotion =
       typeof window !== "undefined" &&
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const step = Math.max(240, Math.round(el.clientWidth * 0.78));
+    const step = Math.max(240, el.clientWidth);
     el.scrollBy({
       left: direction * step,
       behavior: prefersReducedMotion ? "auto" : "smooth",
@@ -251,6 +258,7 @@ interface ShelfCardProps {
   isLoadingPlay?: boolean;
   onCardClick: () => void;
   onPlayClick?: () => void;
+  onNotInterested?: () => void;
 }
 
 function ShelfCard({
@@ -264,7 +272,32 @@ function ShelfCard({
   isLoadingPlay = false,
   onCardClick,
   onPlayClick,
+  onNotInterested,
 }: ShelfCardProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+      }
+    };
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (!target?.closest("[data-shelf-card-menu]")) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handlePointerDown);
+    };
+  }, [menuOpen]);
   const playBadgeClass = `apple-press absolute bottom-2 right-2 z-10 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white shadow-md min-[900px]:h-10 min-[900px]:w-10 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
     isCurrent || isLoadingPlay
       ? "opacity-100 min-[900px]:translate-y-0"
@@ -281,6 +314,45 @@ function ShelfCard({
 
   return (
     <article className="apple-card-interactive group relative flex w-[156px] shrink-0 snap-start flex-col rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-3 sm:w-[172px] min-[900px]:w-[184px]">
+      {onNotInterested ? (
+        <div className="absolute right-5 top-5 z-20" data-shelf-card-menu>
+          <button
+            type="button"
+            aria-label={`Tùy chọn cho ${title}`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={(event) => {
+              event.stopPropagation();
+              setMenuOpen((prev) => !prev);
+            }}
+            className="apple-press flex h-9 w-9 min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-opacity hover:bg-black/75 min-[900px]:opacity-0 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:opacity-100 max-[899px]:h-11 max-[899px]:w-11 max-[899px]:min-h-[44px] max-[899px]:min-w-[44px]"
+            style={menuOpen ? { opacity: 1 } : undefined}
+          >
+            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+          </button>
+          {menuOpen ? (
+            <div
+              role="menu"
+              className="apple-glass absolute right-0 top-full z-30 mt-1 min-w-[168px] overflow-hidden rounded-xl border border-[var(--separator)] p-1 shadow-lg"
+            >
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setMenuOpen(false);
+                  onNotInterested();
+                }}
+                className="flex min-h-[44px] w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[34px]"
+              >
+                <EyeOff className="h-4 w-4 shrink-0 text-[var(--label-2)]" aria-hidden="true" />
+                <span>Không quan tâm</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-[var(--fill-subtle)]">
         {artwork}
 
@@ -385,10 +457,12 @@ export function HomeView({
   const [greeting] = useState(() => getHomeGreeting());
   const [loadingPlaylistId, setLoadingPlaylistId] = useState<string | null>(null);
   const [fetchedRecommendations, setFetchedRecommendations] = useState<{
-    seedTrackId: string;
+    seedKey: string;
     tracks: Track[];
   } | null>(null);
-  const [failedSeedId, setFailedSeedId] = useState<string | null>(null);
+  const [failedSeedKey, setFailedSeedKey] = useState<string | null>(null);
+  const [dismissedRecIds, setDismissedRecIds] = useState<Set<string>>(() => new Set());
+  const impressionsSentKeyRef = useRef<string | null>(null);
 
   const historyTracks = useLibraryStore((state) => state.historyTracks);
   const likedTracks = useLibraryStore((state) => state.likedTracks);
@@ -404,61 +478,87 @@ export function HomeView({
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const playNow = usePlayerStore((state) => state.playNow);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
+  const markNotInterested = usePlayerStore((state) => state.markNotInterested);
 
   const showToast = useToastStore((state) => state.showToast);
 
-  const seedTrack = useMemo(
-    () => pickRecommendationSeedTrack(historyTracks, likedTracks),
+  const seedTracks = useMemo(
+    () => pickRecommendationSeedTracks(historyTracks, likedTracks, 3),
     [historyTracks, likedTracks]
   );
-  const seedTrackId = seedTrack?.id ?? null;
+  const seedTrack = seedTracks[0] ?? null;
+  const seedIds = useMemo(() => seedTracks.map((track) => track.id), [seedTracks]);
+  const seedKey = seedIds.join(",");
 
-  const cachedRecommendations = seedTrackId
-    ? getCachedHomeRecommendations(seedTrackId)
-    : undefined;
+  const cachedRecommendations = seedKey ? getCachedHomeRecommendations(seedIds) : undefined;
 
   useEffect(() => {
-    if (!seedTrackId || cachedRecommendations !== undefined) {
+    if (!seedKey || cachedRecommendations !== undefined) {
       return;
     }
 
     let cancelled = false;
-    loadHomeRecommendations(seedTrackId)
+    loadHomeRecommendations(seedIds)
       .then((tracks) => {
         if (!cancelled) {
-          setFetchedRecommendations({ seedTrackId, tracks });
-          setFailedSeedId((prev) => (prev === seedTrackId ? null : prev));
+          setFetchedRecommendations({ seedKey, tracks });
+          setFailedSeedKey((prev) => (prev === seedKey ? null : prev));
         }
       })
       .catch(() => {
         if (!cancelled) {
-          setFailedSeedId(seedTrackId);
+          setFailedSeedKey(seedKey);
         }
       });
 
     return () => {
       cancelled = true;
     };
-  }, [seedTrackId, cachedRecommendations]);
+  }, [seedKey, seedIds, cachedRecommendations]);
 
-  const relatedTracks = useMemo(() => {
-    if (!seedTrackId) {
+  const rawRelatedTracks = useMemo(() => {
+    if (!seedKey) {
       return [];
     }
     if (cachedRecommendations !== undefined) {
       return cachedRecommendations;
     }
-    if (fetchedRecommendations?.seedTrackId === seedTrackId) {
+    if (fetchedRecommendations?.seedKey === seedKey) {
       return fetchedRecommendations.tracks;
     }
     return [];
-  }, [seedTrackId, cachedRecommendations, fetchedRecommendations]);
+  }, [seedKey, cachedRecommendations, fetchedRecommendations]);
+
+  const relatedTracks = useMemo(
+    () =>
+      rawRelatedTracks
+        .filter((track) => !dismissedRecIds.has(track.id))
+        .slice(0, MAX_SHELF_ITEMS),
+    [rawRelatedTracks, dismissedRecIds]
+  );
+
+  useEffect(() => {
+    if (relatedTracks.length === 0) {
+      return;
+    }
+    const batchKey = `${seedKey}:${relatedTracks.map((t) => t.id).join(",")}`;
+    if (impressionsSentKeyRef.current === batchKey) {
+      return;
+    }
+    impressionsSentKeyRef.current = batchKey;
+    const ignoredIds = recordRecommendationImpressions(relatedTracks.map((t) => t.id));
+    for (const id of ignoredIds) {
+      void recordTrackFeedback(id, "suggestion_ignored").catch(() => {
+        // Non-blocking feedback
+      });
+    }
+  }, [seedKey, relatedTracks]);
 
   const relatedLoading =
-    Boolean(seedTrackId) &&
+    Boolean(seedKey) &&
     cachedRecommendations === undefined &&
-    fetchedRecommendations?.seedTrackId !== seedTrackId &&
-    failedSeedId !== seedTrackId;
+    fetchedRecommendations?.seedKey !== seedKey &&
+    failedSeedKey !== seedKey;
 
   const quickPicks = useMemo(
     () => buildQuickPicks(likedTracks, playlists, historyTracks),
@@ -476,12 +576,38 @@ export function HomeView({
     [likedTracks]
   );
 
-  function handlePlayTrack(track: Track, contextQueue: Track[]) {
+  function handlePlayTrack(
+    track: Track,
+    contextQueue: Track[],
+    options?: { origin?: "user" | "suggestion"; reasonTitle?: string }
+  ) {
     if (currentTrack?.id === track.id) {
       togglePlayPause();
       return;
     }
-    playNow(track, contextQueue);
+    playNow(track, contextQueue, options);
+  }
+
+  function handleRecommendationNotInterested(track: Track) {
+    setDismissedRecIds((prev) => {
+      const next = new Set(prev);
+      next.add(track.id);
+      return next;
+    });
+    const result = markNotInterested(track.id);
+    showToast("Đã ẩn khỏi gợi ý", {
+      action: {
+        label: "Hoàn tác",
+        onAction: () => {
+          setDismissedRecIds((prev) => {
+            const next = new Set(prev);
+            next.delete(track.id);
+            return next;
+          });
+          result.undo();
+        },
+      },
+    });
   }
 
   function handlePlayLikes() {
@@ -542,6 +668,7 @@ export function HomeView({
 
   const visibleHistory = historyTracks.slice(0, MAX_SHELF_ITEMS);
   const visibleLikes = likedTracks.slice(0, MAX_SHELF_ITEMS);
+  const visiblePlaylists = playlists.slice(0, MAX_SHELF_ITEMS);
   const showRelatedShelf = relatedLoading || relatedTracks.length > 0;
 
   return (
@@ -825,21 +952,28 @@ export function HomeView({
                         cardAriaLabel={
                           isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`
                         }
-                        onCardClick={() => handlePlayTrack(track, relatedTracks)}
+                        onCardClick={() => {
+                          clearRecommendationImpression(track.id);
+                          handlePlayTrack(track, relatedTracks, {
+                            origin: "suggestion",
+                            reasonTitle: seedTrack?.title,
+                          });
+                        }}
+                        onNotInterested={() => handleRecommendationNotInterested(track)}
                       />
                     );
                   })}
             </HorizontalShelf>
           ) : null}
 
-          {playlists.length > 0 ? (
+          {visiblePlaylists.length > 0 ? (
             <HorizontalShelf
               id="home-shelf-playlists"
               title="Playlist của bạn"
               actionLabel="Xem tất cả"
               onAction={onOpenPlaylists}
             >
-              {playlists.map((playlist) => {
+              {visiblePlaylists.map((playlist) => {
                 const isCurrent = isPlaylistActive(playlist.id);
                 const isItemPlaying = isCurrent && isPlaying;
                 const isItemLoading = loadingPlaylistId === playlist.id;

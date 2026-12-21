@@ -7,6 +7,7 @@ import { env, resolveAllowedOrigins } from "./lib/env.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createLibraryRouter } from "./routes/library.js";
 import { createPlaylistsRouter } from "./routes/playlists.js";
+import { createRecommendationsRouter } from "./routes/recommendations.js";
 import { createSearchRouter } from "./routes/search.js";
 import { createTracksRouter } from "./routes/tracks.js";
 import { type CacheManager, createCacheManager } from "./services/cacheManager.js";
@@ -82,6 +83,7 @@ export function createApp(deps: AppDependencies = {}) {
     )
   );
   app.use("/api/playlists", createPlaylistsRouter(cacheManager, musicProvider));
+  app.use("/api/recommendations", createRecommendationsRouter(musicProvider));
   app.use("/api", createLibraryRouter(cacheManager));
 
   return app;

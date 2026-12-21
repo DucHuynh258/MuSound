@@ -7,6 +7,7 @@ import {
   getCachedHomeRecommendations,
   loadHomeRecommendations,
   pickRecommendationSeedTrack,
+  pickRecommendationSeedTracks,
 } from "./homeRecommendations";
 
 function makeTrack(id: string, title: string, overrides: Partial<Track> = {}): Track {
@@ -49,34 +50,41 @@ describe("homeRecommendations", () => {
     vi.restoreAllMocks();
   });
 
-  it("picks most recent non-local history track, falling back to first non-local liked track", () => {
+  it("picks up to 3 distinct non-local seed tracks from history then likes", () => {
     expect(pickRecommendationSeedTrack([localTrack, trackA], [trackB])).toEqual(trackA);
     expect(pickRecommendationSeedTrack([localTrack], [localTrack, trackB])).toEqual(trackB);
-    expect(pickRecommendationSeedTrack([], [trackB])).toEqual(trackB);
     expect(pickRecommendationSeedTrack([localTrack], [localTrack])).toBeNull();
-    expect(pickRecommendationSeedTrack([], [])).toBeNull();
+    expect(pickRecommendationSeedTracks([localTrack, trackA, trackA, trackB], [trackC])).toEqual([
+      trackA,
+      trackB,
+      trackC,
+    ]);
+    expect(pickRecommendationSeedTracks([], [])).toEqual([]);
   });
 
-  it("caches related tracks per seedTrackId across calls and caches empty results", async () => {
+  it("caches recommendations per seed set across calls and caches empty results", async () => {
     const fetcher = vi.fn(
-      async (_seedId: string, _options?: { limit?: number }): Promise<RelatedTracksResponse> => ({
+      async (_seedIds: string[], _options?: { limit?: number }): Promise<RelatedTracksResponse> => ({
         seedTrackId: trackA.id,
         source: "youtube_radio",
         tracks: [trackB, trackC],
       })
     );
 
-    const first = await loadHomeRecommendations(trackA.id, fetcher);
-    const second = await loadHomeRecommendations(trackA.id, fetcher);
+    const first = await loadHomeRecommendations([trackA.id, trackB.id], fetcher);
+    const second = await loadHomeRecommendations([trackA.id, trackB.id], fetcher);
 
     expect(first).toEqual([trackB, trackC]);
     expect(second).toEqual([trackB, trackC]);
-    expect(getCachedHomeRecommendations(trackA.id)).toEqual([trackB, trackC]);
+    expect(getCachedHomeRecommendations([trackA.id, trackB.id])).toEqual([trackB, trackC]);
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(fetcher).toHaveBeenCalledWith(trackA.id, { limit: HOME_RECOMMENDATIONS_LIMIT });
+    expect(fetcher).toHaveBeenCalledWith([trackA.id, trackB.id], {
+      limit: HOME_RECOMMENDATIONS_LIMIT,
+    });
+    expect(HOME_RECOMMENDATIONS_LIMIT).toBe(20);
 
     const emptyFetcher = vi.fn(
-      async (_seedId: string): Promise<RelatedTracksResponse> => ({
+      async (): Promise<RelatedTracksResponse> => ({
         seedTrackId: trackB.id,
         source: "youtube_radio",
         tracks: [],
@@ -87,7 +95,7 @@ describe("homeRecommendations", () => {
     expect(emptyFetcher).toHaveBeenCalledTimes(1);
   });
 
-  it("deduplicates concurrent in-flight requests for the same seedTrackId", async () => {
+  it("deduplicates concurrent in-flight requests for the same seeds", async () => {
     let resolvePending!: (value: RelatedTracksResponse) => void;
     const fetcher = vi.fn(
       () =>
@@ -96,8 +104,8 @@ describe("homeRecommendations", () => {
         })
     );
 
-    const p1 = loadHomeRecommendations(trackA.id, fetcher);
-    const p2 = loadHomeRecommendations(trackA.id, fetcher);
+    const p1 = loadHomeRecommendations([trackA.id], fetcher);
+    const p2 = loadHomeRecommendations([trackA.id], fetcher);
     expect(fetcher).toHaveBeenCalledTimes(1);
 
     resolvePending({ seedTrackId: trackA.id, source: "youtube_radio", tracks: [trackB] });
@@ -108,9 +116,7 @@ describe("homeRecommendations", () => {
 
   it("does not cache rejected requests so a later visit can retry", async () => {
     const fetcher = vi
-      .fn<
-        (seedId: string, options?: { limit?: number }) => Promise<RelatedTracksResponse>
-      >()
+      .fn<(seedIds: string[], options?: { limit?: number }) => Promise<RelatedTracksResponse>>()
       .mockRejectedValueOnce(new Error("Network error"))
       .mockResolvedValueOnce({ seedTrackId: trackA.id, source: "youtube_radio", tracks: [trackC] });
 
