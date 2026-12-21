@@ -28,8 +28,14 @@
   --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-apple-spring: cubic-bezier(0.22, 1.25, 0.36, 1);
   --duration-fast: 160ms;
-  --duration-normal: 280ms;
-  --duration-sheet: 380ms;
+  --duration-normal: 260ms;
+  --duration-sheet: 340ms;
+  --duration-overlay-enter: 260ms;
+  --duration-overlay-exit: 180ms;
+  --duration-sheet-enter: 340ms;
+  --duration-sheet-exit: 240ms;
+  --duration-dock-enter: 380ms;
+  --duration-dock-exit: 360ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -62,6 +68,17 @@
   box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: blur(24px) saturate(180%);
   backdrop-filter: blur(24px) saturate(180%);
+}
+
+/* Lighter GPU-isolated glass for animated floating drawers and modal sheets */
+.apple-glass-floating {
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
+  contain: layout paint;
+  isolation: isolate;
 }
 
 /* Dark-tinted Clear Liquid Glass — ONLY for floating controls over dark/media artwork */
@@ -104,6 +121,37 @@
   opacity: 0.86;
   transition-duration: 90ms;
   transition-timing-function: var(--ease-apple);
+}
+
+/* 3-phase silky hero Play/Pause button: calm hover-in, grounded dip, gentle release */
+.apple-play-btn {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  will-change: transform;
+  box-shadow:
+    0 8px 24px rgba(214, 26, 64, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  transition:
+    transform 260ms cubic-bezier(0.22, 1.08, 0.36, 1),
+    opacity var(--duration-fast) var(--ease-apple);
+}
+
+.apple-play-btn-compact {
+  box-shadow:
+    0 6px 20px rgba(214, 26, 64, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .apple-play-btn:hover:not(:disabled) {
+    transform: scale(1.045);
+    transition: transform 200ms cubic-bezier(0.25, 1, 0.5, 1);
+  }
+}
+
+.apple-play-btn:active:not(:disabled) {
+  transform: scale(0.92);
+  transition: transform 100ms var(--ease-apple);
 }
 
 .apple-press-subtle {
@@ -170,22 +218,56 @@
 
 .apple-transition-overlay {
   transition-property: opacity, transform;
-  transition-duration: var(--duration-normal);
+  transition-duration: var(--duration-overlay-enter);
   transition-timing-function: var(--ease-apple);
   will-change: transform, opacity;
+}
+
+.apple-transition-overlay[data-state="closed"] {
+  transition-duration: var(--duration-overlay-exit);
 }
 
 .apple-transition-sheet {
   transition-property: opacity, transform;
-  transition-duration: var(--duration-sheet);
+  transition-duration: var(--duration-sheet-enter);
   transition-timing-function: var(--ease-apple);
   will-change: transform, opacity;
 }
 
+.apple-transition-sheet[data-state="closed"] {
+  transition-duration: var(--duration-sheet-exit);
+}
+
+.apple-transition-dock {
+  transform-origin: center center;
+  transform: translate3d(0px, 0px, 0) scale(1);
+  clip-path: inset(0px 0px 0px 0px round 0px);
+  opacity: 1;
+  transition-property: transform, clip-path, opacity;
+  transition-duration: var(--duration-dock-enter), var(--duration-dock-enter), 160ms;
+  transition-delay: 0ms, 0ms, 0ms;
+  transition-timing-function: var(--ease-apple), var(--ease-apple), ease-out;
+  will-change: transform, clip-path, opacity;
+}
+
+.apple-transition-dock[data-state="closed"] {
+  transform: var(--np-dock-transform, translate3d(0px, 24px, 0) scale(0.975));
+  clip-path: var(--np-dock-clip, inset(0px 0px 0px 0px round 0px));
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--duration-dock-exit), var(--duration-dock-exit), 130ms;
+  transition-delay: 0ms, 0ms, 220ms;
+  transition-timing-function: var(--ease-apple), var(--ease-apple), ease-in;
+}
+
 .apple-transition-fade {
   transition-property: opacity;
-  transition-duration: var(--duration-normal);
+  transition-duration: var(--duration-overlay-enter);
   transition-timing-function: var(--ease-apple);
+}
+
+.apple-transition-fade[data-state="closed"] {
+  transition-duration: var(--duration-overlay-exit);
 }
 
 @keyframes apple-panel-swap {
@@ -238,7 +320,8 @@
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .apple-glass {
+  .apple-glass,
+  .apple-glass-floating {
     background: var(--bg-cell);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -254,7 +337,8 @@
     background: #141416 !important;
   }
 
-  .np-backdrop-reduced .np-backdrop-layer {
+  .np-backdrop-reduced .np-backdrop-layer,
+  .np-halo-layer {
     display: none !important;
   }
 }
@@ -285,13 +369,52 @@
   }
 }
 
+@keyframes np-liquid-orbit-a {
+  0%,
+  100% {
+    transform: translate3d(0%, 0%, 0) rotate(0deg) scale(1);
+  }
+  50% {
+    transform: translate3d(14%, 10%, 0) rotate(16deg) scale(1.1);
+  }
+}
+
+@keyframes np-liquid-orbit-b {
+  0%,
+  100% {
+    transform: translate3d(0%, 0%, 0) rotate(0deg) scale(1.04);
+  }
+  50% {
+    transform: translate3d(-14%, -11%, 0) rotate(-18deg) scale(1.12);
+  }
+}
+
+.np-liquid-orb-a {
+  animation: np-liquid-orbit-a 18s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.np-liquid-orb-b {
+  animation: np-liquid-orbit-b 22s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.np-liquid-orb-paused {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .np-liquid-orb-a,
+  .np-liquid-orb-b {
+    animation: none !important;
+  }
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
 

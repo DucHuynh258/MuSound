@@ -3,10 +3,9 @@
 import {
   AlertCircle,
   ChevronDown,
+  ChevronLeft,
   Infinity as InfinityIcon,
   ListMusic,
-  Pause,
-  Play,
   Quote,
   Repeat,
   Repeat1,
@@ -14,11 +13,13 @@ import {
   SkipBack,
   SkipForward,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useDialogA11y, useIsDesktopViewport } from "../hooks/useDialogA11y";
+import { usePlayerDockTransition } from "../hooks/usePlayerDockTransition";
 import { isLocalTrack } from "../lib/localLibrary";
 import { usePlayerStore } from "../store/playerStore";
+import { ArtworkHalo } from "./ArtworkHalo";
 import { LikeButton } from "./LikeButton";
 import { LyricsContent } from "./LyricsContent";
 import { NowPlayingBackdrop } from "./NowPlayingBackdrop";
@@ -26,8 +27,10 @@ import { OfflineDownloadButton } from "./OfflineDownloadButton";
 import {
   getRepeatAriaLabel,
   MuteToggleButton,
+  PlayPauseMorphIcon,
   RepeatCycleButton,
   ShuffleToggleButton,
+  VolumeLevelIcon,
 } from "./PlayerControlPrimitives";
 import { PlaylistPickerButton } from "./PlaylistPickerButton";
 import { QueueListContent } from "./QueueListContent";
@@ -65,17 +68,84 @@ export function MobilePlayerSheet() {
 
   const [activeTab, setActiveTab] = useState<SheetTab>("now-playing");
   const [renderedSubTab, setRenderedSubTab] = useState<"lyrics" | "queue">("queue");
-  const sheetPresence = useAnimatedPresence(isPlayerSheetOpen, { durationMs: 380 });
-  const subPanelPresence = useAnimatedPresence(activeTab !== "now-playing", { durationMs: 380 });
+  const [subTabSwapCount, setSubTabSwapCount] = useState(0);
+  const [isVolumeOpen, setIsVolumeOpen] = useState(false);
+  const sheetPresence = usePlayerDockTransition(isPlayerSheetOpen, "mobile");
+  const subPanelPresence = useAnimatedPresence(activeTab !== "now-playing", { durationMs: 240 });
+  const volumePopoverPresence = useAnimatedPresence(isVolumeOpen, { durationMs: 220 });
   const isDesktopViewport = useIsDesktopViewport();
   const dialogRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const volumeContainerRef = useRef<HTMLDivElement | null>(null);
+  const volumeTimerRef = useRef<number | null>(null);
+  const volumeInteractingRef = useRef(false);
 
   const currentIsLocal = isLocalTrack(currentTrack);
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const upcomingCount = Math.max(0, queue.length - 1);
   const displayVolumePercent = Math.round((isMuted ? 0 : volume) * 100);
+  const isSubView = activeTab !== "now-playing";
+  const subViewTitle = activeTab === "lyrics" ? "Lời bài hát" : "Tiếp theo";
+
+  useEffect(() => {
+    if (!isPlayerSheetOpen || isSubView) {
+      setIsVolumeOpen(false);
+      volumeInteractingRef.current = false;
+    }
+  }, [isPlayerSheetOpen, isSubView]);
+
+  useEffect(() => {
+    if (!isVolumeOpen) {
+      if (volumeTimerRef.current !== null) {
+        window.clearTimeout(volumeTimerRef.current);
+        volumeTimerRef.current = null;
+      }
+      return;
+    }
+
+    const scheduleAutoClose = () => {
+      if (volumeTimerRef.current !== null) {
+        window.clearTimeout(volumeTimerRef.current);
+        volumeTimerRef.current = null;
+      }
+      if (!volumeInteractingRef.current) {
+        volumeTimerRef.current = window.setTimeout(() => {
+          volumeTimerRef.current = null;
+          setIsVolumeOpen(false);
+        }, 3500);
+      }
+    };
+
+    const handleOutsidePointerDown = (event: PointerEvent) => {
+      if (!volumeContainerRef.current?.contains(event.target as Node)) {
+        volumeInteractingRef.current = false;
+        setIsVolumeOpen(false);
+      }
+    };
+
+    const handleGlobalPointerEnd = () => {
+      if (volumeInteractingRef.current) {
+        volumeInteractingRef.current = false;
+        scheduleAutoClose();
+      }
+    };
+
+    scheduleAutoClose();
+    document.addEventListener("pointerdown", handleOutsidePointerDown);
+    window.addEventListener("pointerup", handleGlobalPointerEnd);
+    window.addEventListener("pointercancel", handleGlobalPointerEnd);
+
+    return () => {
+      if (volumeTimerRef.current !== null) {
+        window.clearTimeout(volumeTimerRef.current);
+        volumeTimerRef.current = null;
+      }
+      document.removeEventListener("pointerdown", handleOutsidePointerDown);
+      window.removeEventListener("pointerup", handleGlobalPointerEnd);
+      window.removeEventListener("pointercancel", handleGlobalPointerEnd);
+    };
+  }, [isVolumeOpen, volume, isMuted]);
 
   useEffect(() => {
     if (activeTab === "lyrics" || activeTab === "queue") {
@@ -92,7 +162,15 @@ export function MobilePlayerSheet() {
   useDialogA11y({
     open: isPlayerSheetOpen,
     enabled: isDesktopViewport === false,
-    onClose: closePlayerSheet,
+    onClose: () => {
+      if (isVolumeOpen) {
+        setIsVolumeOpen(false);
+      } else if (isSubView) {
+        setActiveTab("now-playing");
+      } else {
+        closePlayerSheet();
+      }
+    },
     containerRef: dialogRef,
     initialFocusRef: closeButtonRef,
   });
@@ -105,7 +183,17 @@ export function MobilePlayerSheet() {
     if (tab === "lyrics" && currentIsLocal) {
       return;
     }
-    setActiveTab((current) => (current === tab ? "now-playing" : tab));
+    if (activeTab === tab) {
+      setSubTabSwapCount(0);
+      setActiveTab("now-playing");
+      return;
+    }
+    if (activeTab !== "now-playing") {
+      setSubTabSwapCount((count) => count + 1);
+    } else {
+      setSubTabSwapCount(0);
+    }
+    setActiveTab(tab);
   };
 
   const repeatLabel =
@@ -119,67 +207,168 @@ export function MobilePlayerSheet() {
       aria-modal="true"
       aria-label="Trình phát toàn màn hình"
       aria-hidden={!sheetPresence.isVisible || undefined}
-      className={`np-immersive apple-transition-sheet fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#141416] text-white min-[900px]:hidden ${
-        sheetPresence.isVisible
-          ? "translate-y-0 opacity-100 pointer-events-auto"
-          : "translate-y-full opacity-0 pointer-events-none"
-      }`}
-      style={{
-        paddingTop: "max(0.75rem, env(safe-area-inset-top))",
-        paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
-      }}
+      data-state={sheetPresence.isVisible ? "open" : "closed"}
+      className="np-immersive apple-transition-dock fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#141416] text-white min-[900px]:hidden"
+      style={
+        {
+          ...sheetPresence.dockStyle,
+          paddingTop: "max(0.75rem, env(safe-area-inset-top))",
+          paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))",
+        } as CSSProperties
+      }
     >
-      <NowPlayingBackdrop track={currentTrack} />
+      <NowPlayingBackdrop
+        track={currentTrack}
+        active={isPlayerSheetOpen}
+        subdued={activeTab !== "now-playing"}
+      />
 
       <div className="relative z-10 flex min-h-0 flex-1 flex-col">
-        {/* Minimal Grabber & Close row (no boxed top segmented tab bar) */}
-        <div className="flex shrink-0 flex-col items-center px-4 pb-1">
-          <div
-            aria-hidden="true"
-            className="mb-1 h-1 w-9 rounded-full bg-white/30"
-          />
-          <div className="flex w-full items-center justify-between gap-2">
-            <button
-              ref={closeButtonRef}
-              type="button"
-              onClick={closePlayerSheet}
-              aria-label="Đóng trình phát"
-              className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
-            >
-              <ChevronDown className="h-6 w-6" aria-hidden="true" />
-            </button>
-            <div className="h-11 w-11 shrink-0" aria-hidden="true" />
+        {/* Header row */}
+        <div className="relative z-20 flex shrink-0 flex-col items-center px-4 pb-1">
+          <div className="grid w-full grid-cols-[1fr_auto_1fr] items-center gap-2">
+            {isSubView ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("now-playing")}
+                  aria-label="Quay lại đang phát"
+                  className="apple-press inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center gap-1 justify-self-start rounded-full px-2.5 pr-3.5 text-[14px] font-semibold text-white/95 hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+                >
+                  <ChevronLeft className="h-5 w-5 shrink-0" aria-hidden="true" />
+                  <span>Đang phát</span>
+                </button>
+                <span className="truncate justify-self-center text-[15px] font-semibold text-white">
+                  {subViewTitle}
+                </span>
+                <button
+                  ref={closeButtonRef}
+                  type="button"
+                  onClick={closePlayerSheet}
+                  aria-label="Thu nhỏ trình phát"
+                  title="Thu nhỏ trình phát"
+                  className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center justify-self-end rounded-full text-white/85 hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+                >
+                  <ChevronDown className="h-6 w-6" aria-hidden="true" />
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  ref={closeButtonRef}
+                  type="button"
+                  onClick={closePlayerSheet}
+                  aria-label="Thu nhỏ trình phát"
+                  title="Thu nhỏ trình phát"
+                  className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center justify-self-start rounded-full text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+                >
+                  <ChevronDown className="h-6 w-6" aria-hidden="true" />
+                </button>
+                <div aria-hidden="true" />
+                <div ref={volumeContainerRef} className="relative justify-self-end">
+                  <button
+                    type="button"
+                    onClick={() => setIsVolumeOpen((prev) => !prev)}
+                    aria-expanded={isVolumeOpen}
+                    aria-controls="mobile-volume-popover"
+                    aria-label={
+                      isMuted
+                        ? "Âm lượng: Đang tắt tiếng. Nhấn để chỉnh"
+                        : `Âm lượng: ${displayVolumePercent}%. Nhấn để chỉnh`
+                    }
+                    className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
+                      isVolumeOpen ? "bg-white/18 text-white" : "text-white/90"
+                    }`}
+                  >
+                    <VolumeLevelIcon
+                      isMuted={isMuted}
+                      volume={volume}
+                      iconClassName="h-5 w-5"
+                    />
+                  </button>
+
+                  {volumePopoverPresence.shouldRender ? (
+                    <div
+                      id="mobile-volume-popover"
+                      role="group"
+                      aria-label="Chỉnh âm lượng"
+                      aria-hidden={!volumePopoverPresence.isVisible || undefined}
+                      data-state={volumePopoverPresence.isVisible ? "open" : "closed"}
+                      onPointerDown={() => {
+                        volumeInteractingRef.current = true;
+                        if (volumeTimerRef.current !== null) {
+                          window.clearTimeout(volumeTimerRef.current);
+                          volumeTimerRef.current = null;
+                        }
+                      }}
+                      className={`apple-glass-clear apple-transition-overlay absolute right-0 top-full z-30 mt-2 flex origin-top-right items-center gap-2 rounded-full py-1 pl-1 pr-3.5 ${
+                        volumePopoverPresence.isVisible
+                          ? "translate-y-0 scale-100 opacity-100 pointer-events-auto"
+                          : "-translate-y-1.5 scale-[0.94] opacity-0 pointer-events-none"
+                      }`}
+                    >
+                      <MuteToggleButton
+                        isMuted={isMuted}
+                        volume={volume}
+                        onClick={toggleMute}
+                        sizeClass="h-10 w-10 min-h-[40px] min-w-[40px]"
+                        theme="immersive"
+                      />
+                      <VolumeSlider
+                        value={isMuted ? 0 : volume}
+                        onChange={setVolume}
+                        theme="immersive"
+                        size="comfortable"
+                        className="w-36"
+                      />
+                      <span className="w-9 shrink-0 text-right text-[12px] font-medium tabular-nums text-white/85">
+                        {displayVolumePercent}%
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              </>
+            )}
           </div>
         </div>
 
-        <div className="relative min-h-0 flex-1 overflow-hidden">
+        {/* No overflow-hidden so ArtworkHalo bleeds seamlessly behind header & footer */}
+        <div className="relative min-h-0 flex-1">
           {/* Now Playing layer (stays mounted so transitions glide smoothly both ways) */}
           <div
             role="tabpanel"
             aria-label="Đang phát"
             aria-hidden={activeTab !== "now-playing" || undefined}
-            className={`apple-transition-sheet absolute inset-0 flex flex-col justify-between overflow-y-auto px-6 py-2 ${
+            data-state={activeTab === "now-playing" ? "open" : "closed"}
+            className={`apple-transition-sheet absolute inset-0 flex flex-col ${
               activeTab === "now-playing"
                 ? "translate-y-0 scale-100 opacity-100 pointer-events-auto"
                 : "-translate-y-3 scale-[0.94] opacity-0 pointer-events-none"
             }`}
           >
+            <div className="flex min-h-0 flex-1 flex-col justify-between px-6 py-2 [@media(max-height:680px)]:overflow-y-auto">
             {/* Large Artwork */}
             <div className="flex flex-1 items-center justify-center py-4">
               <div
-                className={`aspect-square w-[min(290px,36dvh,100%)] rounded-3xl shadow-[0_20px_52px_rgba(0,0,0,0.5)] transition-transform duration-300 ease-[var(--ease-apple)] motion-reduce:transition-none ${
+                className={`relative aspect-square w-[min(290px,36dvh,100%)] rounded-3xl shadow-[0_20px_52px_rgba(0,0,0,0.5)] transition-transform duration-300 ease-[var(--ease-apple)] motion-reduce:transition-none ${
                   isPlaying ? "scale-100" : "scale-[0.92]"
                 }`}
               >
-                <TrackArtwork
+                <ArtworkHalo
                   track={currentTrack}
-                  isPlaying={isPlaying}
-                  sizeClass="h-full w-full"
-                  iconSizeClass="h-20 w-20"
-                  roundedClass="rounded-3xl"
-                  quality="high"
-                  priority
+                  active={isPlayerSheetOpen && activeTab === "now-playing"}
                 />
+                <div className="relative z-10 h-full w-full">
+                  <TrackArtwork
+                    track={currentTrack}
+                    isPlaying={isPlaying}
+                    sizeClass="h-full w-full"
+                    iconSizeClass="h-20 w-20"
+                    roundedClass="rounded-3xl"
+                    quality="high"
+                    priority
+                  />
+                </div>
               </div>
             </div>
 
@@ -263,13 +452,9 @@ export function MobilePlayerSheet() {
                   onClick={togglePlayPause}
                   disabled={!currentTrack}
                   aria-label={isPlaying ? "Tạm dừng" : "Phát nhạc"}
-                  className="apple-press flex h-16 w-16 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-white text-[#141416] shadow-[0_8px_24px_rgba(0,0,0,0.35)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+                  className="apple-play-btn flex h-16 w-16 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-[var(--accent-fill)] text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {isPlaying ? (
-                    <Pause className="h-7 w-7 fill-current" aria-hidden="true" />
-                  ) : (
-                    <Play className="h-7 w-7 translate-x-[1px] fill-current" aria-hidden="true" />
-                  )}
+                  <PlayPauseMorphIcon isPlaying={isPlaying} iconClassName="h-7 w-7" />
                 </button>
 
                 <button
@@ -289,27 +474,7 @@ export function MobilePlayerSheet() {
                   theme="immersive"
                 />
               </div>
-
-              {/* Volume / Mute row */}
-              <div className="flex items-center gap-2">
-                <MuteToggleButton
-                  isMuted={isMuted}
-                  volume={volume}
-                  onClick={toggleMute}
-                  sizeClass="h-11 w-11 min-h-[44px] min-w-[44px]"
-                  theme="immersive"
-                />
-                <VolumeSlider
-                  value={isMuted ? 0 : volume}
-                  onChange={setVolume}
-                  theme="immersive"
-                  size="comfortable"
-                  className="flex-1"
-                />
-                <span className="w-10 text-right text-[12px] tabular-nums text-white/80">
-                  {displayVolumePercent}%
-                </span>
-              </div>
+            </div>
             </div>
           </div>
 
@@ -317,6 +482,7 @@ export function MobilePlayerSheet() {
           {subPanelPresence.shouldRender ? (
             <div
               aria-hidden={!subPanelPresence.isVisible || undefined}
+              data-state={subPanelPresence.isVisible ? "open" : "closed"}
               className={`apple-transition-sheet absolute inset-0 flex flex-col ${
                 subPanelPresence.isVisible
                   ? "translate-y-0 opacity-100 pointer-events-auto"
@@ -326,23 +492,30 @@ export function MobilePlayerSheet() {
               {/* Compact mini-header with artwork, title, Like, and Shuffle/Repeat/Autoplay pills */}
               <div className="shrink-0 space-y-3 border-b border-white/12 px-5 pb-3 pt-1">
                 <div className="flex items-center gap-3">
-                  <TrackArtwork
-                    track={currentTrack}
-                    isPlaying={isPlaying}
-                    sizeClass="h-11 w-11"
-                    iconSizeClass="h-5 w-5"
-                    roundedClass="rounded-lg"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-[15px] font-semibold text-white">
-                      {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
-                    </p>
-                    <p className="truncate text-[13px] text-white/80">
-                      {currentTrack
-                        ? currentTrack.artist
-                        : "Chọn một bài hát để bắt đầu"}
-                    </p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("now-playing")}
+                    aria-label="Quay lại giao diện đang phát"
+                    className="apple-press-subtle flex min-h-[44px] min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+                  >
+                    <TrackArtwork
+                      track={currentTrack}
+                      isPlaying={isPlaying}
+                      sizeClass="h-11 w-11"
+                      iconSizeClass="h-5 w-5"
+                      roundedClass="rounded-lg"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[15px] font-semibold text-white">
+                        {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
+                      </p>
+                      <p className="truncate text-[13px] text-white/80">
+                        {currentTrack
+                          ? currentTrack.artist
+                          : "Chọn một bài hát để bắt đầu"}
+                      </p>
+                    </div>
+                  </button>
                   <LikeButton
                     track={currentTrack}
                     variant="mobile-sheet"
@@ -410,7 +583,7 @@ export function MobilePlayerSheet() {
               >
                 <div
                   key={renderedSubTab}
-                  className="apple-panel-swap flex min-h-0 flex-1 flex-col"
+                  className={`${subTabSwapCount > 0 ? "apple-panel-swap " : ""}flex min-h-0 flex-1 flex-col`}
                 >
                   {renderedSubTab === "lyrics" ? (
                     <LyricsContent
@@ -460,13 +633,9 @@ export function MobilePlayerSheet() {
                     onClick={togglePlayPause}
                     disabled={!currentTrack}
                     aria-label={isPlaying ? "Tạm dừng" : "Phát nhạc"}
-                    className="apple-press flex h-12 w-12 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-white text-[#141416] shadow-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="apple-play-btn apple-play-btn-compact flex h-12 w-12 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full bg-[var(--accent-fill)] text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    {isPlaying ? (
-                      <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
-                    ) : (
-                      <Play className="h-5 w-5 translate-x-[0.5px] fill-current" aria-hidden="true" />
-                    )}
+                    <PlayPauseMorphIcon isPlaying={isPlaying} iconClassName="h-5 w-5" />
                   </button>
 
                   <button
@@ -485,7 +654,7 @@ export function MobilePlayerSheet() {
         </div>
 
         {/* Bottom bar: Lyrics & Queue toggles (no SharePlay emoji reaction bar) */}
-        <footer className="flex shrink-0 items-center justify-center gap-6 px-6 pt-1">
+        <footer className="relative z-20 flex shrink-0 items-center justify-center gap-6 px-6 pt-1">
           <button
             type="button"
             disabled={currentIsLocal}

@@ -68,6 +68,7 @@ export function NowPlayingBar() {
           <div className="flex min-w-0 items-center gap-3">
             <button
               type="button"
+              data-player-dock-target="desktop"
               disabled={!currentTrack}
               onClick={() => {
                 if (!currentTrack) {

@@ -38,7 +38,9 @@ export function MobileMiniPlayer() {
             }
             className="apple-press-subtle flex min-h-[44px] min-w-0 flex-1 items-center gap-3 rounded-xl text-left"
           >
-            <TrackArtwork track={currentTrack} isPlaying={isPlaying} />
+            <span data-player-dock-target="mobile" className="inline-flex shrink-0 rounded-lg">
+              <TrackArtwork track={currentTrack} isPlaying={isPlaying} />
+            </span>
             <div className="min-w-0 flex-1">
               <p className="truncate text-[14px] font-semibold text-[var(--label)]">
                 {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}

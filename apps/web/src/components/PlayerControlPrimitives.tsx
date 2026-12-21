@@ -1,7 +1,48 @@
 "use client";
 
-import { Repeat, Repeat1, Shuffle, Volume1, Volume2, VolumeX } from "lucide-react";
+import {
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Shuffle,
+  Volume1,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import type { RepeatMode } from "../store/playerStore";
+
+interface PlayPauseMorphIconProps {
+  isPlaying: boolean;
+  iconClassName?: string;
+}
+
+export function PlayPauseMorphIcon({
+  isPlaying,
+  iconClassName = "h-7 w-7",
+}: PlayPauseMorphIconProps) {
+  return (
+    <span
+      aria-hidden="true"
+      className={`relative inline-flex items-center justify-center ${iconClassName}`}
+    >
+      <Pause
+        className={`absolute inset-0 h-full w-full fill-current transition-[transform,opacity] duration-[180ms] ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none ${
+          isPlaying
+            ? "scale-100 rotate-0 opacity-100"
+            : "scale-[0.55] -rotate-12 opacity-0"
+        }`}
+      />
+      <Play
+        className={`absolute inset-0 h-full w-full translate-x-[1px] fill-current transition-[transform,opacity] duration-[180ms] ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none ${
+          isPlaying
+            ? "scale-[0.55] rotate-12 opacity-0"
+            : "scale-100 rotate-0 opacity-100"
+        }`}
+      />
+    </span>
+  );
+}
 
 export function getRepeatAriaLabel(mode: RepeatMode): string {
   switch (mode) {
@@ -115,6 +156,48 @@ export function RepeatCycleButton({
   );
 }
 
+interface VolumeLevelIconProps {
+  isMuted: boolean;
+  volume: number;
+  iconClassName?: string;
+}
+
+export function VolumeLevelIcon({
+  isMuted,
+  volume,
+  iconClassName = "h-4 w-4",
+}: VolumeLevelIconProps) {
+  const effectiveMuted = isMuted || volume <= 0.005;
+  const level: "muted" | "low" | "high" = effectiveMuted
+    ? "muted"
+    : volume < 0.5
+      ? "low"
+      : "high";
+
+  return (
+    <span
+      aria-hidden="true"
+      className={`relative inline-flex shrink-0 items-center justify-center ${iconClassName}`}
+    >
+      <VolumeX
+        className={`absolute inset-0 h-full w-full transition-[transform,opacity] duration-[180ms] ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none ${
+          level === "muted" ? "scale-100 opacity-100" : "scale-75 opacity-0"
+        }`}
+      />
+      <Volume1
+        className={`absolute inset-0 h-full w-full transition-[transform,opacity] duration-[180ms] ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none ${
+          level === "low" ? "scale-100 opacity-100" : "scale-75 opacity-0"
+        }`}
+      />
+      <Volume2
+        className={`absolute inset-0 h-full w-full transition-[transform,opacity] duration-[180ms] ease-[cubic-bezier(0.25,1,0.5,1)] motion-reduce:transition-none ${
+          level === "high" ? "scale-100 opacity-100" : "scale-75 opacity-0"
+        }`}
+      />
+    </span>
+  );
+}
+
 interface MuteButtonProps {
   isMuted: boolean;
   volume: number;
@@ -130,7 +213,6 @@ export function MuteToggleButton({
   sizeClass,
   theme = "adaptive",
 }: MuteButtonProps) {
-  const effectiveMuted = isMuted || volume === 0;
   const isImmersive = theme === "immersive";
   return (
     <button
@@ -144,13 +226,7 @@ export function MuteToggleButton({
           : "text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
       } ${sizeClass}`}
     >
-      {effectiveMuted ? (
-        <VolumeX className="h-4 w-4" aria-hidden="true" />
-      ) : volume < 0.5 ? (
-        <Volume1 className="h-4 w-4" aria-hidden="true" />
-      ) : (
-        <Volume2 className="h-4 w-4" aria-hidden="true" />
-      )}
+      <VolumeLevelIcon isMuted={isMuted} volume={volume} />
     </button>
   );
 }

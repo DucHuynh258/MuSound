@@ -19,7 +19,7 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-const UNMOUNT_BUFFER_MS = 50;
+const UNMOUNT_BUFFER_MS = 30;
 
 /**
  * Manages mount/unmount lifecycle so modals, drawers, sheets, and inline panels

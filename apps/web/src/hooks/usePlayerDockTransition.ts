@@ -1,0 +1,78 @@
+"use client";
+
+import {
+  type CSSProperties,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import {
+  PLAYER_DOCK_EXIT_MS,
+  PLAYER_DOCK_PULSE_DELAY_MS,
+  type PlayerDockMetrics,
+  type PlayerDockTarget,
+  buildPlayerDockCssVars,
+  measurePlayerDockTarget,
+  triggerPlayerDockLandingPulse,
+} from "../lib/playerDockAnimation";
+import { useAnimatedPresence } from "./useAnimatedPresence";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
+interface PlayerDockTransitionState {
+  shouldRender: boolean;
+  isVisible: boolean;
+  dockStyle: CSSProperties;
+}
+
+export function usePlayerDockTransition(
+  open: boolean,
+  target: PlayerDockTarget
+): PlayerDockTransitionState {
+  const presence = useAnimatedPresence(open, { durationMs: PLAYER_DOCK_EXIT_MS });
+  const [metrics, setMetrics] = useState<PlayerDockMetrics | null>(null);
+  const prevOpenRef = useRef(open);
+  const pulseTimerRef = useRef<number | null>(null);
+
+  useIsomorphicLayoutEffect(() => {
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+      pulseTimerRef.current = null;
+    }
+
+    if (open) {
+      setMetrics(measurePlayerDockTarget(target));
+    } else if (prevOpenRef.current) {
+      setMetrics(measurePlayerDockTarget(target));
+      if (!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+        pulseTimerRef.current = window.setTimeout(() => {
+          pulseTimerRef.current = null;
+          triggerPlayerDockLandingPulse(target);
+        }, PLAYER_DOCK_PULSE_DELAY_MS);
+      }
+    }
+
+    prevOpenRef.current = open;
+
+    return () => {
+      if (pulseTimerRef.current !== null) {
+        window.clearTimeout(pulseTimerRef.current);
+        pulseTimerRef.current = null;
+      }
+    };
+  }, [open, target]);
+
+  const dockStyle = useMemo(
+    () => buildPlayerDockCssVars(metrics, target) as CSSProperties,
+    [metrics, target]
+  );
+
+  return {
+    shouldRender: presence.shouldRender,
+    isVisible: presence.isVisible,
+    dockStyle,
+  };
+}

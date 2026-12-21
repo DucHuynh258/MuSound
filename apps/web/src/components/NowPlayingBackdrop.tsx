@@ -1,39 +1,54 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
+import {
+  type BackdropLightFrame,
+  computeBackdropLightFrame,
+  computeMusicLightEnergy,
+  createEnergySmoother,
+} from "../lib/audioReactivity";
 import type { PlayableTrack } from "../lib/localLibrary";
+import { usePlayerStore } from "../store/playerStore";
 
 interface NowPlayingBackdropProps {
   track: PlayableTrack | null;
+  active?: boolean;
+  subdued?: boolean;
 }
 
-/**
- * Full-bleed dark ambient backdrop derived from the current track artwork.
- * Uses CSS-blurred `<img>` directly (never `<canvas>`) so YouTube thumbnails never hit CORS issues,
- * layered beneath a high-contrast dark gradient scrim (>= 4.5:1 for white text even on white art).
- */
-export function NowPlayingBackdrop({ track }: NowPlayingBackdropProps) {
-  const ambientTint = useTrackAmbientTint(track, "glow");
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+interface BackdropArtworkSceneProps {
+  artworkUrl: string | null;
+  ambientTint: string | null;
+  orbsPaused: boolean;
+  onImageError?: (url: string) => void;
+}
 
-  const artworkUrl = track?.thumbnailUrl ?? null;
-  const hasArtwork = Boolean(artworkUrl && failedSrc !== artworkUrl);
+const ORB_FEATHER_MASK = {
+  maskImage: "radial-gradient(circle at center, black 28%, transparent 72%)",
+  WebkitMaskImage: "radial-gradient(circle at center, black 28%, transparent 72%)",
+} as const;
+
+function BackdropArtworkScene({
+  artworkUrl,
+  ambientTint,
+  orbsPaused,
+  onImageError,
+}: BackdropArtworkSceneProps) {
+  const pausedClass = orbsPaused ? " np-liquid-orb-paused" : "";
+  const orbTint = ambientTint ?? "rgba(255, 255, 255, 0.16)";
 
   return (
-    <div
-      aria-hidden="true"
-      className="np-backdrop-reduced pointer-events-none absolute inset-0 overflow-hidden bg-[#141416]"
-    >
-      {hasArtwork && artworkUrl ? (
-        <div className="np-backdrop-layer absolute inset-0 overflow-hidden">
+    <div className="np-backdrop-layer absolute inset-0 overflow-hidden">
+      {/* Static base ambient canvas */}
+      {artworkUrl ? (
+        <div className="np-backdrop-layer absolute inset-0 overflow-hidden transform-gpu">
           <img
-            key={artworkUrl}
             src={artworkUrl}
             alt=""
             aria-hidden="true"
-            onError={() => setFailedSrc(artworkUrl)}
-            className="h-full w-full scale-125 object-cover blur-3xl saturate-150 transition-opacity duration-500 motion-reduce:transition-none"
+            onError={onImageError ? () => onImageError(artworkUrl) : undefined}
+            className="h-full w-full scale-125 object-cover blur-2xl saturate-150 transform-gpu"
           />
         </div>
       ) : ambientTint ? (
@@ -45,12 +60,317 @@ export function NowPlayingBackdrop({ track }: NowPlayingBackdropProps) {
         />
       ) : null}
 
-      {/* Layered dark scrim guaranteeing crisp contrast even over pure-white album artwork */}
+      {/* Liquid Flow Orbs (feathered radial mask avoids hard circle seams; scale-[1.7] crops out video letterbox bars) */}
+      <div
+        className={`np-liquid-orb-a${pausedClass} np-backdrop-layer absolute -left-[16%] -top-[18%] h-[76vmax] w-[76vmax]`}
+        style={ORB_FEATHER_MASK}
+      >
+        {artworkUrl ? (
+          <img
+            src={artworkUrl}
+            alt=""
+            aria-hidden="true"
+            onError={onImageError ? () => onImageError(artworkUrl) : undefined}
+            className="h-full w-full scale-[1.7] object-cover object-[30%_35%] blur-3xl saturate-[1.85]"
+          />
+        ) : (
+          <div
+            className="h-full w-full rounded-full"
+            style={{
+              backgroundImage: `radial-gradient(circle at 42% 42%, ${orbTint}, transparent 68%)`,
+            }}
+          />
+        )}
+      </div>
+
+      <div
+        className={`np-liquid-orb-b${pausedClass} np-backdrop-layer absolute -bottom-[20%] -right-[16%] h-[78vmax] w-[78vmax]`}
+        style={ORB_FEATHER_MASK}
+      >
+        {artworkUrl ? (
+          <img
+            src={artworkUrl}
+            alt=""
+            aria-hidden="true"
+            onError={onImageError ? () => onImageError(artworkUrl) : undefined}
+            className="h-full w-full scale-[1.7] object-cover object-[70%_65%] blur-3xl saturate-[1.85]"
+          />
+        ) : (
+          <div
+            className="h-full w-full rounded-full"
+            style={{
+              backgroundImage: `radial-gradient(circle at 58% 58%, ${orbTint}, transparent 68%)`,
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function applyLightFrame(
+  orbsEl: HTMLDivElement | null,
+  veilEl: HTMLDivElement | null,
+  frame: BackdropLightFrame
+): void {
+  if (orbsEl) {
+    orbsEl.style.opacity = String(frame.orbOpacity);
+  }
+  if (veilEl) {
+    veilEl.style.opacity = String(frame.veilOpacity);
+  }
+}
+
+function shouldDisableReactiveLight(): boolean {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+    return false;
+  }
+  return (
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    window.matchMedia("(prefers-reduced-transparency: reduce)").matches
+  );
+}
+
+/**
+ * Full-bleed Apple Music Liquid Flow ambient backdrop derived directly from track artwork.
+ * Uses opposing CSS-cropped blurred `<img>` orbs (zero canvas CORS issues on YouTube thumbnails)
+ * with a smooth 650ms crossfade between tracks, expressive playing/paused contrast, subdued mode
+ * for reading lyrics/queue, and a contrast-safe floor scrim guaranteeing >= 4.5:1 text contrast.
+ */
+export function NowPlayingBackdrop({
+  track,
+  active = true,
+  subdued = false,
+}: NowPlayingBackdropProps) {
+  const ambientTint = useTrackAmbientTint(track, "glow");
+  const isPlaying = usePlayerStore((state) => state.isPlaying);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  const orbsContainerRef = useRef<HTMLDivElement | null>(null);
+  const veilLayerRef = useRef<HTMLDivElement | null>(null);
+  const smootherRef = useRef(createEnergySmoother());
+  const energyRef = useRef(0);
+  const elapsedRef = useRef(0);
+  const prevArtworkRef = useRef<string | null>(null);
+
+  const artworkUrl = track?.thumbnailUrl ?? null;
+  const resolvedArtworkUrl =
+    artworkUrl && failedSrc !== artworkUrl ? artworkUrl : null;
+  const [exitingArtworkUrl, setExitingArtworkUrl] = useState<string | null>(null);
+  const [exitingVisible, setExitingVisible] = useState(false);
+
+  const trackId = track?.id ?? "idle";
+  const trackDurationSec = track?.durationSec ?? 0;
+  const orbsPaused = !active || !isPlaying;
+
+  useEffect(() => {
+    const previous = prevArtworkRef.current;
+    prevArtworkRef.current = resolvedArtworkUrl;
+    if (!previous || previous === resolvedArtworkUrl) {
+      return;
+    }
+
+    setExitingArtworkUrl(previous);
+    setExitingVisible(true);
+
+    let raf2 = 0;
+    const raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setExitingVisible(false);
+      });
+    });
+    const timer = window.setTimeout(() => {
+      setExitingArtworkUrl(null);
+    }, 680);
+
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      if (raf2) {
+        window.cancelAnimationFrame(raf2);
+      }
+      window.clearTimeout(timer);
+    };
+  }, [resolvedArtworkUrl]);
+
+  useEffect(() => {
+    const orbsEl = orbsContainerRef.current;
+    const veilEl = veilLayerRef.current;
+    const smoother = smootherRef.current;
+    const effectivePlaying = active && isPlaying;
+    const pausedTarget = computeBackdropLightFrame(0, {
+      isPlaying: false,
+      subdued,
+    });
+
+    if (!active || shouldDisableReactiveLight()) {
+      energyRef.current = 0;
+      smoother.reset();
+      applyLightFrame(orbsEl, veilEl, pausedTarget);
+      return;
+    }
+
+    let rafId = 0;
+    let lastTimestamp = 0;
+    let disposed = false;
+
+    const tick = (timestamp: number) => {
+      if (disposed || document.visibilityState === "hidden") {
+        rafId = 0;
+        return;
+      }
+
+      if (lastTimestamp === 0) {
+        lastTimestamp = timestamp;
+      }
+      const dtSec = Math.min(0.05, Math.max(0.001, (timestamp - lastTimestamp) / 1000));
+      lastTimestamp = timestamp;
+
+      const state = usePlayerStore.getState();
+      const shouldPulse =
+        effectivePlaying && !state.isMuted && state.volume > 0.001;
+      let nextEnergy: number;
+
+      if (!shouldPulse) {
+        nextEnergy = smoother.decay(dtSec);
+      } else {
+        elapsedRef.current += dtSec;
+        const sample = computeMusicLightEnergy(
+          trackId,
+          state.currentTime,
+          state.duration > 0 ? state.duration : trackDurationSec,
+          elapsedRef.current
+        );
+        nextEnergy = smoother.step(sample, dtSec);
+      }
+
+      energyRef.current = nextEnergy;
+
+      if (!effectivePlaying) {
+        const playingFrame = computeBackdropLightFrame(nextEnergy, {
+          isPlaying: true,
+          subdued,
+        });
+        const blend = Math.min(1, nextEnergy / 0.35);
+        applyLightFrame(orbsContainerRef.current, veilLayerRef.current, {
+          veilOpacity:
+            pausedTarget.veilOpacity +
+            (playingFrame.veilOpacity - pausedTarget.veilOpacity) * blend,
+          orbOpacity:
+            pausedTarget.orbOpacity +
+            (playingFrame.orbOpacity - pausedTarget.orbOpacity) * blend,
+        });
+      } else {
+        applyLightFrame(
+          orbsContainerRef.current,
+          veilLayerRef.current,
+          computeBackdropLightFrame(nextEnergy, { isPlaying: true, subdued })
+        );
+      }
+
+      if (effectivePlaying || nextEnergy > 0.002) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        applyLightFrame(
+          orbsContainerRef.current,
+          veilLayerRef.current,
+          pausedTarget
+        );
+        rafId = 0;
+      }
+    };
+
+    const startLoop = () => {
+      if (disposed || rafId !== 0 || document.visibilityState === "hidden") {
+        return;
+      }
+      lastTimestamp = 0;
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        if (rafId !== 0) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (effectivePlaying || energyRef.current > 0.002) {
+        startLoop();
+      }
+    };
+
+    if (effectivePlaying || energyRef.current > 0.002) {
+      startLoop();
+    } else {
+      applyLightFrame(orbsEl, veilEl, pausedTarget);
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [active, isPlaying, subdued, trackId, trackDurationSec]);
+
+  const initialFrame = computeBackdropLightFrame(0, {
+    isPlaying: false,
+    subdued,
+  });
+
+  return (
+    <div
+      aria-hidden="true"
+      className="np-backdrop-reduced pointer-events-none absolute inset-0 overflow-hidden bg-[#141416] [contain:strict]"
+    >
+      {/* Active Liquid Flow artwork scene (controlled via rAF opacity, never fighting CSS transitions) */}
+      <div
+        ref={orbsContainerRef}
+        className="np-backdrop-layer absolute inset-0 overflow-hidden will-change-[opacity]"
+        style={{ opacity: initialFrame.orbOpacity }}
+      >
+        <BackdropArtworkScene
+          key={resolvedArtworkUrl ?? "ambient"}
+          artworkUrl={resolvedArtworkUrl}
+          ambientTint={ambientTint}
+          orbsPaused={orbsPaused}
+          onImageError={setFailedSrc}
+        />
+
+        {exitingArtworkUrl ? (
+          <div
+            key={`exit-${exitingArtworkUrl}`}
+            className="np-backdrop-layer pointer-events-none absolute inset-0 overflow-hidden transition-opacity duration-[650ms] ease-[var(--ease-apple)]"
+            style={{ opacity: exitingVisible ? 1 : 0 }}
+          >
+            <BackdropArtworkScene
+              artworkUrl={exitingArtworkUrl}
+              ambientTint={ambientTint}
+              orbsPaused
+            />
+          </div>
+        ) : null}
+      </div>
+
+      {/* Static contrast-safe floor scrim (>= 4.5:1 even over pure-white album artwork) */}
       <div
         className="np-backdrop-layer absolute inset-0"
         style={{
           backgroundImage:
-            "linear-gradient(180deg, rgba(10, 10, 12, 0.68) 0%, rgba(10, 10, 12, 0.78) 52%, rgba(10, 10, 12, 0.90) 100%), radial-gradient(ellipse at 50% 42%, rgba(10, 10, 12, 0.12) 0%, rgba(10, 10, 12, 0.44) 100%)",
+            "linear-gradient(180deg, rgba(10, 10, 12, 0.56) 0%, rgba(10, 10, 12, 0.60) 52%, rgba(10, 10, 12, 0.80) 100%)",
+        }}
+      />
+
+      {/* Dynamic ambient veil (controlled smoothly by rAF for playing/paused/subdued states) */}
+      <div
+        ref={veilLayerRef}
+        className="np-backdrop-layer absolute inset-0 will-change-[opacity]"
+        style={{
+          opacity: initialFrame.veilOpacity,
+          backgroundImage:
+            "linear-gradient(180deg, rgba(10, 10, 12, 0.28) 0%, rgba(10, 10, 12, 0.32) 52%, rgba(10, 10, 12, 0.36) 100%)",
         }}
       />
     </div>

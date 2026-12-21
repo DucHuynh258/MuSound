@@ -7,7 +7,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { clamp01, getRatioFromClientX } from "../lib/slider";
+import {
+  type EdgeStretch,
+  clamp01,
+  computeEdgeStretch,
+  getRawRatioFromClientX,
+} from "../lib/slider";
 
 export interface VolumeSliderProps {
   value: number;
@@ -19,8 +24,9 @@ export interface VolumeSliderProps {
 }
 
 const VOLUME_STEP = 0.05;
+const REST_STRETCH: EdgeStretch = { scaleX: 1, origin: "center center" };
 
-function clampVolume(value: number): number {
+function roundStep(value: number): number {
   return Math.round(clamp01(value) * 100) / 100;
 }
 
@@ -34,15 +40,16 @@ export function VolumeSlider({
 }: VolumeSliderProps) {
   const sliderRef = useRef<HTMLDivElement | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
-  const valueRef = useRef(clampVolume(value));
+  const valueRef = useRef(clamp01(value));
   const onChangeRef = useRef(onChange);
   const disabledRef = useRef(disabled);
 
   const [isHovered, setIsHovered] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
+  const [stretch, setStretch] = useState<EdgeStretch>(REST_STRETCH);
 
-  const clampedValue = clampVolume(value);
+  const clampedValue = clamp01(value);
   const percent = Math.round(clampedValue * 100);
   const isActive = !disabled && (isHovered || isDragging || isFocused);
 
@@ -67,7 +74,7 @@ export function VolumeSlider({
       event.preventDefault();
       const delta = event.deltaY !== 0 ? event.deltaY : event.deltaX;
       const step = delta < 0 ? VOLUME_STEP : -VOLUME_STEP;
-      onChangeRef.current(clampVolume(valueRef.current + step));
+      onChangeRef.current(roundStep(valueRef.current + step));
     };
 
     element.addEventListener("wheel", handleWheel, { passive: false });
@@ -79,17 +86,15 @@ export function VolumeSlider({
   const palette =
     theme === "immersive"
       ? {
-          track: "rgba(255, 255, 255, 0.24)",
+          track: "rgba(255, 255, 255, 0.22)",
+          trackActive: "rgba(255, 255, 255, 0.3)",
           fill: "rgba(255, 255, 255, 0.94)",
-          thumb: "#ffffff",
-          thumbShadow: "0 1px 4px rgba(0, 0, 0, 0.36)",
           focusOutlineClass: "focus-visible:outline-white/85",
         }
       : {
-          track: "rgba(120, 120, 128, 0.24)",
+          track: "rgba(120, 120, 128, 0.22)",
+          trackActive: "rgba(120, 120, 128, 0.32)",
           fill: "var(--accent-fill)",
-          thumb: "#ffffff",
-          thumbShadow: "0 1px 4px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(0, 0, 0, 0.08)",
           focusOutlineClass: "focus-visible:outline-[var(--accent)]",
         };
 
@@ -103,6 +108,18 @@ export function VolumeSlider({
     if (event.pointerType === "mouse") {
       setIsHovered(false);
     }
+  };
+
+  const applyPointerPosition = (element: HTMLDivElement, clientX: number) => {
+    const rawRatio = getRawRatioFromClientX(element, clientX);
+    const nextStretch = computeEdgeStretch(rawRatio);
+    setStretch((prev) => {
+      if (nextStretch.scaleX === 1) {
+        return prev.scaleX === 1 ? prev : { scaleX: 1, origin: prev.origin };
+      }
+      return nextStretch;
+    });
+    onChange(clamp01(rawRatio));
   };
 
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
@@ -119,14 +136,14 @@ export function VolumeSlider({
     } catch {
       // Ignore environments where pointer capture is unavailable
     }
-    onChange(clampVolume(getRatioFromClientX(event.currentTarget, event.clientX).ratio));
+    applyPointerPosition(event.currentTarget, event.clientX);
   };
 
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (disabled || !isDragging || activePointerIdRef.current !== event.pointerId) {
       return;
     }
-    onChange(clampVolume(getRatioFromClientX(event.currentTarget, event.clientX).ratio));
+    applyPointerPosition(event.currentTarget, event.clientX);
   };
 
   const finishPointerDrag = (event: PointerEvent<HTMLDivElement>) => {
@@ -142,6 +159,7 @@ export function VolumeSlider({
     }
     activePointerIdRef.current = null;
     setIsDragging(false);
+    setStretch((prev) => (prev.scaleX === 1 ? prev : { scaleX: 1, origin: prev.origin }));
     if (event.pointerType !== "mouse") {
       setIsHovered(false);
     }
@@ -155,12 +173,12 @@ export function VolumeSlider({
       case "ArrowRight":
       case "ArrowUp":
         event.preventDefault();
-        onChange(clampVolume(clampedValue + VOLUME_STEP));
+        onChange(roundStep(clampedValue + VOLUME_STEP));
         break;
       case "ArrowLeft":
       case "ArrowDown":
         event.preventDefault();
-        onChange(clampVolume(clampedValue - VOLUME_STEP));
+        onChange(roundStep(clampedValue - VOLUME_STEP));
         break;
       case "Home":
         event.preventDefault();
@@ -176,6 +194,9 @@ export function VolumeSlider({
   };
 
   const hitHeightClass = size === "comfortable" ? "h-11" : "h-7";
+  const restingScaleY = 0.625;
+  const activeScaleY = size === "comfortable" ? 1.375 : 1.125;
+  const currentScaleY = isActive ? activeScaleY : restingScaleY;
 
   return (
     <div
@@ -205,39 +226,30 @@ export function VolumeSlider({
         disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"
       } ${className}`}
     >
-      {/* Frameless pill track (4px resting -> 6px active, zero CLS) */}
+      {/* Apple Music Expanding Pill (GPU-only scaleY/scaleX, zero layout thrash) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 overflow-hidden rounded-full"
+        className="pointer-events-none absolute inset-x-0 top-1/2 h-2 -translate-y-1/2 overflow-hidden rounded-full will-change-transform motion-reduce:transition-none"
         style={{
-          height: isActive ? "6px" : "4px",
-          backgroundColor: palette.track,
-          transition: "height var(--duration-fast) var(--ease-apple)",
+          backgroundColor: isActive ? palette.trackActive : palette.track,
+          transformOrigin: stretch.origin,
+          transform: `scaleX(${stretch.scaleX}) scaleY(${currentScaleY})`,
+          transition: isDragging
+            ? "background-color 140ms ease-out"
+            : "transform 220ms cubic-bezier(0.22, 1.08, 0.36, 1), background-color 140ms ease-out",
         }}
       >
         <div
-          className="h-full rounded-full"
+          className="h-full w-full origin-left rounded-full will-change-transform motion-reduce:transition-none"
           style={{
-            width: `${clampedValue * 100}%`,
             backgroundColor: palette.fill,
+            transform: `scaleX(${clampedValue})`,
+            transition: isDragging
+              ? "none"
+              : "transform 150ms cubic-bezier(0.25, 1, 0.5, 1)",
           }}
         />
       </div>
-
-      {/* Subtle circular thumb visible on hover / drag / focus-visible */}
-      <span
-        aria-hidden="true"
-        className="pointer-events-none absolute top-1/2 h-3 w-3 rounded-full"
-        style={{
-          left: `${clampedValue * 100}%`,
-          backgroundColor: palette.thumb,
-          boxShadow: palette.thumbShadow,
-          opacity: isActive ? 1 : 0,
-          transform: `translate(-50%, -50%) scale(${isActive ? 1 : 0.4})`,
-          transition:
-            "opacity var(--duration-fast) var(--ease-apple), transform var(--duration-fast) var(--ease-apple)",
-        }}
-      />
     </div>
   );
 }

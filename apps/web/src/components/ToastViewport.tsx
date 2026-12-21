@@ -13,7 +13,7 @@ export function ToastViewport() {
   const isPlayerSheetOpen = usePlayerStore((state) => state.isPlayerSheetOpen);
   const isDesktopViewport = useIsDesktopViewport();
   const [displayedToast, setDisplayedToast] = useState<ToastItem | null>(null);
-  const { shouldRender, isVisible } = useAnimatedPresence(Boolean(toast), { durationMs: 260 });
+  const { shouldRender, isVisible } = useAnimatedPresence(Boolean(toast), { durationMs: 180 });
 
   useEffect(() => {
     if (toast) {
@@ -37,6 +37,7 @@ export function ToastViewport() {
     >
       {shouldRender && activeToast ? (
         <div
+          data-state={isVisible ? "open" : "closed"}
           className={`apple-transition-overlay inline-flex max-w-sm items-center gap-2 rounded-full px-4 py-2 text-[13px] font-medium ${
             useClearGlass
               ? "np-immersive apple-glass-clear text-white"
