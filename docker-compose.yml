@@ -23,5 +23,22 @@ services:
       start_period: 15s
     restart: unless-stopped
 
+  pot-provider:
+    image: brainicism/bgutil-ytdlp-pot-provider:latest
+    container_name: musound-pot-provider
+    profiles: ["pot"]
+    expose:
+      - "4416"
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: musound-cloudflared
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      - api
+    restart: unless-stopped
+
 volumes:
   musound_local_storage:

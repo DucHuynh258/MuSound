@@ -19,4 +19,11 @@ MuSound phục vụ cá nhân và nhóm bạn nhỏ với trải nghiệm nghe n
 ## Hệ quả
 
 - **Tích cực:** Lần đầu phát nhanh, những lần nghe lại bài quen phát tức thì và miễn phí phụ thuộc YouTube; tiết kiệm dung lượng Free 10 GB và băng thông 1 GB/ngày của Backblaze B2; không cần thẻ thanh toán.
-- **Đánh đổi:** Cần chạy `apps/api` trên môi trường Node.js có cài `yt-dlp` và `ffmpeg` (như Docker trên Render/VPS) thay vì Cloudflare Workers thuần.
+- **Đánh đổi:** Cần chạy `apps/api` trên môi trường Node.js có cài `yt-dlp` và `ffmpeg` (như Docker trên VPS/máy nhà qua Cloudflare Tunnel) thay vì Cloudflare Workers thuần.
+
+## Cập nhật (2026-12-23)
+
+1. **Tách metadata sang YouTube Music InnerTube (`youtubei.js`):** Các thao tác `search`, `getRelated` (Up Next Radio) và `resolvePlaylist` ưu tiên gọi `YouTubeMusicInnerTubeClient` ngay trong Node.js (ưu tiên bản Official Audio/Songs, tự backfill Video nếu `< 5` kết quả) và tự động fail-open fallback về `yt-dlp` qua `HybridMusicProvider` khi lỗi hoặc rỗng (có thể tắt bằng `YTMUSIC_INNERTUBE_ENABLED=false`).
+2. **Tối ưu `StreamProxy` & `HEAD` probe:** Deduplicate các lời gọi `getDirectStreamUrl` đang chạy song song (`inFlightDirectStreams`), dùng HTTP `HEAD` (fallback `Range: bytes=0-0` nếu gặp `405`) qua `probeStream()` khi frontend probe stream, và tái sử dụng direct URL còn hạn trong `downloadLightweightAudio()` để tránh spawn `yt-dlp` lần thứ 2.
+3. **Nâng cấp `CacheManager`:** Giới hạn số job tải nền đồng thời (`CACHE_CONCURRENCY`, mặc định `2`), upload S3/B2 bằng `fs.createReadStream` (không nạp toàn bộ file vào RAM), và tự động dọn cache theo **LRU Eviction** khi tổng dung lượng bài YouTube đã cache vượt `CACHE_MAX_BYTES` (mặc định `8 GiB` trên gói 10 GB Free, dọn về `85%`, tuyệt đối giữ nguyên bài Upload / đã Like / trong Playlist).
+4. **Gia cố chống chặn bot & triển khai miễn phí:** Hỗ trợ tùy chọn `YTDLP_COOKIES_FILE`, `YTDLP_PLAYER_CLIENTS` và `YTDLP_POT_PROVIDER_URL` (plugin `bgutil-ytdlp-pot-provider` cài sẵn trong `Dockerfile`, sidecar `pot-provider` qua profile `pot`). Hỗ trợ triển khai miễn phí với `apps/web` trên Cloudflare Pages và `apps/api` chạy sau Cloudflare Tunnel (profile `tunnel` trong `docker-compose.yml`).

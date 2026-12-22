@@ -27,10 +27,17 @@ export interface AppDependencies {
 
 export function createApp(deps: AppDependencies = {}) {
   const app = express();
+  app.set("trust proxy", 1);
   const storageProvider = deps.storageProvider ?? createStorageProvider(env);
   const musicProvider = deps.musicProvider ?? createMusicProvider(env);
   const cacheManager =
-    deps.cacheManager ?? createCacheManager({ storageProvider, musicProvider });
+    deps.cacheManager ??
+    createCacheManager({
+      storageProvider,
+      musicProvider,
+      maxConcurrency: env.CACHE_CONCURRENCY,
+      maxCacheBytes: env.CACHE_MAX_BYTES,
+    });
   const lyricsProvider = deps.lyricsProvider ?? createLyricsProvider();
   const sponsorBlockProvider = deps.sponsorBlockProvider ?? createSponsorBlockProvider();
   const allowedOrigins = new Set(
@@ -55,6 +62,14 @@ export function createApp(deps: AppDependencies = {}) {
   );
   app.use(express.json());
   app.use(cookieParser());
+
+  app.get("/api/ping", (_req, res) => {
+    res.status(200).json({
+      status: "ok",
+      service: "musound-api",
+      timestamp: new Date().toISOString(),
+    });
+  });
 
   app.get("/api/health", async (_req, res) => {
     const dbCheck = await checkDatabaseConnection();

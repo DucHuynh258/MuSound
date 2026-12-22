@@ -33,7 +33,11 @@ import {
   isNotFoundLyricsExpired,
   toPublicTrackLyrics,
 } from "../services/lyrics.js";
-import { type MusicProvider, StreamUnavailableError } from "../services/music.js";
+import {
+  type MusicProvider,
+  StreamUnavailableError,
+  isAppleWebKitAudioClient,
+} from "../services/music.js";
 import {
   DEFAULT_RECOMMENDATION_LIMIT,
   MAX_RECOMMENDATION_LIMIT,
@@ -398,9 +402,41 @@ export function createTracksRouter(
           return;
         }
 
+        if (req.method === "HEAD" && musicProvider.probeStream) {
+          let probeInfo;
+          try {
+            probeInfo = await musicProvider.probeStream(track.sourceId);
+          } catch (error) {
+            if (error instanceof StreamUnavailableError) {
+              res.status(503).json({
+                code: STREAM_UNAVAILABLE,
+                message: error.message,
+                error: error.message,
+              });
+              return;
+            }
+            throw error;
+          }
+
+          res.status(200);
+          res.setHeader("Accept-Ranges", "bytes");
+          res.setHeader("Content-Type", probeInfo.contentType || "audio/mp4");
+          res.setHeader("Cache-Control", "no-store");
+          if (probeInfo.contentLength !== undefined) {
+            res.setHeader("Content-Length", String(probeInfo.contentLength));
+          }
+          res.end();
+          return;
+        }
+
+        const preferAppleSafeM4a = isAppleWebKitAudioClient(req.headers["user-agent"]);
         let proxyResult;
         try {
-          proxyResult = await musicProvider.openStreamProxy(track.sourceId, req.headers.range);
+          proxyResult = await musicProvider.openStreamProxy(
+            track.sourceId,
+            req.headers.range,
+            preferAppleSafeM4a ? { preferAppleSafeM4a: true } : undefined
+          );
         } catch (error) {
           if (error instanceof StreamUnavailableError) {
             res.status(503).json({

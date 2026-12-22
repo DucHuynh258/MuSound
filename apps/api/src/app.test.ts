@@ -67,4 +67,14 @@ describe("GET /api/health", () => {
       .set("Origin", "http://localhost:3000");
     expect(blocked.headers["access-control-allow-origin"]).toBeUndefined();
   });
+
+  it("GET /api/ping returns lightweight 200 ok response without database dependency", async () => {
+    const app = createApp();
+    const res = await request(app).get("/api/ping");
+
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe("ok");
+    expect(res.body.service).toBe("musound-api");
+    expect(typeof res.body.timestamp).toBe("string");
+  });
 });

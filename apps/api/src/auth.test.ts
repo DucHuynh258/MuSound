@@ -12,6 +12,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 import { db, pool } from "./db/index.js";
 import { users } from "./db/schema.js";
+import { getSessionCookieOptions } from "./lib/auth.js";
 
 describe("Auth HTTP seam (/api/auth/*)", () => {
   const createdEmails: string[] = [];
@@ -254,5 +255,26 @@ describe("Auth HTTP seam (/api/auth/*)", () => {
       .set("Cookie", [validCookieHeader]);
     expect(meWithCookieOnly.status).toBe(200);
     expect(authResponseSchema.parse(meWithCookieOnly.body).user.email).toBe(desktopEmail);
+  });
+
+  it("getSessionCookieOptions() configures SameSite and enforces Secure when SameSite=none or in production", () => {
+    expect(getSessionCookieOptions({ nodeEnv: "development", sameSite: "lax" })).toEqual({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: false,
+      path: "/",
+    });
+    expect(getSessionCookieOptions({ nodeEnv: "production", sameSite: "lax" })).toEqual({
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+      path: "/",
+    });
+    expect(getSessionCookieOptions({ nodeEnv: "development", sameSite: "none" })).toEqual({
+      httpOnly: true,
+      sameSite: "none",
+      secure: true,
+      path: "/",
+    });
   });
 });

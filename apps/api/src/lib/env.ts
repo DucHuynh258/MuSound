@@ -39,6 +39,21 @@ export function resolveAllowedOrigins(webOrigin: string): string[] {
   return Array.from(new Set([...parseAllowedOrigins(webOrigin), ...DEFAULT_TAURI_ORIGINS]));
 }
 
+function parseBooleanEnv(raw: string | undefined): boolean {
+  const normalized = raw?.trim().toLowerCase();
+  if (!normalized) {
+    return true;
+  }
+  return !["false", "0", "no", "off"].includes(normalized);
+}
+
+const optionalTrimmedString = z
+  .string()
+  .optional()
+  .transform((val) => (val?.trim() ? val.trim() : undefined));
+
+const DEFAULT_CACHE_MAX_BYTES = 8 * 1024 * 1024 * 1024;
+
 const envSchema = z
   .object({
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -54,6 +69,7 @@ const envSchema = z
         { message: "WEB_ORIGIN must contain one or more valid comma-separated origins" }
       ),
     JWT_SECRET: z.string().min(16).default("musound-dev-secret-change-in-production"),
+    COOKIE_SAME_SITE: z.enum(["lax", "none", "strict"]).default("lax"),
     DATABASE_URL: z.string().optional().transform((val) => (val?.trim() ? val.trim() : undefined)),
     DATABASE_URL_UNPOOLED: z.string().optional().transform((val) => (val?.trim() ? val.trim() : undefined)),
     STORAGE_PROVIDER: z.enum(["local", "s3"]).default("local"),
@@ -64,6 +80,14 @@ const envSchema = z
     S3_ACCESS_KEY_ID: z.string().optional(),
     S3_SECRET_ACCESS_KEY: z.string().optional(),
     YTDLP_PATH: z.string().default("yt-dlp"),
+    FFMPEG_PATH: z.string().default("ffmpeg"),
+    YTMUSIC_INNERTUBE_ENABLED: z.string().optional().transform(parseBooleanEnv),
+    YTDLP_COOKIES_FILE: optionalTrimmedString,
+    YTDLP_COOKIES_BASE64: optionalTrimmedString,
+    YTDLP_PLAYER_CLIENTS: optionalTrimmedString,
+    YTDLP_POT_PROVIDER_URL: optionalTrimmedString,
+    CACHE_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(2),
+    CACHE_MAX_BYTES: z.coerce.number().int().min(0).default(DEFAULT_CACHE_MAX_BYTES),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && data.JWT_SECRET === "musound-dev-secret-change-in-production") {

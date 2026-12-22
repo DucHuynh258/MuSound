@@ -1,7 +1,11 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import fsp from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import {
@@ -13,13 +17,37 @@ import {
 } from "@musound/shared";
 import { LRUCache } from "lru-cache";
 import type { Env } from "../lib/env.js";
+import { parseByteRange } from "./storage.js";
+import { type MetadataProvider, YouTubeMusicInnerTubeClient } from "./ytMusicMetadata.js";
 
 const DIRECT_STREAM_CACHE_MAX_ITEMS = 200;
 const DIRECT_STREAM_CACHE_TTL_MS = 15 * 60 * 1000;
 const RELATED_CACHE_MAX_ITEMS = 200;
 const RELATED_CACHE_TTL_MS = 30 * 60 * 1000;
+const IOS_STREAM_CACHE_MAX_ITEMS = 15;
+const IOS_STREAM_CACHE_TTL_MS = 20 * 60 * 1000;
 const RELATED_FETCH_COUNT = 25;
 const DEFAULT_RELATED_LIMIT = 10;
+
+export const DIRECT_AUDIO_FORMAT_SELECTOR =
+  "bestaudio[ext=m4a][protocol=https][format_id!*=drc][abr>=96]/bestaudio[ext=m4a][protocol=https][abr>=96]/bestaudio[ext=webm][protocol=https][format_id!*=drc][abr>=96]/bestaudio[ext=webm][protocol=https][abr>=96]/bestaudio[ext=m4a][protocol=https]/bestaudio[ext=webm][protocol=https]/bestaudio[ext=m4a]/bestaudio";
+
+export const DOWNLOAD_AUDIO_FORMAT_SELECTOR =
+  "bestaudio[ext=m4a][format_id!*=drc][abr>=96]/bestaudio[ext=m4a][abr>=96]/bestaudio[ext=webm][format_id!*=drc][abr>=96]/bestaudio[ext=m4a]/bestaudio[abr<=160]/bestaudio";
+
+export function isAppleWebKitAudioClient(userAgent: string | undefined): boolean {
+  if (!userAgent) {
+    return false;
+  }
+  if (/\b(iPhone|iPad|iPod)\b/i.test(userAgent)) {
+    return true;
+  }
+  return (
+    /\bAppleWebKit\//i.test(userAgent) &&
+    /\bSafari\//i.test(userAgent) &&
+    !/\b(Chrome|Chromium|CriOS|Edg|OPR|Firefox|FxiOS|Android)\b/i.test(userAgent)
+  );
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -47,6 +75,19 @@ export interface DirectStreamInfo {
   contentType: string;
   contentLength?: number;
   httpHeaders?: Record<string, string>;
+  formatId?: string;
+  abr?: number;
+  acodec?: string;
+  protocol?: string;
+}
+
+export interface StreamProxyOptions {
+  preferAppleSafeM4a?: boolean;
+}
+
+interface PreparedM4aEntry {
+  filePath: string;
+  fileSizeBytes: number;
 }
 
 export interface DownloadedAudioResult {
@@ -63,13 +104,23 @@ export interface ResolvedPlaylist {
   truncated: boolean;
 }
 
+export interface StreamProbeInfo {
+  contentType: string;
+  contentLength?: number;
+}
+
 export interface MusicProvider {
   search(query: string): Promise<SearchCandidate[]>;
   resolveUrl(url: string): Promise<SearchCandidate>;
   resolvePlaylist(url: string, maxItems?: number): Promise<ResolvedPlaylist>;
   getRelated(sourceId: string, limit?: number): Promise<SearchCandidate[]>;
   getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo>;
-  openStreamProxy(sourceId: string, rangeHeader?: string): Promise<MusicStreamResult>;
+  probeStream?(sourceId: string): Promise<StreamProbeInfo>;
+  openStreamProxy(
+    sourceId: string,
+    rangeHeader?: string,
+    options?: StreamProxyOptions
+  ): Promise<MusicStreamResult>;
   downloadLightweightAudio(sourceId: string, targetPath: string): Promise<DownloadedAudioResult>;
 }
 
@@ -88,6 +139,10 @@ interface YtDlpRawEntry {
   webpage_url?: unknown;
   url?: unknown;
   ext?: unknown;
+  format_id?: unknown;
+  abr?: unknown;
+  acodec?: unknown;
+  protocol?: unknown;
   filesize?: unknown;
   filesize_approx?: unknown;
   availability?: unknown;
@@ -133,6 +188,35 @@ function extToMimeType(ext: unknown): string {
     default:
       return "audio/mp4";
   }
+}
+
+function mimeTypeToExt(mimeType: string): string {
+  const normalized = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+  switch (normalized) {
+    case "audio/mp4":
+    case "audio/m4a":
+    case "audio/aac":
+      return ".m4a";
+    case "audio/webm":
+      return ".webm";
+    case "audio/ogg":
+    case "audio/opus":
+      return ".ogg";
+    case "audio/mpeg":
+      return ".mp3";
+    case "audio/wav":
+      return ".wav";
+    default:
+      return ".m4a";
+  }
+}
+
+function normalizeAudioMime(headerMime: string | null | undefined, fallback: string): string {
+  const trimmed = headerMime?.split(";")[0]?.trim().toLowerCase();
+  if (trimmed && trimmed.startsWith("audio/")) {
+    return trimmed;
+  }
+  return fallback;
 }
 
 function pickThumbnailUrl(entry: YtDlpRawEntry, sourceId: string): string | null {
@@ -250,21 +334,45 @@ async function resolveDownloadedFilePath(
 
 export class YouTubeMusicProvider implements MusicProvider {
   private readonly ytdlpPath: string;
+  private readonly ffmpegPath: string;
   private readonly timeoutMs: number;
+  private readonly cookiesFile?: string;
+  private readonly playerClients?: string;
+  private readonly potProviderUrl?: string;
   private readonly customRunYtDlp?: (args: string[]) => Promise<string>;
+  private readonly customRunFfmpeg?: (args: string[]) => Promise<void>;
+  private readonly iosStreamCacheDir: string;
   private readonly directStreamCache: LRUCache<string, DirectStreamInfo>;
   private readonly relatedCache: LRUCache<string, SearchCandidate[]>;
+  private readonly preparedM4aCache: LRUCache<string, PreparedM4aEntry>;
+  private readonly inFlightDirectStreams = new Map<string, Promise<DirectStreamInfo>>();
+  private readonly inFlightPreparedM4a = new Map<string, Promise<PreparedM4aEntry>>();
 
   constructor(options?: {
     ytdlpPath?: string;
+    ffmpegPath?: string;
     timeoutMs?: number;
     streamCacheTtlMs?: number;
     relatedCacheTtlMs?: number;
+    iosStreamCacheDir?: string;
+    iosStreamCacheMaxItems?: number;
+    iosStreamCacheTtlMs?: number;
+    cookiesFile?: string;
+    playerClients?: string;
+    potProviderUrl?: string;
     runYtDlp?: (args: string[]) => Promise<string>;
+    runFfmpeg?: (args: string[]) => Promise<void>;
   }) {
     this.ytdlpPath = options?.ytdlpPath?.trim() || "yt-dlp";
+    this.ffmpegPath = options?.ffmpegPath?.trim() || "ffmpeg";
     this.timeoutMs = options?.timeoutMs ?? 25_000;
+    this.cookiesFile = options?.cookiesFile?.trim() || undefined;
+    this.playerClients = options?.playerClients?.trim() || undefined;
+    this.potProviderUrl = options?.potProviderUrl?.trim() || undefined;
     this.customRunYtDlp = options?.runYtDlp;
+    this.customRunFfmpeg = options?.runFfmpeg;
+    this.iosStreamCacheDir =
+      options?.iosStreamCacheDir?.trim() || path.join(os.tmpdir(), "musound-ios-stream");
     this.directStreamCache = new LRUCache<string, DirectStreamInfo>({
       max: DIRECT_STREAM_CACHE_MAX_ITEMS,
       ttl: options?.streamCacheTtlMs ?? DIRECT_STREAM_CACHE_TTL_MS,
@@ -273,14 +381,52 @@ export class YouTubeMusicProvider implements MusicProvider {
       max: RELATED_CACHE_MAX_ITEMS,
       ttl: options?.relatedCacheTtlMs ?? RELATED_CACHE_TTL_MS,
     });
+    this.preparedM4aCache = new LRUCache<string, PreparedM4aEntry>({
+      max: options?.iosStreamCacheMaxItems ?? IOS_STREAM_CACHE_MAX_ITEMS,
+      ttl: options?.iosStreamCacheTtlMs ?? IOS_STREAM_CACHE_TTL_MS,
+      dispose: (value) => {
+        void fsp.rm(value.filePath, { force: true }).catch(() => {});
+      },
+    });
+  }
+
+  private shouldRunFfmpegForCache(): boolean {
+    return Boolean(this.customRunFfmpeg) || !this.customRunYtDlp;
+  }
+
+  private async runFfmpeg(args: string[]): Promise<void> {
+    if (this.customRunFfmpeg) {
+      await this.customRunFfmpeg(args);
+      return;
+    }
+    await execFileAsync(this.ffmpegPath, args, {
+      maxBuffer: 8 * 1024 * 1024,
+      timeout: 60_000,
+    });
+  }
+
+  private buildExtraYtDlpArgs(): string[] {
+    const extra: string[] = [];
+    if (this.cookiesFile) {
+      extra.push("--cookies", this.cookiesFile);
+    }
+    if (this.playerClients) {
+      extra.push("--extractor-args", `youtube:player_client=${this.playerClients}`);
+    }
+    if (this.potProviderUrl) {
+      extra.push("--extractor-args", `youtubepot-bgutilhttp:base_url=${this.potProviderUrl}`);
+    }
+    return extra;
   }
 
   private async runYtDlp(args: string[]): Promise<string> {
+    const extraArgs = this.buildExtraYtDlpArgs();
+    const fullArgs = extraArgs.length > 0 ? [...extraArgs, ...args] : args;
     try {
       if (this.customRunYtDlp) {
-        return await this.customRunYtDlp(args);
+        return await this.customRunYtDlp(fullArgs);
       }
-      const { stdout } = await execFileAsync(this.ytdlpPath, args, {
+      const { stdout } = await execFileAsync(this.ytdlpPath, fullArgs, {
         maxBuffer: 16 * 1024 * 1024,
         timeout: this.timeoutMs,
       });
@@ -482,10 +628,25 @@ export class YouTubeMusicProvider implements MusicProvider {
       return cached;
     }
 
+    const inFlight = this.inFlightDirectStreams.get(sourceId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const task = this.extractDirectStreamUrl(sourceId).finally(() => {
+      if (this.inFlightDirectStreams.get(sourceId) === task) {
+        this.inFlightDirectStreams.delete(sourceId);
+      }
+    });
+    this.inFlightDirectStreams.set(sourceId, task);
+    return task;
+  }
+
+  private async extractDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
     const stdout = await this.runYtDlp([
       "-f",
-      "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio",
+      DIRECT_AUDIO_FORMAT_SELECTOR,
       "--dump-single-json",
       "--no-playlist",
       "--no-warnings",
@@ -517,12 +678,248 @@ export class YouTubeMusicProvider implements MusicProvider {
       contentType: extToMimeType(parsed.ext),
       contentLength: rawLength,
       httpHeaders: sanitizeHeaders(parsed.http_headers),
+      formatId: typeof parsed.format_id === "string" && parsed.format_id.trim() ? parsed.format_id.trim() : undefined,
+      abr: typeof parsed.abr === "number" && Number.isFinite(parsed.abr) && parsed.abr > 0 ? parsed.abr : undefined,
+      acodec: typeof parsed.acodec === "string" && parsed.acodec.trim() ? parsed.acodec.trim() : undefined,
+      protocol: typeof parsed.protocol === "string" && parsed.protocol.trim() ? parsed.protocol.trim() : undefined,
     };
     this.directStreamCache.set(sourceId, info);
     return info;
   }
 
-  async openStreamProxy(sourceId: string, rangeHeader?: string): Promise<MusicStreamResult> {
+  async probeStream(sourceId: string): Promise<StreamProbeInfo> {
+    const maxAttempts = 2;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      const direct = await this.getDirectStreamUrl(sourceId);
+      let upstream: Response | null = null;
+      try {
+        upstream = await fetch(direct.url, {
+          method: "HEAD",
+          headers: { ...direct.httpHeaders },
+        });
+        if (upstream.status === 405) {
+          upstream.body?.cancel().catch(() => {});
+          upstream = await fetch(direct.url, {
+            method: "GET",
+            headers: { ...direct.httpHeaders, Range: "bytes=0-0" },
+          });
+        }
+      } catch {
+        upstream = null;
+      }
+
+      if (upstream && upstream.ok) {
+        const upstreamContentType = upstream.headers.get("content-type")?.trim();
+        const contentType =
+          upstreamContentType && upstreamContentType.startsWith("audio/")
+            ? upstreamContentType
+            : direct.contentType;
+        const contentRange = upstream.headers.get("content-range");
+        let parsedLen: number | undefined;
+        if (contentRange) {
+          const match = /\/(\d+)$/.exec(contentRange.trim());
+          if (match) {
+            parsedLen = Number(match[1]);
+          }
+        }
+        if (parsedLen === undefined) {
+          const headerLen = upstream.headers.get("content-length");
+          parsedLen = headerLen ? Number(headerLen) : direct.contentLength;
+        }
+        const contentLength =
+          typeof parsedLen === "number" && Number.isFinite(parsedLen) && parsedLen > 0
+            ? parsedLen
+            : undefined;
+        upstream.body?.cancel().catch(() => {});
+        return { contentType, contentLength };
+      }
+
+      upstream?.body?.cancel().catch(() => {});
+      this.directStreamCache.delete(sourceId);
+    }
+
+    throw new StreamUnavailableError();
+  }
+
+  private async ensureAppleSafeM4a(sourceId: string): Promise<PreparedM4aEntry> {
+    const cached = this.preparedM4aCache.get(sourceId);
+    if (cached) {
+      try {
+        const stat = await fsp.stat(cached.filePath);
+        if (stat.isFile() && stat.size > 0) {
+          return { filePath: cached.filePath, fileSizeBytes: stat.size };
+        }
+      } catch {
+        // Entry disappeared on disk; regenerate below
+      }
+      this.preparedM4aCache.delete(sourceId);
+    }
+
+    const inFlight = this.inFlightPreparedM4a.get(sourceId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const task = this.prepareAppleSafeM4a(sourceId).finally(() => {
+      if (this.inFlightPreparedM4a.get(sourceId) === task) {
+        this.inFlightPreparedM4a.delete(sourceId);
+      }
+    });
+    this.inFlightPreparedM4a.set(sourceId, task);
+    return task;
+  }
+
+  private async prepareAppleSafeM4a(sourceId: string): Promise<PreparedM4aEntry> {
+    await fsp.mkdir(this.iosStreamCacheDir, { recursive: true });
+    const safeId = sourceId.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const uniqueSuffix = randomUUID();
+    const rawBase = path.join(this.iosStreamCacheDir, `raw-${safeId}-${uniqueSuffix}`);
+    const outPath = path.join(this.iosStreamCacheDir, `${safeId}-${uniqueSuffix}.m4a`);
+
+    let rawDownloadedPath: string | null = null;
+    let rawMimeType = "audio/mp4";
+
+    try {
+      const direct = await this.getDirectStreamUrl(sourceId);
+      const fromDirect = await this.tryDownloadFromDirectUrl(sourceId, direct, rawBase, {
+        skipRemux: true,
+      });
+      if (fromDirect?.filePath) {
+        rawDownloadedPath = fromDirect.filePath;
+        rawMimeType = fromDirect.mimeType;
+      } else {
+        this.directStreamCache.delete(sourceId);
+        const outputTemplate = `${rawBase}.%(ext)s`;
+        const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
+        const stdout = await this.runYtDlp([
+          "-f",
+          DOWNLOAD_AUDIO_FORMAT_SELECTOR,
+          "--no-playlist",
+          "--no-warnings",
+          "--print",
+          "after_move:filepath",
+          "-o",
+          outputTemplate,
+          targetUrl,
+        ]);
+        const resolvedPath = await resolveDownloadedFilePath(stdout, rawBase, `${rawBase}.m4a`);
+        const stat = await fsp.stat(resolvedPath);
+        if (!stat.isFile() || stat.size <= 0) {
+          throw new StreamUnavailableError("Không thể tải tệp âm thanh chuẩn hóa cho Safari/iOS");
+        }
+        rawDownloadedPath = resolvedPath;
+        const ext = path.extname(resolvedPath).replace(/^\./, "").toLowerCase();
+        rawMimeType = extToMimeType(ext || "m4a");
+      }
+
+      const rawExt = path.extname(rawDownloadedPath).replace(/^\./, "").toLowerCase();
+      const isAlreadyMp4 = rawMimeType === "audio/mp4" || rawExt === "m4a" || rawExt === "mp4";
+      const ffmpegArgs = isAlreadyMp4
+        ? ["-y", "-i", rawDownloadedPath, "-vn", "-c:a", "copy", "-movflags", "+faststart", outPath]
+        : [
+            "-y",
+            "-i",
+            rawDownloadedPath,
+            "-vn",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            outPath,
+          ];
+
+      await this.runFfmpeg(ffmpegArgs);
+      const outStat = await fsp.stat(outPath);
+      if (!outStat.isFile() || outStat.size <= 0) {
+        throw new Error("Tệp M4A đầu ra bị rỗng");
+      }
+
+      const entry: PreparedM4aEntry = {
+        filePath: outPath,
+        fileSizeBytes: outStat.size,
+      };
+      this.preparedM4aCache.set(sourceId, entry);
+      return entry;
+    } catch (error) {
+      await fsp.rm(outPath, { force: true }).catch(() => {});
+      throw error;
+    } finally {
+      if (rawDownloadedPath) {
+        await fsp.rm(rawDownloadedPath, { force: true }).catch(() => {});
+      }
+    }
+  }
+
+  private openPreparedM4aStream(
+    prepared: PreparedM4aEntry,
+    rangeHeader?: string
+  ): MusicStreamResult {
+    const totalSize = prepared.fileSizeBytes;
+    const parsedRange = parseByteRange(rangeHeader, totalSize);
+    if (parsedRange === "invalid") {
+      return {
+        statusCode: 416,
+        contentRange: `bytes */${totalSize}`,
+        acceptRanges: "bytes",
+        contentType: "audio/mp4",
+        stream: Readable.from([]),
+      };
+    }
+
+    if (parsedRange) {
+      const stream = fs.createReadStream(prepared.filePath, {
+        start: parsedRange.start,
+        end: parsedRange.end,
+      });
+      return {
+        statusCode: 206,
+        contentRange: `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`,
+        acceptRanges: "bytes",
+        contentType: "audio/mp4",
+        contentLength: parsedRange.end - parsedRange.start + 1,
+        stream,
+        cleanup: () => {
+          if (!stream.destroyed) {
+            stream.destroy();
+          }
+        },
+      };
+    }
+
+    const stream = fs.createReadStream(prepared.filePath);
+    return {
+      statusCode: 200,
+      acceptRanges: "bytes",
+      contentType: "audio/mp4",
+      contentLength: totalSize,
+      stream,
+      cleanup: () => {
+        if (!stream.destroyed) {
+          stream.destroy();
+        }
+      },
+    };
+  }
+
+  async openStreamProxy(
+    sourceId: string,
+    rangeHeader?: string,
+    options?: StreamProxyOptions
+  ): Promise<MusicStreamResult> {
+    if (options?.preferAppleSafeM4a) {
+      try {
+        const prepared = await this.ensureAppleSafeM4a(sourceId);
+        return this.openPreparedM4aStream(prepared, rangeHeader);
+      } catch (error) {
+        console.warn(
+          `Apple-safe M4A preparation failed for ${sourceId}, falling back to direct proxy:`,
+          error instanceof Error ? error.message : error
+        );
+      }
+    }
+
     const maxAttempts = 3;
     const trimmedRange = rangeHeader?.trim();
     let direct = await this.getDirectStreamUrl(sourceId);
@@ -614,12 +1011,40 @@ export class YouTubeMusicProvider implements MusicProvider {
     const baseTarget = parsedTarget.ext
       ? path.join(parsedTarget.dir, parsedTarget.name)
       : resolvedTarget;
+
+    const prepared = this.preparedM4aCache.get(sourceId);
+    if (prepared) {
+      try {
+        const stat = await fsp.stat(prepared.filePath);
+        if (stat.isFile() && stat.size > 0) {
+          const destPath = `${baseTarget}.m4a`;
+          await fsp.copyFile(prepared.filePath, destPath);
+          return {
+            mimeType: "audio/mp4",
+            fileSizeBytes: stat.size,
+            filePath: destPath,
+          };
+        }
+      } catch {
+        this.preparedM4aCache.delete(sourceId);
+      }
+    }
+
+    const cachedDirect = this.directStreamCache.get(sourceId);
+    if (cachedDirect) {
+      const reused = await this.tryDownloadFromDirectUrl(sourceId, cachedDirect, baseTarget);
+      if (reused) {
+        return reused;
+      }
+      this.directStreamCache.delete(sourceId);
+    }
+
     const outputTemplate = `${baseTarget}.%(ext)s`;
 
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
     const stdout = await this.runYtDlp([
       "-f",
-      "bestaudio[ext=m4a]/bestaudio[abr<=160]/bestaudio",
+      DOWNLOAD_AUDIO_FORMAT_SELECTOR,
       "--no-playlist",
       "--no-warnings",
       "--print",
@@ -642,8 +1067,210 @@ export class YouTubeMusicProvider implements MusicProvider {
       filePath: actualFilePath,
     };
   }
+
+  private async tryDownloadFromDirectUrl(
+    _sourceId: string,
+    direct: DirectStreamInfo,
+    baseTarget: string,
+    options?: { skipRemux?: boolean }
+  ): Promise<DownloadedAudioResult | null> {
+    const controller = new AbortController();
+    const connectTimer = setTimeout(() => controller.abort(), this.timeoutMs);
+    let candidatePath: string | null = null;
+    try {
+      const response = await fetch(direct.url, {
+        headers: { ...direct.httpHeaders },
+        signal: controller.signal,
+      });
+      clearTimeout(connectTimer);
+      if (!response.ok || !response.body) {
+        response.body?.cancel().catch(() => {});
+        return null;
+      }
+
+      const mimeType = normalizeAudioMime(response.headers.get("content-type"), direct.contentType);
+      const ext = mimeTypeToExt(mimeType);
+      candidatePath = `${baseTarget}${ext}`;
+
+      const writeStream = fs.createWriteStream(candidatePath);
+      await pipeline(
+        Readable.fromWeb(response.body as unknown as WebReadableStream<Uint8Array>),
+        writeStream
+      );
+
+      let stat = await fsp.stat(candidatePath);
+      if (!stat.isFile() || stat.size <= 0) {
+        await fsp.rm(candidatePath, { force: true }).catch(() => {});
+        return null;
+      }
+
+      if (!options?.skipRemux && mimeType === "audio/mp4" && this.shouldRunFfmpegForCache()) {
+        const remuxPath = `${candidatePath}.faststart.m4a`;
+        try {
+          await this.runFfmpeg([
+            "-y",
+            "-i",
+            candidatePath,
+            "-vn",
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            remuxPath,
+          ]);
+          const remuxStat = await fsp.stat(remuxPath);
+          if (remuxStat.isFile() && remuxStat.size > 0) {
+            await fsp.rename(remuxPath, candidatePath);
+            stat = remuxStat;
+          } else {
+            await fsp.rm(remuxPath, { force: true }).catch(() => {});
+          }
+        } catch {
+          await fsp.rm(remuxPath, { force: true }).catch(() => {});
+        }
+      }
+
+      return {
+        mimeType,
+        fileSizeBytes: stat.size,
+        filePath: candidatePath,
+      };
+    } catch {
+      clearTimeout(connectTimer);
+      if (candidatePath) {
+        await fsp.rm(candidatePath, { force: true }).catch(() => {});
+      }
+      return null;
+    }
+  }
+}
+
+export class HybridMusicProvider implements MusicProvider {
+  private readonly metadataProvider: MetadataProvider;
+  private readonly fallbackProvider: MusicProvider;
+
+  constructor(deps: { metadataProvider: MetadataProvider; fallbackProvider: MusicProvider }) {
+    this.metadataProvider = deps.metadataProvider;
+    this.fallbackProvider = deps.fallbackProvider;
+  }
+
+  async search(query: string): Promise<SearchCandidate[]> {
+    try {
+      const results = await this.metadataProvider.search(query);
+      if (results.length > 0) {
+        return results;
+      }
+    } catch {
+      // Fail-open to yt-dlp fallback
+    }
+    return this.fallbackProvider.search(query);
+  }
+
+  resolveUrl(url: string): Promise<SearchCandidate> {
+    return this.fallbackProvider.resolveUrl(url);
+  }
+
+  async resolvePlaylist(
+    url: string,
+    maxItems = MAX_IMPORT_PLAYLIST_TRACKS
+  ): Promise<ResolvedPlaylist> {
+    const playlistId = extractYouTubePlaylistId(url);
+    if (!playlistId) {
+      throw new StreamUnavailableError(
+        "Đường dẫn playlist YouTube không hợp lệ. Hãy dán link playlist từ YouTube hoặc YouTube Music."
+      );
+    }
+
+    try {
+      const resolved = await this.metadataProvider.resolvePlaylist(url, maxItems);
+      if (resolved.entries.length > 0) {
+        return resolved;
+      }
+    } catch {
+      // Fail-open to yt-dlp fallback
+    }
+    return this.fallbackProvider.resolvePlaylist(url, maxItems);
+  }
+
+  async getRelated(sourceId: string, limit = DEFAULT_RELATED_LIMIT): Promise<SearchCandidate[]> {
+    try {
+      const related = await this.metadataProvider.getRelated(sourceId, limit);
+      if (related.length > 0) {
+        return related;
+      }
+    } catch {
+      // Fail-open to yt-dlp fallback
+    }
+    return this.fallbackProvider.getRelated(sourceId, limit);
+  }
+
+  getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
+    return this.fallbackProvider.getDirectStreamUrl(sourceId);
+  }
+
+  probeStream(sourceId: string): Promise<StreamProbeInfo> {
+    if (this.fallbackProvider.probeStream) {
+      return this.fallbackProvider.probeStream(sourceId);
+    }
+    return this.fallbackProvider.getDirectStreamUrl(sourceId).then((info) => ({
+      contentType: info.contentType,
+      contentLength: info.contentLength,
+    }));
+  }
+
+  openStreamProxy(
+    sourceId: string,
+    rangeHeader?: string,
+    options?: StreamProxyOptions
+  ): Promise<MusicStreamResult> {
+    return this.fallbackProvider.openStreamProxy(sourceId, rangeHeader, options);
+  }
+
+  downloadLightweightAudio(sourceId: string, targetPath: string): Promise<DownloadedAudioResult> {
+    return this.fallbackProvider.downloadLightweightAudio(sourceId, targetPath);
+  }
+}
+
+export function resolveCookiesFilePath(
+  appEnv: Pick<Env, "YTDLP_COOKIES_FILE" | "YTDLP_COOKIES_BASE64">,
+  tempFilePath = path.join(os.tmpdir(), "musound-ytdlp-cookies.txt")
+): string | undefined {
+  const explicitPath = appEnv.YTDLP_COOKIES_FILE?.trim();
+  if (explicitPath) {
+    return explicitPath;
+  }
+
+  const encoded = appEnv.YTDLP_COOKIES_BASE64?.trim();
+  if (!encoded) {
+    return undefined;
+  }
+
+  const decoded = Buffer.from(encoded, "base64");
+  if (decoded.length === 0) {
+    return undefined;
+  }
+
+  fs.mkdirSync(path.dirname(tempFilePath), { recursive: true });
+  fs.writeFileSync(tempFilePath, decoded, { mode: 0o600 });
+  return tempFilePath;
 }
 
 export function createMusicProvider(appEnv: Env): MusicProvider {
-  return new YouTubeMusicProvider({ ytdlpPath: appEnv.YTDLP_PATH });
+  const cookiesFile = resolveCookiesFilePath(appEnv);
+  const ytDlpProvider = new YouTubeMusicProvider({
+    ytdlpPath: appEnv.YTDLP_PATH,
+    ffmpegPath: appEnv.FFMPEG_PATH,
+    cookiesFile,
+    playerClients: appEnv.YTDLP_PLAYER_CLIENTS,
+    potProviderUrl: appEnv.YTDLP_POT_PROVIDER_URL,
+  });
+
+  if (appEnv.YTMUSIC_INNERTUBE_ENABLED) {
+    return new HybridMusicProvider({
+      metadataProvider: new YouTubeMusicInnerTubeClient(),
+      fallbackProvider: ytDlpProvider,
+    });
+  }
+
+  return ytDlpProvider;
 }

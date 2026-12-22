@@ -46,23 +46,36 @@ export function verifySessionToken(token: string): SessionTokenPayload | null {
   }
 }
 
+export interface SessionCookieOptions {
+  httpOnly: true;
+  sameSite: "lax" | "none" | "strict";
+  secure: boolean;
+  path: "/";
+}
+
+export function getSessionCookieOptions(options?: {
+  nodeEnv?: string;
+  sameSite?: "lax" | "none" | "strict";
+}): SessionCookieOptions {
+  const nodeEnv = options?.nodeEnv ?? env.NODE_ENV;
+  const sameSite = options?.sameSite ?? env.COOKIE_SAME_SITE;
+  return {
+    httpOnly: true,
+    sameSite,
+    secure: nodeEnv === "production" || sameSite === "none",
+    path: "/",
+  };
+}
+
 export function setSessionCookie(res: Response, token: string): void {
   res.cookie(SESSION_COOKIE_NAME, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/",
+    ...getSessionCookieOptions(),
     maxAge: SESSION_MAX_AGE_MS,
   });
 }
 
 export function clearSessionCookie(res: Response): void {
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: env.NODE_ENV === "production",
-    path: "/",
-  });
+  res.clearCookie(SESSION_COOKIE_NAME, getSessionCookieOptions());
 }
 
 export function toPublicUser(row: UserRow): User {

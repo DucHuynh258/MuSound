@@ -3,12 +3,12 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { cacheTriggerResponseSchema, trackResponseSchema } from "@musound/shared";
-import { eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 import { db, pool } from "./db/index.js";
-import { tracks, users } from "./db/schema.js";
+import { likes, playHistory, playlistTracks, playlists, tracks, users } from "./db/schema.js";
 import { createCacheManager, resetStaleCachingTracks } from "./services/cacheManager.js";
 import {
   type DirectStreamInfo,
@@ -27,8 +27,10 @@ import type {
 class InMemoryStorageProvider implements StorageProvider {
   readonly mode = "local" as const;
   readonly objects = new Map<string, { data: Buffer; contentType: string }>();
+  readonly putMeta = new Map<string, { wasStream: boolean; contentLength?: number }>();
 
   async putObject(input: PutObjectInput): Promise<void> {
+    const wasStream = !Buffer.isBuffer(input.body);
     let data: Buffer;
     if (Buffer.isBuffer(input.body)) {
       data = Buffer.from(input.body);
@@ -40,6 +42,7 @@ class InMemoryStorageProvider implements StorageProvider {
       data = Buffer.concat(chunks);
     }
     this.objects.set(input.key, { data, contentType: input.contentType });
+    this.putMeta.set(input.key, { wasStream, contentLength: input.contentLength });
   }
 
   async exists(key: string): Promise<boolean> {
@@ -484,5 +487,217 @@ describe("Background CacheManager & POST /api/tracks/:id/cache HTTP seam", () =>
     expect(updatedOpus?.mimeType).toBe("audio/ogg");
     expect(updatedOpus?.storageKey).toBe(`tracks/youtube/${opusTrack.sourceId}.ogg`);
     expect(await fakeStorage.exists(updatedOpus!.storageKey!)).toBe(true);
+  });
+
+  it("limits concurrent background downloads with maxConcurrency and uploads via Readable stream", async () => {
+    const fakeStorage = new InMemoryStorageProvider();
+    let activeDownloads = 0;
+    let peakDownloads = 0;
+    const downloadGates = new Map<string, Deferred<void>>();
+    const startedSignals = new Map<string, Deferred<void>>();
+
+    const fakeMusic = new FakeCacheMusicProvider();
+    const originalDownload = fakeMusic.downloadLightweightAudio.bind(fakeMusic);
+    fakeMusic.downloadLightweightAudio = async (sourceId, targetPath) => {
+      activeDownloads += 1;
+      peakDownloads = Math.max(peakDownloads, activeDownloads);
+      startedSignals.get(sourceId)?.resolve();
+      const gate = downloadGates.get(sourceId);
+      if (gate) {
+        await gate.promise;
+      }
+      try {
+        return await originalDownload(sourceId, targetPath);
+      } finally {
+        activeDownloads -= 1;
+      }
+    };
+
+    const cacheManager = createCacheManager({
+      storageProvider: fakeStorage,
+      musicProvider: fakeMusic,
+      maxConcurrency: 2,
+    });
+
+    const inserted = await Promise.all([
+      insertYouTubeTrack(),
+      insertYouTubeTrack(),
+      insertYouTubeTrack(),
+      insertYouTubeTrack(),
+    ]);
+
+    for (const track of inserted) {
+      downloadGates.set(track.sourceId!, new Deferred<void>());
+      startedSignals.set(track.sourceId!, new Deferred<void>());
+    }
+
+    const jobs = inserted.map((track) => cacheManager.triggerBackgroundCache(track.id));
+    // All tracks report caching while queued or running
+    for (const track of inserted) {
+      expect(cacheManager.isCaching(track.id)).toBe(true);
+    }
+
+    // Wait for first 2 downloads to start and verify queue holds back the remaining 2
+    await Promise.all([
+      startedSignals.get(inserted[0]!.sourceId!)!.promise,
+      startedSignals.get(inserted[1]!.sourceId!)!.promise,
+    ]);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect(peakDownloads).toBe(2);
+    expect(activeDownloads).toBe(2);
+
+    // Release gates and wait for all 4 jobs
+    for (const track of inserted) {
+      downloadGates.get(track.sourceId!)!.resolve();
+    }
+    await Promise.all(jobs);
+
+    expect(peakDownloads).toBe(2);
+    for (const track of inserted) {
+      const storageKey = `tracks/youtube/${track.sourceId}.m4a`;
+      const meta = fakeStorage.putMeta.get(storageKey);
+      expect(meta?.wasStream).toBe(true);
+      expect(meta?.contentLength).toBeGreaterThan(0);
+    }
+  });
+
+  it("evicts oldest unpinned cached YouTube tracks while protecting uploads, likes, and playlist tracks", async () => {
+    const fakeStorage = new InMemoryStorageProvider();
+    const fakeMusic = new FakeCacheMusicProvider();
+    const app = createApp({ storageProvider: fakeStorage, musicProvider: fakeMusic });
+    const { userId } = await registerAuthenticatedAgent(app, "lru");
+
+    const [existingCachedRow] = await db!
+      .select({
+        totalBytes: sql<string>`COALESCE(SUM(${tracks.fileSizeBytes}), 0)`,
+      })
+      .from(tracks)
+      .where(
+        and(
+          eq(tracks.sourceType, "youtube"),
+          eq(tracks.cacheStatus, "cached"),
+          isNotNull(tracks.storageKey)
+        )
+      );
+    const baselineBytes = Number(existingCachedRow?.totalBytes ?? 0);
+
+    const newerUnpinnedSize = 50_000;
+    const pinnedLikeSize = 500;
+    const pinnedPlaylistSize = 500;
+    // Size oldestUnpinned so evicting ONLY it brings total <= 85% of maxCacheBytes
+    // without touching newerUnpinned or any pre-existing database rows.
+    const oldestEvictSize = Math.max(
+      50_000,
+      Math.ceil(((baselineBytes + newerUnpinnedSize + pinnedLikeSize + pinnedPlaylistSize) * 0.15) / 0.85) + 10_000
+    );
+
+    const makeKey = (label: string) => `tracks/youtube/lru-${label}-${randomUUID()}.m4a`;
+    const uploadKey = `uploads/${userId}/lru-upload-${randomUUID()}.mp3`;
+    const likedKey = makeKey("liked");
+    const playlistKey = makeKey("playlist");
+    const oldestKey = makeKey("oldest");
+    const newerKey = makeKey("newer");
+
+    for (const key of [uploadKey, likedKey, playlistKey, oldestKey, newerKey]) {
+      await fakeStorage.putObject({ key, body: Buffer.from("x"), contentType: "audio/mp4" });
+    }
+
+    const [uploadTrack] = await db!
+      .insert(tracks)
+      .values({
+        sourceType: "upload",
+        sourceId: null,
+        title: "Pinned Upload",
+        artist: "User",
+        durationSec: 120,
+        storageKey: uploadKey,
+        mimeType: "audio/mpeg",
+        fileSizeBytes: 500,
+        cacheStatus: "cached",
+        uploadedBy: userId,
+        createdAt: new Date("2019-01-01T00:00:00Z"),
+      })
+      .returning();
+    createdTrackIds.push(uploadTrack!.id);
+
+    const likedTrack = await insertYouTubeTrack({
+      storageKey: likedKey,
+      mimeType: "audio/mp4",
+      fileSizeBytes: pinnedLikeSize,
+      cacheStatus: "cached",
+      createdAt: new Date("2019-02-01T00:00:00Z"),
+    });
+    const playlistTrack = await insertYouTubeTrack({
+      storageKey: playlistKey,
+      mimeType: "audio/mp4",
+      fileSizeBytes: pinnedPlaylistSize,
+      cacheStatus: "cached",
+      createdAt: new Date("2019-03-01T00:00:00Z"),
+    });
+    const oldestUnpinned = await insertYouTubeTrack({
+      storageKey: oldestKey,
+      mimeType: "audio/mp4",
+      fileSizeBytes: oldestEvictSize,
+      cacheStatus: "cached",
+      createdAt: new Date("2019-04-01T00:00:00Z"),
+    });
+    const newerUnpinned = await insertYouTubeTrack({
+      storageKey: newerKey,
+      mimeType: "audio/mp4",
+      fileSizeBytes: newerUnpinnedSize,
+      cacheStatus: "cached",
+      createdAt: new Date("2019-05-01T00:00:00Z"),
+    });
+
+    await db!.insert(likes).values({ userId, trackId: likedTrack.id });
+    const [pl] = await db!
+      .insert(playlists)
+      .values({ userId, name: "LRU Protected PL" })
+      .returning();
+    await db!
+      .insert(playlistTracks)
+      .values({ playlistId: pl!.id, trackId: playlistTrack.id, position: 0 });
+    await db!.insert(playHistory).values([
+      { userId, trackId: oldestUnpinned.id, playedAt: new Date("2019-04-02T00:00:00Z") },
+      { userId, trackId: newerUnpinned.id, playedAt: new Date("2026-12-20T00:00:00Z") },
+    ]);
+
+    const totalNow =
+      baselineBytes + pinnedLikeSize + pinnedPlaylistSize + oldestEvictSize + newerUnpinnedSize;
+    const cacheManager = createCacheManager({
+      storageProvider: fakeStorage,
+      musicProvider: fakeMusic,
+      maxCacheBytes: totalNow - 1,
+    });
+
+    const evictedCount = await cacheManager.evictStaleCacheIfNeeded();
+    expect(evictedCount).toBe(1);
+
+    expect(await fakeStorage.exists(oldestKey)).toBe(false);
+    expect(await fakeStorage.exists(newerKey)).toBe(true);
+    expect(await fakeStorage.exists(likedKey)).toBe(true);
+    expect(await fakeStorage.exists(playlistKey)).toBe(true);
+    expect(await fakeStorage.exists(uploadKey)).toBe(true);
+
+    const refreshed = await db!
+      .select()
+      .from(tracks)
+      .where(
+        inArray(tracks.id, [
+          uploadTrack!.id,
+          likedTrack.id,
+          playlistTrack.id,
+          oldestUnpinned.id,
+          newerUnpinned.id,
+        ])
+      );
+    const byId = new Map(refreshed.map((row) => [row.id, row]));
+    expect(byId.get(oldestUnpinned.id)?.cacheStatus).toBe("none");
+    expect(byId.get(oldestUnpinned.id)?.storageKey).toBeNull();
+    expect(byId.get(oldestUnpinned.id)?.fileSizeBytes).toBeNull();
+    expect(byId.get(newerUnpinned.id)?.cacheStatus).toBe("cached");
+    expect(byId.get(likedTrack.id)?.cacheStatus).toBe("cached");
+    expect(byId.get(playlistTrack.id)?.cacheStatus).toBe("cached");
+    expect(byId.get(uploadTrack!.id)?.cacheStatus).toBe("cached");
   });
 });

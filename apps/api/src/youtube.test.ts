@@ -17,6 +17,7 @@ import {
   type DirectStreamInfo,
   type MusicProvider,
   type MusicStreamResult,
+  type StreamProxyOptions,
   StreamUnavailableError,
 } from "./services/music.js";
 import type {
@@ -73,8 +74,10 @@ class FakeMusicProvider implements MusicProvider {
   searchCalls: string[] = [];
   resolveCalls: string[] = [];
   streamCalls: string[] = [];
+  streamOptions: Array<StreamProxyOptions | undefined> = [];
   failStreamForIds = new Set<string>();
   streamPayloads = new Map<string, { data: Buffer; contentType: string }>();
+  probeStream?: (sourceId: string) => Promise<{ contentType: string; contentLength?: number }>;
 
   async search(query: string) {
     this.searchCalls.push(query);
@@ -125,8 +128,13 @@ class FakeMusicProvider implements MusicProvider {
     };
   }
 
-  async openStreamProxy(sourceId: string, rangeHeader?: string): Promise<MusicStreamResult> {
+  async openStreamProxy(
+    sourceId: string,
+    rangeHeader?: string,
+    options?: StreamProxyOptions
+  ): Promise<MusicStreamResult> {
     this.streamCalls.push(sourceId);
+    this.streamOptions.push(options);
     if (this.failStreamForIds.has(sourceId)) {
       throw new StreamUnavailableError("Luồng YouTube tạm thời không khả dụng");
     }
@@ -370,5 +378,74 @@ describe("YouTube Search, Resolve & StreamProxy HTTP seam", () => {
     expect(streamRes.status).toBe(200);
     expect(Buffer.from(streamRes.body).toString("utf8")).toBe(cachedBytes.toString("utf8"));
     expect(fakeMusic.streamCalls).toHaveLength(0);
+  });
+
+  it("HEAD /api/tracks/:id/stream?probe=1 uses probeStream() without invoking openStreamProxy()", async () => {
+    const fakeStorage = new InMemoryStorageProvider();
+    const fakeMusic = new FakeMusicProvider();
+    const probedIds: string[] = [];
+    const failProbeIds = new Set<string>();
+    fakeMusic.probeStream = async (sourceId: string) => {
+      probedIds.push(sourceId);
+      if (failProbeIds.has(sourceId)) {
+        throw new StreamUnavailableError("Probe failed");
+      }
+      return { contentType: "audio/webm", contentLength: 7777 };
+    };
+
+    const app = createApp({ storageProvider: fakeStorage, musicProvider: fakeMusic });
+    const { agent } = await registerAuthenticatedAgent(app, "head-probe");
+
+    const videoId = `probe${randomUUID().replace(/-/g, "").slice(0, 8)}`;
+    const resolved = await agent
+      .post("/api/tracks/resolve-youtube")
+      .send({ url: `https://www.youtube.com/watch?v=${videoId}` });
+    const trackId = resolved.body.track.id as string;
+    createdTrackIds.push(trackId);
+
+    const headOk = await agent.head(`/api/tracks/${trackId}/stream?probe=1`);
+    expect(headOk.status).toBe(200);
+    expect(headOk.headers["content-type"]).toContain("audio/webm");
+    expect(headOk.headers["content-length"]).toBe("7777");
+    expect(headOk.headers["accept-ranges"]).toBe("bytes");
+    expect(probedIds).toEqual([videoId]);
+    expect(fakeMusic.streamCalls).toHaveLength(0);
+
+    failProbeIds.add(videoId);
+    const headFail = await agent.head(`/api/tracks/${trackId}/stream?probe=1`);
+    expect(headFail.status).toBe(503);
+    expect(fakeMusic.streamCalls).toHaveLength(0);
+  });
+
+  it("GET /api/tracks/:id/stream enables preferAppleSafeM4a only for Apple/iOS Safari clients", async () => {
+    const fakeStorage = new InMemoryStorageProvider();
+    const fakeMusic = new FakeMusicProvider();
+    const app = createApp({ storageProvider: fakeStorage, musicProvider: fakeMusic });
+    const { agent } = await registerAuthenticatedAgent(app, "ios-ua");
+
+    const videoId = `ios${randomUUID().replace(/-/g, "").slice(0, 8)}`;
+    const resolved = await agent
+      .post("/api/tracks/resolve-youtube")
+      .send({ url: `https://www.youtube.com/watch?v=${videoId}` });
+    const trackId = resolved.body.track.id as string;
+    createdTrackIds.push(trackId);
+
+    const iosRes = await agent
+      .get(`/api/tracks/${trackId}/stream`)
+      .set(
+        "User-Agent",
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+      );
+    expect(iosRes.status).toBe(200);
+    expect(fakeMusic.streamOptions[0]).toEqual({ preferAppleSafeM4a: true });
+
+    const chromeRes = await agent
+      .get(`/api/tracks/${trackId}/stream`)
+      .set(
+        "User-Agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+      );
+    expect(chromeRes.status).toBe(200);
+    expect(fakeMusic.streamOptions[1]).toBeUndefined();
   });
 });
