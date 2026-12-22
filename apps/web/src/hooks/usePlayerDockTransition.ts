@@ -16,6 +16,7 @@ import {
   type PlayerDockTarget,
   buildPlayerDockCssVars,
   measurePlayerDockTarget,
+  setPlayerDockTargetHidden,
   triggerPlayerDockLandingPulse,
 } from "../lib/playerDockAnimation";
 import { useAnimatedPresence } from "./useAnimatedPresence";
@@ -48,11 +49,16 @@ export function usePlayerDockTransition(
 
     if (open) {
       setMetrics(measurePlayerDockTarget(target));
+      setPlayerDockTargetHidden(target, true);
     } else if (prevOpenRef.current) {
-      setMetrics((prev) => prev ?? measurePlayerDockTarget(target));
-      if (!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      setMetrics((prev) => measurePlayerDockTarget(target) ?? prev);
+      setPlayerDockTargetHidden(target, true);
+      if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+        setPlayerDockTargetHidden(target, false);
+      } else {
         pulseTimerRef.current = window.setTimeout(() => {
           pulseTimerRef.current = null;
+          setPlayerDockTargetHidden(target, false);
           triggerPlayerDockLandingPulse(target);
         }, PLAYER_DOCK_PULSE_DELAY_MS);
       }
@@ -67,6 +73,12 @@ export function usePlayerDockTransition(
       }
     };
   }, [open, target]);
+
+  useEffect(() => {
+    return () => {
+      setPlayerDockTargetHidden(target, false);
+    };
+  }, [target]);
 
   useEffect(() => {
     if (!open || !presence.isVisible) {

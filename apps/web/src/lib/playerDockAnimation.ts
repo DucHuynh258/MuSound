@@ -1,6 +1,6 @@
-export const PLAYER_DOCK_ENTER_MS = 400;
-export const PLAYER_DOCK_EXIT_MS = 300;
-export const PLAYER_DOCK_PULSE_DELAY_MS = 230;
+export const PLAYER_DOCK_ENTER_MS = 420;
+export const PLAYER_DOCK_EXIT_MS = 400;
+export const PLAYER_DOCK_PULSE_DELAY_MS = 330;
 
 export type PlayerDockTarget = "desktop" | "mobile";
 
@@ -108,24 +108,21 @@ export function buildPlayerDockCssVars(
 ): Record<string, string> {
   if (metrics) {
     return {
-      "--np-dock-origin": `${metrics.originX}px ${metrics.originY}px`,
-      "--np-dock-transform":
-        fallback === "mobile"
-          ? "translate3d(0px, 0px, 0) scale(0.2)"
-          : "translate3d(0px, 0px, 0) scale(0.16)",
+      "--np-dock-transform": `translate3d(${metrics.translateX}px, ${metrics.translateY}px, 0) scale(${metrics.scale})`,
+      "--np-dock-clip": `inset(${metrics.insetY}px ${metrics.insetX}px round ${metrics.borderRadius}px)`,
     };
   }
 
   if (fallback === "mobile") {
     return {
-      "--np-dock-origin": "16% 88%",
-      "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.22)",
+      "--np-dock-transform": "translate3d(-34vw, 38vh, 0) scale(0.12)",
+      "--np-dock-clip": "inset(160px 0px round 64px)",
     };
   }
 
   return {
-    "--np-dock-origin": "20% 92%",
-    "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.2)",
+    "--np-dock-transform": "translate3d(-28vw, 40vh, 0) scale(0.08)",
+    "--np-dock-clip": "inset(0px 200px round 100px)",
   };
 }
 
@@ -156,6 +153,26 @@ export function measurePlayerDockTarget(
   );
 }
 
+export function setPlayerDockTargetHidden(
+  target: PlayerDockTarget,
+  hidden: boolean
+): void {
+  if (typeof document === "undefined") {
+    return;
+  }
+  const el = document.querySelector<HTMLElement>(
+    `[data-player-dock-target="${target}"]`
+  );
+  if (!el) {
+    return;
+  }
+  if (hidden) {
+    el.setAttribute("data-dock-hidden", "true");
+  } else {
+    el.removeAttribute("data-dock-hidden");
+  }
+}
+
 export function triggerPlayerDockLandingPulse(target: PlayerDockTarget): void {
   if (typeof window === "undefined" || typeof document === "undefined") {
     return;
@@ -173,14 +190,13 @@ export function triggerPlayerDockLandingPulse(target: PlayerDockTarget): void {
 
   el.animate(
     [
-      { transform: "scale(1)" },
-      { transform: "scale(0.88)", offset: 0.35 },
-      { transform: "scale(1.06)", offset: 0.72 },
-      { transform: "scale(1)" },
+      { opacity: 0, transform: "scale(0.92)" },
+      { opacity: 1, transform: "scale(1.04)", offset: 0.45 },
+      { opacity: 1, transform: "scale(1)" },
     ],
     {
-      duration: 280,
-      easing: "cubic-bezier(0.32, 0.72, 0, 1)",
+      duration: 220,
+      easing: "cubic-bezier(0.22, 1, 0.36, 1)",
     }
   );
 }

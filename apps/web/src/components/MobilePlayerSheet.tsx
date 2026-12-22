@@ -257,7 +257,7 @@ export function MobilePlayerSheet() {
             <div className="flex min-h-0 flex-1 items-center justify-center py-3">
               <div
                 ref={heroSlotRef}
-                className="relative aspect-square w-[min(340px,calc(100vw-48px),38dvh)]"
+                className="relative aspect-square w-[min(316px,calc(100vw-72px),calc(38dvh-24px))]"
               >
                 <div
                   aria-hidden={isSubView || undefined}
@@ -522,9 +522,10 @@ export function MobilePlayerSheet() {
               onClick={togglePlayPause}
               disabled={!currentTrack}
               aria-label={isPlaying ? "Tạm dừng" : "Phát nhạc"}
-              className="apple-play-glyph flex h-16 w-16 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+              className="apple-play-btn flex h-16 w-16 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+              style={{ backgroundColor: "var(--accent-fill)" }}
             >
-              <PlayPauseMorphIcon isPlaying={isPlaying} iconClassName="h-10 w-10" />
+              <PlayPauseMorphIcon isPlaying={isPlaying} iconClassName="h-8 w-8" />
             </button>
 
             <button

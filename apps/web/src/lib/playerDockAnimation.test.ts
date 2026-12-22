@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  PLAYER_DOCK_PULSE_DELAY_MS,
   buildPlayerDockCssVars,
   computePlayerDockMetrics,
+  setPlayerDockTargetHidden,
 } from "./playerDockAnimation";
 
 describe("computePlayerDockMetrics", () => {
@@ -97,7 +99,7 @@ describe("computePlayerDockMetrics", () => {
 });
 
 describe("buildPlayerDockCssVars", () => {
-  it("anchors desktop zoom origin to dock artwork center without clip-path", () => {
+  it("builds center-to-center transform and square rounded clip-path for desktop", () => {
     const vars = buildPlayerDockCssVars(
       {
         originX: 332,
@@ -113,13 +115,13 @@ describe("buildPlayerDockCssVars", () => {
     );
 
     expect(vars).toEqual({
-      "--np-dock-origin": "332px 846px",
-      "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.16)",
+      "--np-dock-transform": "translate3d(-388px, 396px, 0) scale(0.0444)",
+      "--np-dock-clip": "inset(0px 270px round 180px)",
     });
-    expect(vars).not.toHaveProperty("--np-dock-clip");
+    expect(vars).not.toHaveProperty("--np-dock-origin");
   });
 
-  it("anchors mobile zoom origin to mini-player artwork center without clip-path", () => {
+  it("builds center-to-center transform and square rounded clip-path for mobile", () => {
     const vars = buildPlayerDockCssVars(
       {
         originX: 44,
@@ -135,20 +137,28 @@ describe("buildPlayerDockCssVars", () => {
     );
 
     expect(vars).toEqual({
-      "--np-dock-origin": "44px 744px",
-      "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.2)",
+      "--np-dock-transform": "translate3d(-151px, 322px, 0) scale(0.1026)",
+      "--np-dock-clip": "inset(227px 0px round 78px)",
     });
-    expect(vars).not.toHaveProperty("--np-dock-clip");
+    expect(vars).not.toHaveProperty("--np-dock-origin");
   });
 
-  it("returns desktop and mobile fallbacks when metrics are null", () => {
+  it("returns desktop and mobile square clip-path fallbacks when metrics are null", () => {
     expect(buildPlayerDockCssVars(null, "desktop")).toEqual({
-      "--np-dock-origin": "20% 92%",
-      "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.2)",
+      "--np-dock-transform": "translate3d(-28vw, 40vh, 0) scale(0.08)",
+      "--np-dock-clip": "inset(0px 200px round 100px)",
     });
     expect(buildPlayerDockCssVars(null, "mobile")).toEqual({
-      "--np-dock-origin": "16% 88%",
-      "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.22)",
+      "--np-dock-transform": "translate3d(-34vw, 38vh, 0) scale(0.12)",
+      "--np-dock-clip": "inset(160px 0px round 64px)",
     });
+  });
+});
+
+describe("setPlayerDockTargetHidden", () => {
+  it("handles missing document safely in SSR/node environments", () => {
+    expect(() => setPlayerDockTargetHidden("desktop", true)).not.toThrow();
+    expect(() => setPlayerDockTargetHidden("mobile", false)).not.toThrow();
+    expect(PLAYER_DOCK_PULSE_DELAY_MS).toBe(330);
   });
 });

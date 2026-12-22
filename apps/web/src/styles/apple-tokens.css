@@ -35,8 +35,8 @@
   --duration-overlay-exit: 180ms;
   --duration-sheet-enter: 300ms;
   --duration-sheet-exit: 210ms;
-  --duration-dock-enter: 400ms;
-  --duration-dock-exit: 300ms;
+  --duration-dock-enter: 420ms;
+  --duration-dock-exit: 400ms;
 
   --ease-fluid-enter: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-fluid-exit: cubic-bezier(0.32, 0.72, 0, 1);
@@ -292,24 +292,33 @@
 }
 
 .apple-transition-dock {
-  transform-origin: var(--np-dock-origin, center bottom);
+  transform-origin: center center;
   transform: translate3d(0px, 0px, 0) scale(1);
+  clip-path: inset(0px 0px round 0px);
   opacity: 1;
   contain: layout paint style;
-  transition-property: transform, opacity;
-  transition-duration: var(--duration-dock-enter), 140ms;
-  transition-delay: 0ms, 0ms;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), ease-out;
-  will-change: transform, opacity;
+  transition-property: transform, clip-path, opacity;
+  transition-duration: var(--duration-dock-enter), 360ms, 110ms;
+  transition-delay: 0ms, 45ms, 0ms;
+  transition-timing-function: var(--ease-fluid-enter), var(--ease-fluid-enter), ease-out;
+  will-change: transform, clip-path, opacity;
 }
 
 .apple-transition-dock[data-state="closed"] {
-  transform: var(--np-dock-transform, translate3d(0px, 0px, 0) scale(0.2));
+  transform: var(--np-dock-transform, translate3d(0px, 38vh, 0) scale(0.12));
+  clip-path: var(--np-dock-clip, inset(80px 80px round 32px));
   opacity: 0;
   pointer-events: none;
-  transition-duration: var(--duration-dock-exit), 110ms;
-  transition-delay: 0ms, 175ms;
-  transition-timing-function: var(--ease-apple), ease-in;
+  transition-duration: 360ms, 250ms, 70ms;
+  transition-delay: 35ms, 0ms, 330ms;
+  transition-timing-function: cubic-bezier(0.38, 0.08, 0.22, 1), cubic-bezier(0.22, 1, 0.36, 1), ease-out;
+}
+
+[data-player-dock-target][data-dock-hidden="true"] {
+  opacity: 0 !important;
+  visibility: hidden;
+  pointer-events: none;
+  transition: none !important;
 }
 
 .apple-menu-zoom {
@@ -633,6 +642,11 @@
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .apple-transition-dock[data-state="closed"] {
+    transform: none;
+    clip-path: none;
   }
 
   .apple-modal-rise[data-state="closed"],
