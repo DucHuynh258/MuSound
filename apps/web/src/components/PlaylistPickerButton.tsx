@@ -118,9 +118,6 @@ export function PlaylistPickerButton({
           disabled={disabled}
           onClick={(event) => {
             event.stopPropagation();
-            setError(null);
-            setAddedPlaylistId(null);
-            setShowCreateForm(false);
             setOpen(true);
           }}
           title="Thêm vào playlist"

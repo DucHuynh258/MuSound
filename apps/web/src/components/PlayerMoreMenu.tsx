@@ -156,7 +156,9 @@ export function PlayerMoreMenu({
       return;
     }
 
-    useToastStore.getState().showToast("Đã sao chép thông tin bài hát");
+    useToastStore
+      .getState()
+      .showToast("Thiết bị không hỗ trợ chia sẻ hoặc sao chép", { tone: "error" });
   };
 
   const handleOfflineAction = () => {
@@ -226,6 +228,7 @@ export function PlayerMoreMenu({
           <div
             role="menu"
             aria-label={`Tùy chọn cho ${track.title}`}
+            aria-hidden={!menuPresence.isVisible || undefined}
             data-state={menuPresence.isVisible ? "open" : "closed"}
             onClick={(event) => event.stopPropagation()}
             className={`apple-menu-zoom absolute ${positionClass} w-64 rounded-2xl border border-white/16 bg-[rgba(24,24,28,0.92)] p-2 text-white shadow-[0_20px_52px_rgba(0,0,0,0.62)] backdrop-blur-2xl`}

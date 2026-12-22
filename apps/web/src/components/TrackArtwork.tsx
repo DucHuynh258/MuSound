@@ -22,6 +22,10 @@ interface TrackArtworkProps {
 const MAX_CACHED_ARTWORK_KEYS = 200;
 const resolvedCandidateIndexCache = new Map<string, number>();
 
+function getCachedCandidateIndex(key: string): number {
+  return resolvedCandidateIndexCache.get(key) ?? 0;
+}
+
 function setCachedCandidateIndex(key: string, index: number) {
   if (resolvedCandidateIndexCache.has(key)) {
     resolvedCandidateIndexCache.delete(key);
@@ -52,23 +56,21 @@ export function TrackArtwork({
   const sourceKey = `${thumbnailUrl ?? ""}|${quality}`;
   const [attempt, setAttempt] = useState<{ key: string; index: number }>(() => ({
     key: sourceKey,
-    index: resolvedCandidateIndexCache.get(sourceKey) ?? 0,
+    index: getCachedCandidateIndex(sourceKey),
   }));
 
   const activeIndex =
-    attempt.key === sourceKey
-      ? attempt.index
-      : (resolvedCandidateIndexCache.get(sourceKey) ?? 0);
+    attempt.key === sourceKey ? attempt.index : getCachedCandidateIndex(sourceKey);
   const activeSrc = candidates[activeIndex] ?? null;
 
   const advanceCandidate = () => {
     setAttempt((prev) => {
       const currentIndex =
-        prev.key === sourceKey
-          ? prev.index
-          : (resolvedCandidateIndexCache.get(sourceKey) ?? 0);
+        prev.key === sourceKey ? prev.index : getCachedCandidateIndex(sourceKey);
       const nextIndex = currentIndex + 1;
-      setCachedCandidateIndex(sourceKey, nextIndex);
+      if (nextIndex < candidates.length) {
+        setCachedCandidateIndex(sourceKey, nextIndex);
+      }
       return {
         key: sourceKey,
         index: nextIndex,

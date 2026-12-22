@@ -106,6 +106,14 @@ export function MobilePlayerSheet() {
     return null;
   }
 
+  const openSubTab = (tab: "lyrics" | "queue") => {
+    if ((tab === "lyrics" && currentIsLocal) || activeTab === tab) {
+      return;
+    }
+    setSubTabSwapCount(activeTab !== "now-playing" ? (count) => count + 1 : 0);
+    setActiveTab(tab);
+  };
+
   const toggleBottomTab = (tab: "lyrics" | "queue") => {
     if (tab === "lyrics" && currentIsLocal) {
       return;
@@ -115,23 +123,7 @@ export function MobilePlayerSheet() {
       setActiveTab("now-playing");
       return;
     }
-    if (activeTab !== "now-playing") {
-      setSubTabSwapCount((count) => count + 1);
-    } else {
-      setSubTabSwapCount(0);
-    }
-    setActiveTab(tab);
-  };
-
-  const openSubTab = (tab: "lyrics" | "queue") => {
-    if (tab === "lyrics" && currentIsLocal) {
-      return;
-    }
-    if (activeTab === tab) {
-      return;
-    }
-    setSubTabSwapCount(activeTab !== "now-playing" ? (count) => count + 1 : 0);
-    setActiveTab(tab);
+    openSubTab(tab);
   };
 
   const repeatLabel =
@@ -187,7 +179,7 @@ export function MobilePlayerSheet() {
             aria-label="Đang phát"
             aria-hidden={isSubView || undefined}
             data-state={isSubView ? "closed" : "open"}
-            className={`apple-transition-sheet absolute inset-0 flex flex-col justify-between px-6 pb-3 pt-2 ${
+            className={`apple-transition-sheet absolute inset-0 flex flex-col justify-between px-6 pb-3 pt-2 [@media(max-height:680px)]:overflow-y-auto ${
               isSubView
                 ? "pointer-events-none -translate-y-4 scale-[0.94] opacity-0"
                 : "pointer-events-auto translate-y-0 scale-100 opacity-100"

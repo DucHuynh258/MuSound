@@ -172,7 +172,7 @@ export function NowPlayingOverlay() {
                   transform: panelPresence.isVisible
                     ? "translate3d(var(--np-left-shift), 0, 0)"
                     : "translate3d(0, 0, 0)",
-                  transitionDelay: panelPresence.isVisible ? "0ms" : "50ms",
+                  transitionDelay: panelPresence.isVisible ? "0ms" : "80ms",
                 }}
               >
                 <div className="flex justify-center">
@@ -357,6 +357,7 @@ export function NowPlayingOverlay() {
                       : {
                           transitionDuration: "140ms",
                           transitionDelay: "0ms",
+                          transitionTimingFunction: "ease-out",
                         }),
                   }}
                 >
