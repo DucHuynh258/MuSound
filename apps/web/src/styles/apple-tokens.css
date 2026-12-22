@@ -37,6 +37,27 @@
   --duration-sheet-exit: 210ms;
   --duration-dock-enter: 400ms;
   --duration-dock-exit: 300ms;
+
+  --ease-fluid-enter: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-fluid-exit: cubic-bezier(0.32, 0.72, 0, 1);
+  --duration-modal-enter: 380ms;
+  --duration-modal-exit: 280ms;
+  --duration-drawer-enter: 360ms;
+  --duration-drawer-exit: 260ms;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --ease-fluid-enter: linear(
+      0, 0.041 4%, 0.145 8%, 0.278 12%, 0.482 18%, 0.684 25%,
+      0.846 33%, 0.949 42%, 0.996 52%, 1.008 62%, 1.005 72%,
+      1.001 84%, 1
+    );
+    --ease-fluid-exit: linear(
+      0, 0.085 6%, 0.245 14%, 0.435 24%, 0.618 36%, 0.768 50%,
+      0.875 64%, 0.942 78%, 0.978 89%, 0.994 96%, 1
+    );
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -320,10 +341,156 @@
   transition-timing-function: var(--ease-apple-exit);
 }
 
+/* Context 1: Standalone Modals (zoom up from bottom-center) */
+.apple-modal-backdrop {
+  opacity: 1;
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.apple-modal-backdrop[data-state="closed"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.apple-modal-rise {
+  transform-origin: center bottom;
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
+  will-change: transform, opacity;
+  transition-property: transform, opacity;
+  transition-duration: var(--duration-modal-enter), 150ms;
+  transition-delay: 0ms, 0ms;
+  transition-timing-function: var(--ease-fluid-enter), ease-out;
+}
+
+.apple-modal-rise[data-state="closed"] {
+  transform: translate3d(0, 42%, 0) scale(0.58);
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--duration-modal-exit), 170ms;
+  transition-delay: 0ms, 70ms;
+  transition-timing-function: var(--ease-fluid-exit), ease-out;
+}
+
+@media (min-width: 900px) {
+  .apple-modal-rise[data-state="closed"] {
+    transform: translate3d(0, 130px, 0) scale(0.55);
+    opacity: 0;
+    transition-duration: var(--duration-modal-exit), 165ms;
+    transition-delay: 0ms, 75ms;
+  }
+}
+
+/* Context 2: Desktop Floating Drawers (bloom diagonally from bottom-right trigger) */
+.apple-drawer-bloom {
+  transform-origin: calc(100% - 20px) 100%;
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
+  will-change: transform, opacity;
+  transition-property: transform, opacity;
+  transition-duration: var(--duration-drawer-enter), 130ms;
+  transition-delay: 0ms, 0ms;
+  transition-timing-function: var(--ease-fluid-enter), ease-out;
+}
+
+.apple-drawer-bloom[data-state="closed"] {
+  transform: translate3d(6px, 28px, 0) scale(0.3);
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--duration-drawer-exit), 145ms;
+  transition-delay: 0ms, 75ms;
+  transition-timing-function: var(--ease-fluid-exit), ease-out;
+}
+
+/* Context 3A: PC Full-Screen Player (stage shift + calm panel fade) */
+.apple-np-stage-shift {
+  will-change: transform;
+  transition: transform var(--duration-modal-enter) var(--ease-fluid-enter);
+}
+
+.apple-np-stage-shift[data-state="closed"] {
+  transition: transform 320ms var(--ease-fluid-exit);
+}
+
+.apple-np-panel-fade {
+  opacity: 1;
+  will-change: opacity;
+  transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1) 40ms;
+}
+
+.apple-np-panel-fade[data-state="closed"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms cubic-bezier(0.32, 0.72, 0, 1) 0ms;
+}
+
+/* Context 3B: Mobile Full-Screen Player (Apple Music morph + scrubber tray rise) */
+.apple-mobile-artwork-morph {
+  transform-origin: center center;
+  will-change: transform;
+  transition: transform var(--duration-modal-enter) var(--ease-fluid-enter);
+}
+
+.apple-mobile-hero-meta {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  will-change: transform, opacity;
+  transition:
+    transform 320ms var(--ease-fluid-enter),
+    opacity 220ms ease-out 60ms;
+}
+
+.apple-mobile-hero-meta[data-state="closed"] {
+  transform: translate3d(0, -16px, 0);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 220ms var(--ease-fluid-exit),
+    opacity 140ms ease-out;
+}
+
+.apple-mobile-mini-header {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  will-change: transform, opacity;
+  transition:
+    transform var(--duration-modal-enter) var(--ease-fluid-enter),
+    opacity 220ms ease-out 80ms;
+}
+
+.apple-mobile-mini-header[data-state="closed"] {
+  transform: translate3d(0, 14px, 0);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 220ms var(--ease-fluid-exit),
+    opacity 130ms ease-out;
+}
+
+.apple-mobile-tray-rise {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  will-change: transform, opacity;
+  transition-property: transform, opacity;
+  transition-duration: var(--duration-modal-enter), 180ms;
+  transition-delay: 0ms, 30ms;
+  transition-timing-function: var(--ease-fluid-enter), ease-out;
+}
+
+.apple-mobile-tray-rise[data-state="closed"] {
+  transform: translate3d(0, 100%, 0);
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--duration-modal-exit), 150ms;
+  transition-delay: 0ms, 90ms;
+  transition-timing-function: var(--ease-fluid-exit), ease-out;
+}
+
 @keyframes apple-panel-swap {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(5px);
   }
   to {
     opacity: 1;
@@ -332,7 +499,7 @@
 }
 
 .apple-panel-swap {
-  animation: apple-panel-swap 240ms var(--ease-apple) both;
+  animation: apple-panel-swap 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .apple-collapse {
@@ -466,6 +633,14 @@
     transition-duration: 0.01ms !important;
     transition-delay: 0ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .apple-modal-rise[data-state="closed"],
+  .apple-drawer-bloom[data-state="closed"],
+  .apple-mobile-hero-meta[data-state="closed"],
+  .apple-mobile-mini-header[data-state="closed"],
+  .apple-mobile-tray-rise[data-state="closed"] {
+    transform: none;
   }
 
   .apple-eq-bar-playing {

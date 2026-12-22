@@ -43,7 +43,7 @@ export function ImportYouTubePlaylistDialog({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<ImportYouTubePlaylistResponse | null>(null);
-  const dialogPresence = useAnimatedPresence(open, { durationMs: 240 });
+  const dialogPresence = useAnimatedPresence(open, { durationMs: 280 });
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const urlInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -137,9 +137,7 @@ export function ImportYouTubePlaylistDialog({
       <div
         aria-hidden={!dialogPresence.isVisible || undefined}
         data-state={dialogPresence.isVisible ? "open" : "closed"}
-        className={`apple-transition-fade fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 min-[900px]:items-center min-[900px]:p-4 ${
-          dialogPresence.isVisible ? "opacity-100" : "pointer-events-none opacity-0"
-        }`}
+        className="apple-modal-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/45 p-0 min-[900px]:items-center min-[900px]:p-4"
         onClick={(event) => {
           event.stopPropagation();
           handleClose();
@@ -153,11 +151,7 @@ export function ImportYouTubePlaylistDialog({
           aria-label="Nhập playlist từ YouTube"
           data-state={dialogPresence.isVisible ? "open" : "closed"}
           onClick={(event) => event.stopPropagation()}
-          className={`apple-glass-floating apple-transition-sheet flex max-h-[85dvh] w-full flex-col rounded-t-3xl border border-[var(--separator)] p-5 pt-3 min-[900px]:max-w-md min-[900px]:rounded-2xl min-[900px]:pt-5 ${
-            dialogPresence.isVisible
-              ? "translate-y-0 opacity-100 min-[900px]:translate-y-0 min-[900px]:scale-100"
-              : "translate-y-full opacity-0 min-[900px]:translate-y-3 min-[900px]:scale-[0.96]"
-          }`}
+          className="apple-glass-floating apple-modal-rise flex max-h-[85dvh] w-full flex-col rounded-t-3xl border border-[var(--separator)] p-5 pt-3 min-[900px]:max-w-md min-[900px]:rounded-2xl min-[900px]:pt-5"
         >
         <div
           aria-hidden="true"

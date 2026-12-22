@@ -13,11 +13,23 @@ import {
   Volume1,
   Volume2,
 } from "lucide-react";
-import { type CSSProperties, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useDialogA11y, useIsDesktopViewport } from "../hooks/useDialogA11y";
 import { usePlayerDockTransition } from "../hooks/usePlayerDockTransition";
 import { isLocalTrack } from "../lib/localLibrary";
+import {
+  type ArtworkMorphMetrics,
+  computeArtworkMorphMetrics,
+  measureLayoutBoxRelativeTo,
+} from "../lib/mobilePlayerMorph";
 import { usePlayerStore } from "../store/playerStore";
 import { ArtworkHalo } from "./ArtworkHalo";
 import { LyricsContent } from "./LyricsContent";
@@ -33,6 +45,9 @@ import { VolumeSlider } from "./VolumeSlider";
 import { WaveformScrubber } from "./WaveformScrubber";
 
 type SheetTab = "now-playing" | "lyrics" | "queue";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 export function MobilePlayerSheet() {
   const isPlayerSheetOpen = usePlayerStore((state) => state.isPlayerSheetOpen);
@@ -65,11 +80,66 @@ export function MobilePlayerSheet() {
   const [subTabSwapCount, setSubTabSwapCount] = useState(0);
   const sheetPresence = usePlayerDockTransition(isPlayerSheetOpen, "mobile");
   const subPanelPresence = useAnimatedPresence(activeTab !== "now-playing", {
-    durationMs: 240,
+    durationMs: 300,
   });
   const isDesktopViewport = useIsDesktopViewport();
   const dialogRef = useRef<HTMLElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const heroSlotRef = useRef<HTMLDivElement | null>(null);
+  const miniSlotRef = useRef<HTMLSpanElement | null>(null);
+  const [morphMetrics, setMorphMetrics] = useState<ArtworkMorphMetrics | null>(null);
+
+  const measureMorph = useCallback(() => {
+    const stage = stageRef.current;
+    const hero = heroSlotRef.current;
+    const mini = miniSlotRef.current;
+    if (!stage || !hero || !mini) {
+      return;
+    }
+    const heroBox = measureLayoutBoxRelativeTo(hero, stage);
+    const miniBox = measureLayoutBoxRelativeTo(mini, stage);
+    if (!heroBox || !miniBox) {
+      return;
+    }
+    const next = computeArtworkMorphMetrics(heroBox, miniBox, 8);
+    if (!next) {
+      return;
+    }
+    setMorphMetrics((prev) => {
+      if (
+        prev &&
+        prev.dx === next.dx &&
+        prev.dy === next.dy &&
+        prev.scale === next.scale &&
+        prev.miniBorderRadiusPx === next.miniBorderRadiusPx
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    if (!sheetPresence.shouldRender) {
+      return;
+    }
+    measureMorph();
+
+    const stage = stageRef.current;
+    const observer =
+      stage && typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(() => measureMorph())
+        : null;
+    if (observer && stage) {
+      observer.observe(stage);
+    }
+    window.addEventListener("resize", measureMorph);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", measureMorph);
+    };
+  }, [sheetPresence.shouldRender, measureMorph]);
 
   const currentIsLocal = isLocalTrack(currentTrack);
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
@@ -172,46 +242,73 @@ export function MobilePlayerSheet() {
         </div>
 
         {/* Top / middle stage — no overflow-hidden so ArtworkHalo and menus bleed cleanly */}
-        <div className="relative min-h-0 flex-1">
-          {/* Now Playing layer (stays mounted so transitions glide smoothly both ways) */}
+        <div ref={stageRef} className="relative min-h-0 flex-1">
+          {/* Layer 1: Now Playing stage with shared morphing artwork */}
           <div
             role="tabpanel"
             aria-label="Đang phát"
-            aria-hidden={isSubView || undefined}
-            data-state={isSubView ? "closed" : "open"}
-            className={`apple-transition-sheet absolute inset-0 flex flex-col justify-between px-6 pb-3 pt-2 [@media(max-height:680px)]:overflow-y-auto ${
+            className={`absolute inset-0 flex flex-col justify-between px-6 pb-3 pt-2 ${
               isSubView
-                ? "pointer-events-none -translate-y-4 scale-[0.94] opacity-0"
-                : "pointer-events-auto translate-y-0 scale-100 opacity-100"
+                ? "pointer-events-none"
+                : "pointer-events-auto [@media(max-height:680px)]:overflow-y-auto"
             }`}
           >
-            {/* Large centered artwork with breathing play/pause zoom */}
+            {/* Large centered artwork slot (untransformed box for FLIP measurement) */}
             <div className="flex min-h-0 flex-1 items-center justify-center py-3">
               <div
-                className={`relative aspect-square w-[min(340px,calc(100vw-48px),38dvh)] rounded-2xl shadow-[0_24px_60px_rgba(0,0,0,0.58)] transition-transform duration-500 ease-[cubic-bezier(0.22,1.12,0.36,1)] motion-reduce:transition-none ${
-                  isPlaying ? "scale-100" : "scale-[0.82]"
-                }`}
+                ref={heroSlotRef}
+                className="relative aspect-square w-[min(340px,calc(100vw-48px),38dvh)]"
               >
-                <ArtworkHalo
-                  track={currentTrack}
-                  active={sheetPresence.isSettled && activeTab === "now-playing"}
-                />
-                <div className="relative z-10 h-full w-full">
-                  <TrackArtwork
+                <div
+                  aria-hidden={isSubView || undefined}
+                  className={`apple-mobile-artwork-morph relative z-20 h-full w-full ${
+                    isSubView ? "pointer-events-none" : ""
+                  }`}
+                  style={{
+                    transform:
+                      isSubView && morphMetrics
+                        ? `translate3d(${morphMetrics.dx}px, ${morphMetrics.dy}px, 0) scale(${morphMetrics.scale})`
+                        : `translate3d(0px, 0px, 0) scale(${isPlaying ? 1 : 0.82})`,
+                  }}
+                >
+                  <ArtworkHalo
                     track={currentTrack}
-                    isPlaying={isPlaying}
-                    sizeClass="h-full w-full"
-                    iconSizeClass="h-20 w-20"
-                    roundedClass="rounded-2xl"
-                    quality="high"
-                    priority
+                    active={sheetPresence.isSettled && activeTab === "now-playing"}
                   />
+                  <div
+                    className="relative z-10 h-full w-full overflow-hidden"
+                    style={{
+                      borderRadius:
+                        isSubView && morphMetrics
+                          ? `${morphMetrics.miniBorderRadiusPx}px`
+                          : "16px",
+                      boxShadow: isSubView
+                        ? "0 8px 24px rgba(0, 0, 0, 0.36)"
+                        : "0 24px 60px rgba(0, 0, 0, 0.58)",
+                      transition:
+                        "border-radius var(--duration-modal-enter) var(--ease-fluid-enter), box-shadow var(--duration-modal-enter) var(--ease-fluid-enter)",
+                    }}
+                  >
+                    <TrackArtwork
+                      track={currentTrack}
+                      isPlaying={isPlaying}
+                      sizeClass="h-full w-full"
+                      iconSizeClass="h-20 w-20"
+                      roundedClass="rounded-[inherit]"
+                      quality="high"
+                      priority
+                    />
+                  </div>
                 </div>
               </div>
             </div>
 
             {/* Track metadata + Apple Music ••• Liquid Glass menu */}
-            <div className="shrink-0 space-y-2.5 pt-2">
+            <div
+              aria-hidden={isSubView || undefined}
+              data-state={isSubView ? "closed" : "open"}
+              className="apple-mobile-hero-meta relative z-30 shrink-0 space-y-2.5 pt-2"
+            >
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <h2 className="truncate text-[20px] font-bold leading-tight tracking-tight text-white">
@@ -244,134 +341,148 @@ export function MobilePlayerSheet() {
             </div>
           </div>
 
-          {/* Queue / Lyrics sub-panel layer with compact mini-header & pill toggles */}
+          {/* Layer 2: Persistent mini-header (always mounted for zero-jump FLIP measurement) */}
+          <div
+            aria-hidden={!isSubView || undefined}
+            data-state={isSubView ? "open" : "closed"}
+            className={`apple-mobile-mini-header absolute inset-x-0 top-0 px-5 pb-2 pt-1 ${
+              isSubView ? "z-30" : "z-10"
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                tabIndex={isSubView ? 0 : -1}
+                onClick={() => setActiveTab("now-playing")}
+                aria-label="Quay lại giao diện đang phát"
+                className="apple-press-subtle flex min-h-[48px] min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+              >
+                <span
+                  ref={miniSlotRef}
+                  aria-hidden="true"
+                  className="h-12 w-12 shrink-0 rounded-lg"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-[15px] font-semibold text-white">
+                    {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
+                  </p>
+                  <p className="truncate text-[13px] text-white/65">
+                    {currentTrack
+                      ? currentTrack.artist
+                      : "Chọn một bài hát để bắt đầu"}
+                  </p>
+                </div>
+              </button>
+
+              {subPanelPresence.shouldRender ? (
+                <PlayerMoreMenu
+                  track={currentTrack}
+                  align="down"
+                  onOpenQueue={
+                    activeTab === "queue" ? undefined : () => openSubTab("queue")
+                  }
+                  onOpenLyrics={
+                    activeTab === "lyrics" ? undefined : () => openSubTab("lyrics")
+                  }
+                />
+              ) : (
+                <span aria-hidden="true" className="h-8 w-8 shrink-0" />
+              )}
+            </div>
+          </div>
+
+          {/* Layer 3: Sliding Queue / Lyrics tray clipped right above WaveformScrubber */}
           {subPanelPresence.shouldRender ? (
             <div
               aria-hidden={!subPanelPresence.isVisible || undefined}
-              data-state={subPanelPresence.isVisible ? "open" : "closed"}
-              className={`apple-transition-sheet absolute inset-0 flex flex-col ${
-                subPanelPresence.isVisible
-                  ? "pointer-events-auto translate-y-0 opacity-100"
-                  : "pointer-events-none translate-y-6 opacity-0"
+              className={`absolute inset-x-0 bottom-0 top-[60px] z-10 overflow-hidden ${
+                subPanelPresence.isVisible ? "pointer-events-auto" : "pointer-events-none"
               }`}
             >
-              {/* Compact Apple Music mini-header */}
-              <div className="relative z-20 shrink-0 space-y-3 px-5 pb-3 pt-1">
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab("now-playing")}
-                    aria-label="Quay lại giao diện đang phát"
-                    className="apple-press-subtle flex min-h-[48px] min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-xl text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
-                  >
-                    <TrackArtwork
-                      track={currentTrack}
-                      isPlaying={isPlaying}
-                      sizeClass="h-12 w-12"
-                      iconSizeClass="h-5 w-5"
-                      roundedClass="rounded-lg"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-[15px] font-semibold text-white">
-                        {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
-                      </p>
-                      <p className="truncate text-[13px] text-white/65">
-                        {currentTrack
-                          ? currentTrack.artist
-                          : "Chọn một bài hát để bắt đầu"}
-                      </p>
-                    </div>
-                  </button>
-
-                  <PlayerMoreMenu
-                    track={currentTrack}
-                    align="down"
-                    onOpenQueue={
-                      activeTab === "queue" ? undefined : () => openSubTab("queue")
-                    }
-                    onOpenLyrics={
-                      activeTab === "lyrics" ? undefined : () => openSubTab("lyrics")
-                    }
-                  />
-                </div>
-
-                {/* 3 translucent pill toggles (Shuffle / Repeat / Autoplay) */}
-                <div className="grid grid-cols-3 gap-2">
-                  <button
-                    type="button"
-                    onClick={toggleShuffle}
-                    aria-pressed={isShuffled}
-                    aria-label={isShuffled ? "Tắt phát ngẫu nhiên" : "Bật phát ngẫu nhiên"}
-                    className={`apple-press inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
-                      isShuffled
-                        ? "bg-white/25 text-white"
-                        : "bg-white/10 text-white/80 hover:bg-white/16"
-                    }`}
-                  >
-                    <Shuffle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">Ngẫu nhiên</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={cycleRepeatMode}
-                    aria-pressed={repeatMode !== "off"}
-                    aria-label={getRepeatAriaLabel(repeatMode)}
-                    className={`apple-press inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
-                      repeatMode !== "off"
-                        ? "bg-white/25 text-white"
-                        : "bg-white/10 text-white/80 hover:bg-white/16"
-                    }`}
-                  >
-                    {repeatMode === "one" ? (
-                      <Repeat1 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    ) : (
-                      <Repeat className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    )}
-                    <span className="truncate">{repeatLabel}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={toggleAutoplay}
-                    aria-pressed={autoplayEnabled}
-                    aria-label="Tự động phát tiếp (Autoplay)"
-                    className={`apple-press inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
-                      autoplayEnabled
-                        ? "bg-white/25 text-white"
-                        : "bg-white/10 text-white/80 hover:bg-white/16"
-                    }`}
-                  >
-                    <InfinityIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">Autoplay</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Scrollable panel content */}
               <div
-                role="tabpanel"
-                aria-label={renderedSubTab === "lyrics" ? "Lời bài hát" : "Hàng đợi"}
-                className="flex min-h-0 flex-1 flex-col"
+                data-state={subPanelPresence.isVisible ? "open" : "closed"}
+                className="apple-mobile-tray-rise flex h-full flex-col"
               >
                 <div
-                  key={renderedSubTab}
-                  className={`${subTabSwapCount > 0 ? "apple-panel-swap " : ""}flex min-h-0 flex-1 flex-col`}
+                  role="tabpanel"
+                  aria-label={renderedSubTab === "lyrics" ? "Lời bài hát" : "Hàng đợi"}
+                  className="flex min-h-0 flex-1 flex-col"
                 >
-                  {renderedSubTab === "lyrics" ? (
-                    <LyricsContent
-                      variant="mobile"
-                      theme="immersive"
-                      active={isPlayerSheetOpen && activeTab === "lyrics"}
-                    />
-                  ) : (
-                    <QueueListContent
-                      variant="mobile"
-                      theme="immersive"
-                      hideCurrent
-                      hideAutoplay
-                    />
-                  )}
+                  <div
+                    key={renderedSubTab}
+                    className={`${subTabSwapCount > 0 ? "apple-panel-swap " : ""}flex min-h-0 flex-1 flex-col`}
+                  >
+                    {renderedSubTab === "queue" ? (
+                      <>
+                        {/* 3 translucent pill toggles (Shuffle / Repeat / Autoplay) — Queue only */}
+                        <div className="grid shrink-0 grid-cols-3 gap-2 px-5 pb-3 pt-2">
+                          <button
+                            type="button"
+                            onClick={toggleShuffle}
+                            aria-pressed={isShuffled}
+                            aria-label={
+                              isShuffled ? "Tắt phát ngẫu nhiên" : "Bật phát ngẫu nhiên"
+                            }
+                            className={`apple-press inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
+                              isShuffled
+                                ? "bg-white/25 text-white"
+                                : "bg-white/10 text-white/80 hover:bg-white/16"
+                            }`}
+                          >
+                            <Shuffle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate">Ngẫu nhiên</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={cycleRepeatMode}
+                            aria-pressed={repeatMode !== "off"}
+                            aria-label={getRepeatAriaLabel(repeatMode)}
+                            className={`apple-press inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
+                              repeatMode !== "off"
+                                ? "bg-white/25 text-white"
+                                : "bg-white/10 text-white/80 hover:bg-white/16"
+                            }`}
+                          >
+                            {repeatMode === "one" ? (
+                              <Repeat1 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <Repeat className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <span className="truncate">{repeatLabel}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={toggleAutoplay}
+                            aria-pressed={autoplayEnabled}
+                            aria-label="Tự động phát tiếp (Autoplay)"
+                            className={`apple-press inline-flex min-h-[40px] cursor-pointer items-center justify-center gap-1.5 rounded-full px-3 text-[12px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 ${
+                              autoplayEnabled
+                                ? "bg-white/25 text-white"
+                                : "bg-white/10 text-white/80 hover:bg-white/16"
+                            }`}
+                          >
+                            <InfinityIcon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate">Autoplay</span>
+                          </button>
+                        </div>
+
+                        <QueueListContent
+                          variant="mobile"
+                          theme="immersive"
+                          hideCurrent
+                          hideAutoplay
+                        />
+                      </>
+                    ) : (
+                      <LyricsContent
+                        variant="mobile"
+                        theme="immersive"
+                        active={isPlayerSheetOpen && activeTab === "lyrics"}
+                      />
+                    )}
+                  </div>
                 </div>
               </div>
             </div>

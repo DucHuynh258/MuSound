@@ -63,7 +63,7 @@ export function NowPlayingOverlay() {
   const [renderedPanel, setRenderedPanel] = useState<"queue" | "lyrics">("queue");
   const [panelSwapCount, setPanelSwapCount] = useState(0);
   const dialogPresence = usePlayerDockTransition(isNowPlayingOpen, "desktop");
-  const panelPresence = useAnimatedPresence(activePanel !== "none", { durationMs: 240 });
+  const panelPresence = useAnimatedPresence(activePanel !== "none", { durationMs: 220 });
   const isDesktopViewport = useIsDesktopViewport();
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -167,12 +167,11 @@ export function NowPlayingOverlay() {
               {/* Left column: Hero artwork + Metadata + Actions + Waveform + Transport */}
               <div
                 data-state={panelPresence.isVisible ? "open" : "closed"}
-                className="apple-transition-sheet flex w-[var(--np-left-w)] shrink-0 flex-col items-stretch justify-center gap-5"
+                className="apple-np-stage-shift flex w-[var(--np-left-w)] shrink-0 flex-col items-stretch justify-center gap-5"
                 style={{
                   transform: panelPresence.isVisible
                     ? "translate3d(var(--np-left-shift), 0, 0)"
                     : "translate3d(0, 0, 0)",
-                  transitionDelay: panelPresence.isVisible ? "0ms" : "80ms",
                 }}
               >
                 <div className="flex justify-center">
@@ -343,22 +342,9 @@ export function NowPlayingOverlay() {
                 <div
                   aria-hidden={!panelPresence.isVisible || undefined}
                   data-state={panelPresence.isVisible ? "open" : "closed"}
-                  className={`apple-transition-sheet absolute inset-y-0 left-1/2 flex items-center ${
-                    panelPresence.isVisible
-                      ? "pointer-events-auto opacity-100"
-                      : "pointer-events-none opacity-0"
-                  }`}
+                  className="apple-np-panel-fade absolute inset-y-0 left-1/2 flex items-center"
                   style={{
-                    transform: panelPresence.isVisible
-                      ? "translate3d(var(--np-panel-x), 0, 0) scale(1)"
-                      : "translate3d(calc(var(--np-panel-x) + 28px), 0, 0) scale(0.96)",
-                    ...(panelPresence.isVisible
-                      ? {}
-                      : {
-                          transitionDuration: "140ms",
-                          transitionDelay: "0ms",
-                          transitionTimingFunction: "ease-out",
-                        }),
+                    transform: "translate3d(var(--np-panel-x), 0, 0)",
                   }}
                 >
                   <section
