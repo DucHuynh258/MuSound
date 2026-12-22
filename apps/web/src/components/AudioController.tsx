@@ -2,7 +2,8 @@
 
 import { useEffect, useRef } from "react";
 import { getTrackStreamUrl, probeTrackStream } from "../lib/api";
-import { type AudioSourceKind, isLocalTrack, resolveTrackAudioSource } from "../lib/localLibrary";
+import { createAudioPlaybackController } from "../lib/audioPlaybackSync";
+import { isLocalTrack, resolveTrackAudioSource } from "../lib/localLibrary";
 import {
   bindMediaSessionHandlers,
   syncMediaSessionMetadata,
@@ -18,8 +19,7 @@ import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
 
 export function AudioController() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const loadedTrackIdRef = useRef<string | null>(null);
-  const loadedSourceRef = useRef<AudioSourceKind | null>(null);
+  const playbackControllerRef = useRef(createAudioPlaybackController());
   const recordedTrackIdRef = useRef<string | null>(null);
   const lastSeekSeqRef = useRef<number>(0);
 
@@ -50,35 +50,21 @@ export function AudioController() {
     }
 
     if (!currentTrack || playbackMode === "youtube_iframe") {
-      audio.pause();
-      audio.removeAttribute("src");
-      audio.load();
-      loadedTrackIdRef.current = null;
-      loadedSourceRef.current = null;
       recordedTrackIdRef.current = null;
-      return;
     }
 
-    if (loadedTrackIdRef.current !== currentTrack.id) {
-      loadedTrackIdRef.current = currentTrack.id;
-      const resolved = resolveTrackAudioSource(currentTrack, {
-        getOfflinePath: (trackId) => useOfflineStore.getState().getOfflinePath(trackId),
-      });
-      loadedSourceRef.current = resolved.source;
-      audio.src = resolved.src;
-      audio.load();
-    }
-
-    if (isPlaying) {
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch(() => {
-          setIsPlaying(false);
-        });
-      }
-    } else {
-      audio.pause();
-    }
+    playbackControllerRef.current.syncPlayback(audio, {
+      track: currentTrack,
+      isPlaying,
+      playbackMode,
+      resolveSource: (track) =>
+        resolveTrackAudioSource(track, {
+          getOfflinePath: (trackId) => useOfflineStore.getState().getOfflinePath(trackId),
+        }),
+      onPlayRejected: () => {
+        setIsPlaying(false);
+      },
+    });
   }, [currentTrack, isPlaying, playbackMode, setIsPlaying]);
 
   useEffect(() => {
@@ -101,13 +87,11 @@ export function AudioController() {
     lastSeekSeqRef.current = seekRequest.seq;
     audio.currentTime = seekRequest.time;
 
-    if (usePlayerStore.getState().isPlaying && audio.paused) {
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch(() => {
-          setIsPlaying(false);
-        });
-      }
+    const state = usePlayerStore.getState();
+    if (state.isPlaying && audio.paused && state.currentTrack) {
+      playbackControllerRef.current.requestPlay(audio, state.currentTrack.id, () => {
+        setIsPlaying(false);
+      });
     }
   }, [seekRequest, playbackMode, setIsPlaying]);
 
@@ -177,24 +161,39 @@ export function AudioController() {
             Number.isFinite(audio.duration) ? audio.duration : undefined
           );
         }}
-        onPlay={() => {
+        onPlay={(event) => {
           const state = usePlayerStore.getState();
-          if (state.playbackMode === "audio") {
+          const result = playbackControllerRef.current.handlePlayEvent(event.currentTarget, {
+            playbackMode: state.playbackMode,
+            currentTrackId: state.currentTrack?.id ?? null,
+            isPlaying: state.isPlaying,
+          });
+          if (result.shouldSyncPlaying) {
             setIsPlaying(true);
-            if (
-              state.currentTrack &&
-              !isLocalTrack(state.currentTrack) &&
-              recordedTrackIdRef.current !== state.currentTrack.id
-            ) {
-              recordedTrackIdRef.current = state.currentTrack.id;
-              void useLibraryStore
-                .getState()
-                .recordPlay(state.currentTrack, { syncServer: false });
-            }
+          }
+          if (
+            result.shouldRecordPlay &&
+            state.currentTrack &&
+            !isLocalTrack(state.currentTrack) &&
+            recordedTrackIdRef.current !== state.currentTrack.id
+          ) {
+            recordedTrackIdRef.current = state.currentTrack.id;
+            void useLibraryStore
+              .getState()
+              .recordPlay(state.currentTrack, { syncServer: false });
           }
         }}
-        onPause={() => {
-          if (usePlayerStore.getState().playbackMode === "audio") {
+        onPause={(event) => {
+          const state = usePlayerStore.getState();
+          const shouldSyncPaused = playbackControllerRef.current.handlePauseEvent(
+            event.currentTarget,
+            {
+              playbackMode: state.playbackMode,
+              currentTrackId: state.currentTrack?.id ?? null,
+              isPlaying: state.isPlaying,
+            }
+          );
+          if (shouldSyncPaused) {
             setIsPlaying(false);
           }
         }}
@@ -207,28 +206,36 @@ export function AudioController() {
           const state = usePlayerStore.getState();
           if (state.currentTrack && state.playbackMode === "audio") {
             const failedTrack = state.currentTrack;
-            const currentSource = loadedSourceRef.current;
+            const currentSource = playbackControllerRef.current.getLoadedSource();
+            const isStillActiveTrack = () =>
+              playbackControllerRef.current.getLoadedTrackId() === failedTrack.id &&
+              usePlayerStore.getState().currentTrack?.id === failedTrack.id;
             void resolveAudioErrorFallback(failedTrack, {
               probeStream: probeTrackStream,
-              activateIframeFallback,
-              setPlaybackError,
+              activateIframeFallback: (reason) => {
+                if (isStillActiveTrack()) {
+                  activateIframeFallback(reason);
+                }
+              },
+              setPlaybackError: (message) => {
+                if (isStillActiveTrack()) {
+                  setPlaybackError(message);
+                }
+              },
               isOfflineMode: useAuthStore.getState().isOfflineMode,
               isOfflineSrc: currentSource === "offline",
               fallbackToOnlineStream: () => {
                 const audio = audioRef.current;
-                if (!audio || loadedTrackIdRef.current !== failedTrack.id) {
+                if (!audio || !isStillActiveTrack()) {
                   return;
                 }
-                loadedSourceRef.current = "stream";
+                playbackControllerRef.current.setLoadedSource("stream");
                 audio.src = getTrackStreamUrl(failedTrack.id);
                 audio.load();
                 if (usePlayerStore.getState().isPlaying) {
-                  const playPromise = audio.play();
-                  if (playPromise && typeof playPromise.catch === "function") {
-                    playPromise.catch(() => {
-                      setIsPlaying(false);
-                    });
-                  }
+                  playbackControllerRef.current.requestPlay(audio, failedTrack.id, () => {
+                    setIsPlaying(false);
+                  });
                 }
               },
             });

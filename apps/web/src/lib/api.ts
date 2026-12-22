@@ -92,6 +92,32 @@ function createDesktopClientHeaders(): HeadersInit | undefined {
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:4000";
 
+export function resolveApiBaseUrl(
+  configuredBaseUrl: string = API_BASE_URL,
+  browserHostname: string | undefined =
+    typeof window !== "undefined" && !desktopBridge.isDesktop()
+      ? window.location?.hostname
+      : undefined
+): string {
+  const base = configuredBaseUrl.replace(/\/+$/, "");
+  if (!browserHostname) {
+    return base;
+  }
+  try {
+    const parsed = new URL(base);
+    if (
+      (parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1") &&
+      browserHostname !== parsed.hostname
+    ) {
+      parsed.hostname = browserHostname;
+      return parsed.toString().replace(/\/+$/, "");
+    }
+  } catch {
+    return base;
+  }
+  return base;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly code?: string;
@@ -120,7 +146,7 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
 
   let response: Response;
   try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
+    response = await fetch(`${resolveApiBaseUrl()}${path}`, {
       ...init,
       headers,
       credentials: "include",
@@ -357,7 +383,7 @@ export async function uploadTrack(input: UploadTrackInput): Promise<Track> {
 }
 
 export function getTrackStreamUrl(trackId: string): string {
-  return `${API_BASE_URL}/api/tracks/${encodeURIComponent(trackId)}/stream`;
+  return `${resolveApiBaseUrl()}/api/tracks/${encodeURIComponent(trackId)}/stream`;
 }
 
 export async function searchYouTube(query: string): Promise<SearchResponse> {

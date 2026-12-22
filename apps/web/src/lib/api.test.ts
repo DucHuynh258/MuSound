@@ -8,6 +8,7 @@ import {
   logoutUser,
   probeTrackStream,
   registerUser,
+  resolveApiBaseUrl,
   setDesktopAuthToken,
 } from "./api";
 
@@ -148,5 +149,24 @@ describe("api desktop bearer auth integration", () => {
     expect(getDesktopAuthToken()).toBe("temp-token");
     setDesktopAuthToken(null);
     expect(getDesktopAuthToken()).toBeNull();
+  });
+});
+
+describe("resolveApiBaseUrl", () => {
+  it("keeps localhost when accessed on localhost and swaps hostname on LAN IP", () => {
+    expect(resolveApiBaseUrl("http://localhost:4000", "localhost")).toBe("http://localhost:4000");
+    expect(resolveApiBaseUrl("http://localhost:4000", "192.168.1.51")).toBe(
+      "http://192.168.1.51:4000"
+    );
+    expect(resolveApiBaseUrl("http://127.0.0.1:4000/", "192.168.1.51")).toBe(
+      "http://192.168.1.51:4000"
+    );
+  });
+
+  it("keeps explicit non-local API URLs unchanged", () => {
+    expect(resolveApiBaseUrl("https://api.musound.example.com", "192.168.1.51")).toBe(
+      "https://api.musound.example.com"
+    );
+    expect(resolveApiBaseUrl("http://localhost:4000", undefined)).toBe("http://localhost:4000");
   });
 });
