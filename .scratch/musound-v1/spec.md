@@ -1,6 +1,6 @@
 # Đặc tả Kỹ thuật: MuSound v1.0 (MVP)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 

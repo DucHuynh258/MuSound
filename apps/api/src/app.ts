@@ -3,26 +3,80 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express from "express";
 import { checkDatabaseConnection } from "./db/index.js";
-import { env } from "./lib/env.js";
+import { env, resolveAllowedOrigins } from "./lib/env.js";
+import { createAuthRouter } from "./routes/auth.js";
+import { createLibraryRouter } from "./routes/library.js";
+import { createPlaylistsRouter } from "./routes/playlists.js";
+import { createRecommendationsRouter } from "./routes/recommendations.js";
+import { createSearchRouter } from "./routes/search.js";
+import { createTracksRouter } from "./routes/tracks.js";
+import { type CacheManager, createCacheManager } from "./services/cacheManager.js";
+import { type LyricsProvider, createLyricsProvider } from "./services/lyrics.js";
+import { type MusicProvider, createMusicProvider } from "./services/music.js";
+import { type SponsorBlockProvider, createSponsorBlockProvider } from "./services/sponsorblock.js";
+import { type StorageProvider, createStorageProvider } from "./services/storage.js";
 
-export function createApp() {
+export interface AppDependencies {
+  storageProvider?: StorageProvider;
+  musicProvider?: MusicProvider;
+  cacheManager?: CacheManager;
+  lyricsProvider?: LyricsProvider;
+  sponsorBlockProvider?: SponsorBlockProvider;
+  allowedOrigins?: string[];
+}
+
+export function createApp(deps: AppDependencies = {}) {
   const app = express();
+  app.set("trust proxy", 1);
+  const storageProvider = deps.storageProvider ?? createStorageProvider(env);
+  const musicProvider = deps.musicProvider ?? createMusicProvider(env);
+  const cacheManager =
+    deps.cacheManager ??
+    createCacheManager({
+      storageProvider,
+      musicProvider,
+      maxConcurrency: env.CACHE_CONCURRENCY,
+      maxCacheBytes: env.CACHE_MAX_BYTES,
+    });
+  const lyricsProvider = deps.lyricsProvider ?? createLyricsProvider();
+  const sponsorBlockProvider = deps.sponsorBlockProvider ?? createSponsorBlockProvider();
+  const allowedOrigins = new Set(
+    (deps.allowedOrigins ?? resolveAllowedOrigins(env.WEB_ORIGIN)).map((origin) =>
+      origin.trim().replace(/\/+$/, "")
+    )
+  );
+
+  app.locals.cacheManager = cacheManager;
 
   app.use(
     cors({
-      origin: env.WEB_ORIGIN,
+      origin: (origin, callback) => {
+        if (!origin || allowedOrigins.has(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
       credentials: true,
     })
   );
   app.use(express.json());
   app.use(cookieParser());
 
+  app.get("/api/ping", (_req, res) => {
+    res.status(200).json({
+      status: "ok",
+      service: "musound-api",
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   app.get("/api/health", async (_req, res) => {
     const dbCheck = await checkDatabaseConnection();
     const payload = healthResponseSchema.parse({
       status: "ok",
       service: "musound-api",
-      storageProvider: env.STORAGE_PROVIDER,
+      storageProvider: storageProvider.mode,
       databaseConfigured: Boolean(env.DATABASE_URL),
       databaseConnected: dbCheck.connected,
       ...(dbCheck.postgresVersion ? { postgresVersion: dbCheck.postgresVersion } : {}),
@@ -30,6 +84,22 @@ export function createApp() {
     });
     res.json(payload);
   });
+
+  app.use("/api/auth", createAuthRouter());
+  app.use("/api/search", createSearchRouter(musicProvider));
+  app.use(
+    "/api/tracks",
+    createTracksRouter(
+      storageProvider,
+      musicProvider,
+      cacheManager,
+      lyricsProvider,
+      sponsorBlockProvider
+    )
+  );
+  app.use("/api/playlists", createPlaylistsRouter(cacheManager, musicProvider));
+  app.use("/api/recommendations", createRecommendationsRouter(musicProvider));
+  app.use("/api", createLibraryRouter(cacheManager));
 
   return app;
 }

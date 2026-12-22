@@ -1,0 +1,248 @@
+"use client";
+
+import { useEffect, useRef } from "react";
+import { getTrackStreamUrl, probeTrackStream } from "../lib/api";
+import { createAudioPlaybackController } from "../lib/audioPlaybackSync";
+import { isLocalTrack, resolveTrackAudioSource } from "../lib/localLibrary";
+import {
+  bindMediaSessionHandlers,
+  syncMediaSessionMetadata,
+  syncMediaSessionPlayback,
+} from "../lib/mediaSession";
+import { resolveAudioErrorFallback } from "../lib/playbackFallback";
+import { useAuthStore } from "../store/authStore";
+import { useLibraryStore } from "../store/libraryStore";
+import { useOfflineStore } from "../store/offlineStore";
+import { usePlayerStore } from "../store/playerStore";
+import { useTracksStore } from "../store/tracksStore";
+import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
+
+export function AudioController() {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const playbackControllerRef = useRef(createAudioPlaybackController());
+  const recordedTrackIdRef = useRef<string | null>(null);
+  const lastSeekSeqRef = useRef<number>(0);
+
+  const currentTrack = usePlayerStore((state) => state.currentTrack);
+  const isPlaying = usePlayerStore((state) => state.isPlaying);
+  const playbackMode = usePlayerStore((state) => state.playbackMode);
+  const currentTime = usePlayerStore((state) => state.currentTime);
+  const duration = usePlayerStore((state) => state.duration);
+  const seekRequest = usePlayerStore((state) => state.seekRequest);
+  const volume = usePlayerStore((state) => state.volume);
+  const isMuted = usePlayerStore((state) => state.isMuted);
+
+  const syncProgress = usePlayerStore((state) => state.syncProgress);
+  const setIsPlaying = usePlayerStore((state) => state.setIsPlaying);
+  const setPlaybackError = usePlayerStore((state) => state.setPlaybackError);
+  const activateIframeFallback = usePlayerStore((state) => state.activateIframeFallback);
+  const handleTrackEnded = usePlayerStore((state) => state.handleTrackEnded);
+  const resume = usePlayerStore((state) => state.resume);
+  const pause = usePlayerStore((state) => state.pause);
+  const prevTrack = usePlayerStore((state) => state.prevTrack);
+  const nextTrack = usePlayerStore((state) => state.nextTrack);
+  const seekTo = usePlayerStore((state) => state.seekTo);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+
+    if (!currentTrack || playbackMode === "youtube_iframe") {
+      recordedTrackIdRef.current = null;
+    }
+
+    playbackControllerRef.current.syncPlayback(audio, {
+      track: currentTrack,
+      isPlaying,
+      playbackMode,
+      resolveSource: (track) =>
+        resolveTrackAudioSource(track, {
+          getOfflinePath: (trackId) => useOfflineStore.getState().getOfflinePath(trackId),
+        }),
+      onPlayRejected: () => {
+        setIsPlaying(false);
+      },
+    });
+  }, [currentTrack, isPlaying, playbackMode, setIsPlaying]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+    audio.volume = Math.min(1, Math.max(0, volume));
+    audio.muted = isMuted;
+  }, [volume, isMuted]);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio || !seekRequest || playbackMode === "youtube_iframe") {
+      return;
+    }
+    if (seekRequest.seq === lastSeekSeqRef.current) {
+      return;
+    }
+    lastSeekSeqRef.current = seekRequest.seq;
+    audio.currentTime = seekRequest.time;
+
+    const state = usePlayerStore.getState();
+    if (state.isPlaying && audio.paused && state.currentTrack) {
+      playbackControllerRef.current.requestPlay(audio, state.currentTrack.id, () => {
+        setIsPlaying(false);
+      });
+    }
+  }, [seekRequest, playbackMode, setIsPlaying]);
+
+  useEffect(() => {
+    syncMediaSessionMetadata(currentTrack);
+  }, [currentTrack]);
+
+  useEffect(() => {
+    if (currentTrack && !isLocalTrack(currentTrack) && !useAuthStore.getState().isOfflineMode) {
+      useLibraryStore.getState().syncTrack(currentTrack);
+      if (currentTrack.isCached || currentTrack.cacheStatus === "cached") {
+        useTracksStore.getState().upsertTrack(currentTrack);
+      }
+    }
+  }, [currentTrack]);
+
+  useEffect(() => {
+    syncMediaSessionPlayback({
+      track: currentTrack,
+      isPlaying,
+      currentTime,
+      duration,
+    });
+  }, [currentTrack, isPlaying, currentTime, duration]);
+
+  useEffect(() => {
+    return bindMediaSessionHandlers({
+      play: resume,
+      pause,
+      previoustrack: prevTrack,
+      nexttrack: () => nextTrack(),
+      seekTo,
+    });
+  }, [resume, pause, prevTrack, nextTrack, seekTo]);
+
+  return (
+    <>
+      <audio
+        ref={audioRef}
+        preload="metadata"
+        onLoadedMetadata={(event) => {
+          if (usePlayerStore.getState().playbackMode === "youtube_iframe") {
+            return;
+          }
+          const audio = event.currentTarget;
+          syncProgress(
+            audio.currentTime,
+            Number.isFinite(audio.duration) ? audio.duration : undefined
+          );
+        }}
+        onDurationChange={(event) => {
+          if (usePlayerStore.getState().playbackMode === "youtube_iframe") {
+            return;
+          }
+          const audio = event.currentTarget;
+          if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            syncProgress(audio.currentTime, audio.duration);
+          }
+        }}
+        onTimeUpdate={(event) => {
+          if (usePlayerStore.getState().playbackMode === "youtube_iframe") {
+            return;
+          }
+          const audio = event.currentTarget;
+          syncProgress(
+            audio.currentTime,
+            Number.isFinite(audio.duration) ? audio.duration : undefined
+          );
+        }}
+        onPlay={(event) => {
+          const state = usePlayerStore.getState();
+          const result = playbackControllerRef.current.handlePlayEvent(event.currentTarget, {
+            playbackMode: state.playbackMode,
+            currentTrackId: state.currentTrack?.id ?? null,
+            isPlaying: state.isPlaying,
+          });
+          if (result.shouldSyncPlaying) {
+            setIsPlaying(true);
+          }
+          if (
+            result.shouldRecordPlay &&
+            state.currentTrack &&
+            !isLocalTrack(state.currentTrack) &&
+            recordedTrackIdRef.current !== state.currentTrack.id
+          ) {
+            recordedTrackIdRef.current = state.currentTrack.id;
+            void useLibraryStore
+              .getState()
+              .recordPlay(state.currentTrack, { syncServer: false });
+          }
+        }}
+        onPause={(event) => {
+          const state = usePlayerStore.getState();
+          const shouldSyncPaused = playbackControllerRef.current.handlePauseEvent(
+            event.currentTarget,
+            {
+              playbackMode: state.playbackMode,
+              currentTrackId: state.currentTrack?.id ?? null,
+              isPlaying: state.isPlaying,
+            }
+          );
+          if (shouldSyncPaused) {
+            setIsPlaying(false);
+          }
+        }}
+        onEnded={() => {
+          if (usePlayerStore.getState().playbackMode === "audio") {
+            handleTrackEnded();
+          }
+        }}
+        onError={() => {
+          const state = usePlayerStore.getState();
+          if (state.currentTrack && state.playbackMode === "audio") {
+            const failedTrack = state.currentTrack;
+            const currentSource = playbackControllerRef.current.getLoadedSource();
+            const isStillActiveTrack = () =>
+              playbackControllerRef.current.getLoadedTrackId() === failedTrack.id &&
+              usePlayerStore.getState().currentTrack?.id === failedTrack.id;
+            void resolveAudioErrorFallback(failedTrack, {
+              probeStream: probeTrackStream,
+              activateIframeFallback: (reason) => {
+                if (isStillActiveTrack()) {
+                  activateIframeFallback(reason);
+                }
+              },
+              setPlaybackError: (message) => {
+                if (isStillActiveTrack()) {
+                  setPlaybackError(message);
+                }
+              },
+              isOfflineMode: useAuthStore.getState().isOfflineMode,
+              isOfflineSrc: currentSource === "offline",
+              fallbackToOnlineStream: () => {
+                const audio = audioRef.current;
+                if (!audio || !isStillActiveTrack()) {
+                  return;
+                }
+                playbackControllerRef.current.setLoadedSource("stream");
+                audio.src = getTrackStreamUrl(failedTrack.id);
+                audio.load();
+                if (usePlayerStore.getState().isPlaying) {
+                  playbackControllerRef.current.requestPlay(audio, failedTrack.id, () => {
+                    setIsPlaying(false);
+                  });
+                }
+              },
+            });
+          }
+        }}
+      />
+      <YouTubeIframePlayer />
+    </>
+  );
+}

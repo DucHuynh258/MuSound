@@ -1,0 +1,17 @@
+**/node_modules
+node_modules
+**/.next
+.next
+**/dist
+dist
+**/.local-storage
+.local-storage
+.git
+.scratch
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.env
+**/.env
+.env.*
+**/.env.*

@@ -1,0 +1,813 @@
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  DIRECT_AUDIO_FORMAT_SELECTOR,
+  StreamUnavailableError,
+  YouTubeMusicProvider,
+  isAppleWebKitAudioClient,
+  resolveCookiesFilePath,
+} from "./services/music.js";
+
+describe("YouTubeMusicProvider direct stream LRU cache & lightweight download format detection", () => {
+  const tempDirs: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(tempDirs.map((dir) => fsp.rm(dir, { recursive: true, force: true })));
+    tempDirs.length = 0;
+  });
+
+  it("caches getDirectStreamUrl() in an in-memory LRU cache and respects TTL expiration", async () => {
+    let runnerCalls = 0;
+    const provider = new YouTubeMusicProvider({
+      streamCacheTtlMs: 60,
+      runYtDlp: async (args) => {
+        runnerCalls += 1;
+        const target = args[args.length - 1] ?? "";
+        const id = new URL(target).searchParams.get("v") ?? "unknown";
+        return JSON.stringify({
+          url: `https://cdn.example.test/${id}-${runnerCalls}.webm`,
+          ext: "webm",
+          filesize: 12345,
+          http_headers: { "User-Agent": "MuSoundTest/1.0" },
+        });
+      },
+    });
+
+    const first = await provider.getDirectStreamUrl("abc123");
+    const second = await provider.getDirectStreamUrl("abc123");
+
+    expect(runnerCalls).toBe(1);
+    expect(second).toEqual(first);
+    expect(first.contentType).toBe("audio/webm");
+
+    // Different sourceId misses cache
+    const other = await provider.getDirectStreamUrl("xyz789");
+    expect(runnerCalls).toBe(2);
+    expect(other.url).toContain("xyz789-2.webm");
+
+    // Wait for TTL expiry and verify re-extraction occurs
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    const refreshed = await provider.getDirectStreamUrl("abc123");
+    expect(runnerCalls).toBe(3);
+    expect(refreshed.url).toContain("abc123-3.webm");
+  });
+
+  it("detects actual .webm / .opus output extension and mimeType from yt-dlp after_move:filepath", async () => {
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-music-test-"));
+    tempDirs.push(workDir);
+
+    const provider = new YouTubeMusicProvider({
+      runYtDlp: async (args) => {
+        const outputIdx = args.indexOf("-o");
+        const template = outputIdx >= 0 ? args[outputIdx + 1] : "";
+        expect(template).toContain("%(ext)s");
+        expect(args).toContain("after_move:filepath");
+
+        const targetUrl = args[args.length - 1] ?? "";
+        const id = new URL(targetUrl).searchParams.get("v") ?? "vid";
+        const ext = id.includes("opus") ? "opus" : "webm";
+        const actualPath = template!.replace("%(ext)s", ext);
+        await fsp.mkdir(path.dirname(actualPath), { recursive: true });
+        await fsp.writeFile(actualPath, Buffer.from(`AUDIO-${ext}-${id}`, "utf8"));
+        return `${actualPath}\n`;
+      },
+    });
+
+    const webmTarget = path.join(workDir, "track-webm", "audio");
+    const webmResult = await provider.downloadLightweightAudio("vid-webm", webmTarget);
+    expect(webmResult.mimeType).toBe("audio/webm");
+    expect(webmResult.fileSizeBytes).toBeGreaterThan(0);
+    expect(webmResult.filePath).toBe(path.resolve(`${webmTarget}.webm`));
+
+    const opusTarget = path.join(workDir, "track-opus", "audio");
+    const opusResult = await provider.downloadLightweightAudio("vid-opus", opusTarget);
+    expect(opusResult.mimeType).toBe("audio/ogg");
+    expect(opusResult.fileSizeBytes).toBeGreaterThan(0);
+    expect(opusResult.filePath).toBe(path.resolve(`${opusTarget}.opus`));
+  });
+
+  it("resolves flat playlist metadata in one yt-dlp call, filters unavailable items, and handles truncation", async () => {
+    const capturedArgs: string[][] = [];
+    const provider = new YouTubeMusicProvider({
+      runYtDlp: async (args) => {
+        capturedArgs.push(args);
+        const url = args[args.length - 1] ?? "";
+        if (url.includes("PL_TRUNCATED")) {
+          return JSON.stringify({
+            id: "PL_TRUNCATED",
+            title: "Danh sách dài",
+            description: "Có nhiều hơn giới hạn",
+            playlist_count: 5,
+            entries: [
+              { id: "v1", title: "Bài 1", channel: "Ca sĩ 1", duration: 180 },
+              { id: "v2", title: "[Private video]", channel: "Unknown", duration: null },
+              { id: "v3", title: "Bài 3", uploader: "Ca sĩ 3", duration: 200 },
+              { id: "v4", title: "Bài 4", artist: "Ca sĩ 4", duration: 210 },
+            ],
+          });
+        }
+        return JSON.stringify({
+          id: "PL_OK",
+          title: "Nhạc Tập Trung",
+          description: null,
+          playlist_count: 4,
+          entries: [
+            { id: "a1", title: "Một", channel: "Nghệ sĩ A", duration: 150 },
+            { id: "a2", title: "[Deleted video]" },
+            { id: "a3", title: "[Unavailable video]", availability: "private" },
+            { id: null, title: "Không có ID" },
+            { id: "a4", title: "Hai", artist: "Nghệ sĩ B", duration: 240 },
+          ],
+        });
+      },
+    });
+
+    const ok = await provider.resolvePlaylist("https://music.youtube.com/playlist?list=PL_OK", 10);
+    expect(capturedArgs[0]).toEqual([
+      "--flat-playlist",
+      "--dump-single-json",
+      "--no-warnings",
+      "--skip-download",
+      "--playlist-end",
+      "11",
+      "https://www.youtube.com/playlist?list=PL_OK",
+    ]);
+    expect(ok.playlistId).toBe("PL_OK");
+    expect(ok.title).toBe("Nhạc Tập Trung");
+    expect(ok.description).toBeNull();
+    expect(ok.truncated).toBe(false);
+    expect(ok.entries.map((e) => e.sourceId)).toEqual(["a1", "a4"]);
+
+    const truncated = await provider.resolvePlaylist(
+      "https://www.youtube.com/watch?v=v1&list=PL_TRUNCATED",
+      2
+    );
+    expect(capturedArgs[1]).toContain("--playlist-end");
+    expect(capturedArgs[1]![capturedArgs[1]!.indexOf("--playlist-end") + 1]).toBe("3");
+    expect(truncated.truncated).toBe(true);
+    expect(truncated.title).toBe("Danh sách dài");
+    expect(truncated.description).toBe("Có nhiều hơn giới hạn");
+    expect(truncated.entries.map((e) => e.sourceId)).toEqual(["v1", "v3"]);
+
+    await expect(provider.resolvePlaylist("https://example.com/playlist?list=PL123")).rejects.toBeInstanceOf(
+      StreamUnavailableError
+    );
+    expect(capturedArgs).toHaveLength(2);
+  });
+
+  it("does not mark playlist as truncated when 100 valid tracks are accompanied by 1 unavailable item", async () => {
+    const valid100 = Array.from({ length: 100 }, (_, i) => ({
+      id: `v${i + 1}`,
+      title: `Bài ${i + 1}`,
+      channel: "Ca sĩ Demo",
+      duration: 180,
+    }));
+    const provider = new YouTubeMusicProvider({
+      runYtDlp: async (args) => {
+        const url = args[args.length - 1] ?? "";
+        const isActuallyLonger = url.includes("PL_LONG_200");
+        return JSON.stringify({
+          id: isActuallyLonger ? "PL_LONG_200" : "PL_100_PLUS_1",
+          title: "Playlist 100",
+          description: null,
+          playlist_count: isActuallyLonger ? 200 : 101,
+          entries: [
+            ...valid100,
+            { id: "gone", title: "[Deleted video]", channel: "Unknown", duration: null },
+          ],
+        });
+      },
+    });
+
+    const exact = await provider.resolvePlaylist(
+      "https://www.youtube.com/playlist?list=PL_100_PLUS_1",
+      100
+    );
+    expect(exact.entries).toHaveLength(100);
+    expect(exact.truncated).toBe(false);
+
+    const longer = await provider.resolvePlaylist(
+      "https://www.youtube.com/playlist?list=PL_LONG_200",
+      100
+    );
+    expect(longer.entries).toHaveLength(100);
+    expect(longer.truncated).toBe(true);
+  });
+
+  it("fetches related YouTube Mix/Radio tracks via list=RD<sourceId>, excludes seed, respects limit, and caches with TTL", async () => {
+    const calls: string[][] = [];
+    let shouldFail = false;
+    const provider = new YouTubeMusicProvider({
+      relatedCacheTtlMs: 60,
+      runYtDlp: async (args) => {
+        calls.push(args);
+        if (shouldFail) {
+          throw new Error("yt-dlp radio unavailable");
+        }
+        const entries = [
+          { id: "seed123", title: "Seed Song", channel: "Artist A", duration: 200 },
+          { id: "rel-1", title: "Related 1", channel: "Artist A", duration: 185 },
+          { id: "rel-1", title: "Related 1 Dup", channel: "Artist A", duration: 185 },
+          { id: "rel-2", title: "Related 2", uploader: "Artist B", duration: 210 },
+          { id: "rel-3", title: "Related 3", artist: "Artist C", duration: 240 },
+        ];
+        return entries.map((entry) => JSON.stringify(entry)).join("\n");
+      },
+    });
+
+    const first = await provider.getRelated("seed123", 2);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toContain("--flat-playlist");
+    expect(calls[0]?.[calls[0].length - 1]).toContain("list=RDseed123");
+    expect(first.map((c) => c.sourceId)).toEqual(["rel-1", "rel-2"]);
+
+    // Second call with higher limit hits the LRU cache without re-running yt-dlp
+    const cached = await provider.getRelated("seed123", 5);
+    expect(calls).toHaveLength(1);
+    expect(cached.map((c) => c.sourceId)).toEqual(["rel-1", "rel-2", "rel-3"]);
+
+    // Wait for TTL expiry; failure propagates without caching
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    shouldFail = true;
+    await expect(provider.getRelated("seed123", 2)).rejects.toThrow();
+    expect(calls).toHaveLength(2);
+
+    // Next attempt retries after failure and succeeds
+    shouldFail = false;
+    const refreshed = await provider.getRelated("seed123", 2);
+    expect(calls).toHaveLength(3);
+    expect(refreshed.map((c) => c.sourceId)).toEqual(["rel-1", "rel-2"]);
+  });
+
+  it("retries openStreamProxy up to 3 attempts on fresh uncached upstream 403s and throws after exhausting retries", async () => {
+    let extractCalls = 0;
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("attempt-3")) {
+        return new Response("AUDIO-BYTES", {
+          status: 200,
+          headers: { "content-type": "audio/mp4", "content-length": "11" },
+        });
+      }
+      return new Response("Forbidden", { status: 403 });
+    }) as typeof fetch;
+
+    try {
+      const succeedingProvider = new YouTubeMusicProvider({
+        streamCacheTtlMs: 60_000,
+        runYtDlp: async () => {
+          extractCalls += 1;
+          return JSON.stringify({
+            url: `https://cdn.example.test/attempt-${extractCalls}.m4a`,
+            ext: "m4a",
+          });
+        },
+      });
+
+      const streamResult = await succeedingProvider.openStreamProxy("uncached123");
+      expect(extractCalls).toBe(3);
+      expect(streamResult.contentType).toBe("audio/mp4");
+      streamResult.cleanup?.();
+      streamResult.stream.destroy();
+
+      let failCalls = 0;
+      const failingProvider = new YouTubeMusicProvider({
+        streamCacheTtlMs: 60_000,
+        runYtDlp: async () => {
+          failCalls += 1;
+          return JSON.stringify({
+            url: `https://cdn.example.test/fail-${failCalls}.m4a`,
+            ext: "m4a",
+          });
+        },
+      });
+
+      await expect(failingProvider.openStreamProxy("always403")).rejects.toBeInstanceOf(
+        StreamUnavailableError
+      );
+      expect(failCalls).toBe(3);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("retries openStreamProxy once with a fresh URL when a cached stream URL fails upstream", async () => {
+    let extractCalls = 0;
+    const requestedUrls: string[] = [];
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("stale-1")) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      return new Response("AUDIO-BYTES", {
+        status: 200,
+        headers: { "content-type": "audio/mp4", "content-length": "11" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const provider = new YouTubeMusicProvider({
+        streamCacheTtlMs: 60_000,
+        runYtDlp: async () => {
+          extractCalls += 1;
+          return JSON.stringify({
+            url:
+              extractCalls === 1
+                ? "https://cdn.example.test/stale-1.m4a"
+                : "https://cdn.example.test/fresh-2.m4a",
+            ext: "m4a",
+          });
+        },
+      });
+
+      // Populate cache first so openStreamProxy uses a cached URL.
+      await provider.getDirectStreamUrl("retry123");
+      expect(extractCalls).toBe(1);
+
+      const streamResult = await provider.openStreamProxy("retry123");
+      expect(extractCalls).toBe(2);
+      expect(requestedUrls).toEqual([
+        "https://cdn.example.test/stale-1.m4a",
+        "https://cdn.example.test/fresh-2.m4a",
+      ]);
+      expect(streamResult.contentType).toBe("audio/mp4");
+      streamResult.cleanup?.();
+      streamResult.stream.destroy();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("forwards Range header in openStreamProxy and exposes 206 status, Content-Range, Accept-Ranges, and 416 handling", async () => {
+    const capturedHeaders: Array<HeadersInit | undefined> = [];
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
+      capturedHeaders.push(init?.headers);
+      const range =
+        init?.headers && typeof init.headers === "object" && !Array.isArray(init.headers)
+          ? (init.headers as Record<string, string>).Range
+          : undefined;
+      if (range === "bytes=99999-") {
+        return new Response(null, {
+          status: 416,
+          headers: { "content-range": "bytes */2048" },
+        });
+      }
+      return new Response("RANGE-CHUNK", {
+        status: 206,
+        headers: {
+          "content-type": "audio/mp4",
+          "content-length": "11",
+          "content-range": "bytes 1024-1034/2048",
+          "accept-ranges": "bytes",
+        },
+      });
+    }) as typeof fetch;
+
+    try {
+      const provider = new YouTubeMusicProvider({
+        runYtDlp: async () =>
+          JSON.stringify({
+            url: "https://cdn.example.test/range-test.m4a",
+            ext: "m4a",
+            filesize: 2048,
+          }),
+      });
+
+      const partial = await provider.openStreamProxy("range123", "bytes=1024-1034");
+      expect(partial.statusCode).toBe(206);
+      expect(partial.contentRange).toBe("bytes 1024-1034/2048");
+      expect(partial.acceptRanges).toBe("bytes");
+      expect(partial.contentLength).toBe(11);
+      expect((capturedHeaders[0] as Record<string, string>)?.Range).toBe("bytes=1024-1034");
+      partial.cleanup?.();
+      partial.stream.destroy();
+
+      const unsatisfiable = await provider.openStreamProxy("range123", "bytes=99999-");
+      expect(unsatisfiable.statusCode).toBe(416);
+      expect(unsatisfiable.contentRange).toBe("bytes */2048");
+      unsatisfiable.cleanup?.();
+      unsatisfiable.stream.destroy();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("deduplicates concurrent in-flight getDirectStreamUrl() calls for the same sourceId", async () => {
+    let runnerCalls = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+
+    const provider = new YouTubeMusicProvider({
+      streamCacheTtlMs: 60_000,
+      runYtDlp: async () => {
+        runnerCalls += 1;
+        await gate;
+        return JSON.stringify({
+          url: "https://cdn.example.test/dedup.m4a",
+          ext: "m4a",
+          filesize: 4096,
+        });
+      },
+    });
+
+    const p1 = provider.getDirectStreamUrl("same-id");
+    const p2 = provider.getDirectStreamUrl("same-id");
+    const p3 = provider.getDirectStreamUrl("same-id");
+    release();
+
+    const [r1, r2, r3] = await Promise.all([p1, p2, p3]);
+    expect(runnerCalls).toBe(1);
+    expect(r1).toEqual(r2);
+    expect(r2).toEqual(r3);
+  });
+
+  it("reuses warm directStreamCache URL in downloadLightweightAudio() and falls back to yt-dlp on 403", async () => {
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-reuse-test-"));
+    tempDirs.push(workDir);
+
+    let ytdlpCalls = 0;
+    let fetchCalls = 0;
+    let return403 = false;
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      if (return403) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      return new Response("DIRECT-REUSED-AUDIO", {
+        status: 200,
+        headers: { "content-type": "audio/webm" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const provider = new YouTubeMusicProvider({
+        streamCacheTtlMs: 60_000,
+        runYtDlp: async (args) => {
+          ytdlpCalls += 1;
+          if (args.includes("--dump-single-json")) {
+            return JSON.stringify({
+              url: "https://cdn.example.test/warm.webm",
+              ext: "webm",
+            });
+          }
+          const outputIdx = args.indexOf("-o");
+          const template = outputIdx >= 0 ? args[outputIdx + 1] : "";
+          const actualPath = template!.replace("%(ext)s", "m4a");
+          await fsp.mkdir(path.dirname(actualPath), { recursive: true });
+          await fsp.writeFile(actualPath, Buffer.from("YTDLP-FALLBACK-AUDIO", "utf8"));
+          return `${actualPath}\n`;
+        },
+      });
+
+      // Warm cache
+      await provider.getDirectStreamUrl("warm123");
+      expect(ytdlpCalls).toBe(1);
+
+      // Should download directly via fetch without spawning yt-dlp again
+      const reusedPath = path.join(workDir, "reused", "audio");
+      const reused = await provider.downloadLightweightAudio("warm123", reusedPath);
+      expect(ytdlpCalls).toBe(1);
+      expect(fetchCalls).toBe(1);
+      expect(reused.mimeType).toBe("audio/webm");
+      expect(reused.fileSizeBytes).toBe(Buffer.byteLength("DIRECT-REUSED-AUDIO"));
+      expect(reused.filePath).toBe(path.resolve(`${reusedPath}.webm`));
+      expect(await fsp.readFile(reused.filePath!, "utf8")).toBe("DIRECT-REUSED-AUDIO");
+
+      // Re-warm cache, simulate expired 403 -> must delete cache and fall back to yt-dlp
+      return403 = true;
+      const fallbackPath = path.join(workDir, "fallback", "audio");
+      const fallback = await provider.downloadLightweightAudio("warm123", fallbackPath);
+      expect(ytdlpCalls).toBe(2);
+      expect(fetchCalls).toBe(2);
+      expect(fallback.mimeType).toBe("audio/mp4");
+      expect(await fsp.readFile(fallback.filePath!, "utf8")).toBe("YTDLP-FALLBACK-AUDIO");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("probeStream() uses HEAD, retries once on 403, and falls back to Range bytes=0-0 on 405", async () => {
+    const methods: string[] = [];
+    const ranges: Array<string | undefined> = [];
+    let extractCalls = 0;
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      methods.push(method);
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      ranges.push(headers.Range);
+
+      if (url.includes("stale-head")) {
+        return new Response(null, { status: 403 });
+      }
+      if (url.includes("no-head") && method === "HEAD") {
+        return new Response(null, { status: 405 });
+      }
+      if (url.includes("no-head") && method === "GET") {
+        return new Response("A", {
+          status: 206,
+          headers: {
+            "content-type": "audio/webm",
+            "content-range": "bytes 0-0/9876",
+          },
+        });
+      }
+      return new Response(null, {
+        status: 200,
+        headers: {
+          "content-type": "audio/mp4",
+          "content-length": "54321",
+        },
+      });
+    }) as typeof fetch;
+
+    try {
+      const provider = new YouTubeMusicProvider({
+        streamCacheTtlMs: 60_000,
+        runYtDlp: async () => {
+          extractCalls += 1;
+          return JSON.stringify({
+            url:
+              extractCalls === 1
+                ? "https://cdn.example.test/stale-head.m4a"
+                : extractCalls === 2
+                  ? "https://cdn.example.test/fresh-head.m4a"
+                  : "https://cdn.example.test/no-head.webm",
+            ext: extractCalls === 3 ? "webm" : "m4a",
+          });
+        },
+      });
+
+      const probed = await provider.probeStream("vid-head");
+      expect(extractCalls).toBe(2);
+      expect(methods).toEqual(["HEAD", "HEAD"]);
+      expect(probed).toEqual({ contentType: "audio/mp4", contentLength: 54321 });
+
+      methods.length = 0;
+      ranges.length = 0;
+      const probed405 = await provider.probeStream("vid-405");
+      expect(methods).toEqual(["HEAD", "GET"]);
+      expect(ranges).toEqual([undefined, "bytes=0-0"]);
+      expect(probed405).toEqual({ contentType: "audio/webm", contentLength: 9876 });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("prepends cookies, player_client, and PO Token extractor args only when configured", async () => {
+    const capturedArgs: string[][] = [];
+    const provider = new YouTubeMusicProvider({
+      cookiesFile: "/secrets/cookies.txt",
+      playerClients: "mweb,tv_embedded",
+      potProviderUrl: "http://pot-provider:4416",
+      runYtDlp: async (args) => {
+        capturedArgs.push(args);
+        return JSON.stringify({
+          id: "vid1",
+          title: "Song",
+          channel: "Artist",
+          duration: 180,
+        });
+      },
+    });
+
+    await provider.resolveUrl("https://www.youtube.com/watch?v=vid1");
+    expect(capturedArgs[0]?.slice(0, 6)).toEqual([
+      "--cookies",
+      "/secrets/cookies.txt",
+      "--extractor-args",
+      "youtube:player_client=mweb,tv_embedded",
+      "--extractor-args",
+      "youtubepot-bgutilhttp:base_url=http://pot-provider:4416",
+    ]);
+  });
+
+  it("resolveCookiesFilePath() prefers explicit file, decodes base64 cookies, and returns undefined when unset", async () => {
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-cookies-test-"));
+    tempDirs.push(workDir);
+    const targetFile = path.join(workDir, "cookies.txt");
+    const sampleCookies = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t0\tSAPISID\tabc\n";
+    const encoded = Buffer.from(sampleCookies, "utf8").toString("base64");
+
+    expect(
+      resolveCookiesFilePath(
+        { YTDLP_COOKIES_FILE: "/explicit/cookies.txt", YTDLP_COOKIES_BASE64: encoded },
+        targetFile
+      )
+    ).toBe("/explicit/cookies.txt");
+
+    const decodedPath = resolveCookiesFilePath(
+      { YTDLP_COOKIES_FILE: undefined, YTDLP_COOKIES_BASE64: encoded },
+      targetFile
+    );
+    expect(decodedPath).toBe(targetFile);
+    expect(await fsp.readFile(targetFile, "utf8")).toBe(sampleCookies);
+
+    expect(
+      resolveCookiesFilePath(
+        { YTDLP_COOKIES_FILE: undefined, YTDLP_COOKIES_BASE64: undefined },
+        targetFile
+      )
+    ).toBeUndefined();
+  });
+
+  it("isAppleWebKitAudioClient() detects all iOS browsers and macOS Safari without matching Chrome/Firefox/Android", () => {
+    expect(
+      isAppleWebKitAudioClient(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+      )
+    ).toBe(true);
+    expect(
+      isAppleWebKitAudioClient(
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.0.0 Mobile/15E148 Safari/604.1"
+      )
+    ).toBe(true);
+    expect(
+      isAppleWebKitAudioClient(
+        "Mozilla/5.0 (iPad; CPU OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1"
+      )
+    ).toBe(true);
+    expect(
+      isAppleWebKitAudioClient(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+      )
+    ).toBe(true);
+
+    expect(
+      isAppleWebKitAudioClient(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+      )
+    ).toBe(false);
+    expect(
+      isAppleWebKitAudioClient(
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+      )
+    ).toBe(false);
+    expect(
+      isAppleWebKitAudioClient(
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:133.0) Gecko/20100101 Firefox/133.0"
+      )
+    ).toBe(false);
+    expect(isAppleWebKitAudioClient("node-superagent/8.1.2")).toBe(false);
+    expect(isAppleWebKitAudioClient(undefined)).toBe(false);
+  });
+
+  it("uses tightened DIRECT_AUDIO_FORMAT_SELECTOR excluding DRC and ultra-low bitrates", async () => {
+    const capturedArgs: string[][] = [];
+    const provider = new YouTubeMusicProvider({
+      runYtDlp: async (args) => {
+        capturedArgs.push(args);
+        return JSON.stringify({
+          url: "https://cdn.example.test/hq.m4a",
+          ext: "m4a",
+          format_id: "140",
+          abr: 129.4,
+          acodec: "mp4a.40.2",
+          protocol: "https",
+        });
+      },
+    });
+
+    const info = await provider.getDirectStreamUrl("hq-track");
+    const fmtIdx = capturedArgs[0]!.indexOf("-f");
+    expect(capturedArgs[0]![fmtIdx + 1]).toBe(DIRECT_AUDIO_FORMAT_SELECTOR);
+    expect(DIRECT_AUDIO_FORMAT_SELECTOR).toContain("format_id!*=drc");
+    expect(DIRECT_AUDIO_FORMAT_SELECTOR).toContain("abr>=96");
+    expect(DIRECT_AUDIO_FORMAT_SELECTOR).toContain("protocol=https");
+    expect(info.formatId).toBe("140");
+    expect(info.abr).toBe(129.4);
+    expect(info.acodec).toBe("mp4a.40.2");
+    expect(info.protocol).toBe("https");
+  });
+
+  it("prepares Apple-safe faststart M4A for Safari/iOS, serves exact byte ranges, deduplicates, and reuses for cache download", async () => {
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-ios-stream-test-"));
+    tempDirs.push(workDir);
+
+    const ffmpegCalls: string[][] = [];
+    let ytdlpCalls = 0;
+    let fetchCalls = 0;
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      fetchCalls += 1;
+      const url = String(input);
+      if (url.includes("opus.webm")) {
+        return new Response("OPUS-RAW-BYTES", {
+          status: 200,
+          headers: { "content-type": "audio/webm" },
+        });
+      }
+      return new Response("M4A-RAW-BYTES", {
+        status: 200,
+        headers: { "content-type": "audio/mp4" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const provider = new YouTubeMusicProvider({
+        iosStreamCacheDir: workDir,
+        streamCacheTtlMs: 60_000,
+        runYtDlp: async (args) => {
+          ytdlpCalls += 1;
+          const target = args[args.length - 1] ?? "";
+          if (target.includes("webm-ios")) {
+            return JSON.stringify({
+              url: "https://cdn.example.test/opus.webm",
+              ext: "webm",
+            });
+          }
+          return JSON.stringify({
+            url: "https://cdn.example.test/raw.m4a",
+            ext: "m4a",
+          });
+        },
+        runFfmpeg: async (args) => {
+          ffmpegCalls.push(args);
+          const outPath = args[args.length - 1]!;
+          const tag = args.includes("aac") ? "TRANSCODED-AAC-192K" : "FASTSTART-COPY-M4A";
+          await fsp.writeFile(outPath, Buffer.from(tag, "utf8"));
+        },
+      });
+
+      // Concurrent iOS requests (e.g. Range bytes=0-1 and full request) only download & remux ONCE
+      const [probe, full] = await Promise.all([
+        provider.openStreamProxy("m4a-ios", "bytes=0-1", { preferAppleSafeM4a: true }),
+        provider.openStreamProxy("m4a-ios", undefined, { preferAppleSafeM4a: true }),
+      ]);
+      expect(ytdlpCalls).toBe(1);
+      expect(fetchCalls).toBe(1);
+      expect(ffmpegCalls).toHaveLength(1);
+      expect(ffmpegCalls[0]).toContain("-c:a");
+      expect(ffmpegCalls[0]).toContain("copy");
+      expect(ffmpegCalls[0]).toContain("+faststart");
+
+      const expectedBytes = Buffer.from("FASTSTART-COPY-M4A", "utf8");
+      expect(probe.statusCode).toBe(206);
+      expect(probe.contentType).toBe("audio/mp4");
+      expect(probe.contentRange).toBe(`bytes 0-1/${expectedBytes.length}`);
+      expect(probe.contentLength).toBe(2);
+      const probeChunks: Buffer[] = [];
+      for await (const chunk of probe.stream) {
+        probeChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      expect(Buffer.concat(probeChunks).toString("utf8")).toBe("FA");
+
+      const fullChunks: Buffer[] = [];
+      for await (const chunk of full.stream) {
+        fullChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      expect(Buffer.concat(fullChunks).toString("utf8")).toBe("FASTSTART-COPY-M4A");
+
+      // Invalid range returns 416 without touching upstream
+      const bad = await provider.openStreamProxy("m4a-ios", "bytes=99999-", {
+        preferAppleSafeM4a: true,
+      });
+      expect(bad.statusCode).toBe(416);
+      expect(bad.contentRange).toBe(`bytes */${expectedBytes.length}`);
+      expect(ytdlpCalls).toBe(1);
+      expect(fetchCalls).toBe(1);
+
+      // downloadLightweightAudio reuses prepared M4A with 0 extra downloads
+      const cacheTarget = path.join(workDir, "cached", "audio");
+      const cachedResult = await provider.downloadLightweightAudio("m4a-ios", cacheTarget);
+      expect(ytdlpCalls).toBe(1);
+      expect(fetchCalls).toBe(1);
+      expect(cachedResult.mimeType).toBe("audio/mp4");
+      expect(cachedResult.fileSizeBytes).toBe(expectedBytes.length);
+      expect(await fsp.readFile(cachedResult.filePath!, "utf8")).toBe("FASTSTART-COPY-M4A");
+
+      // WebM/Opus fallback transcodes cleanly to AAC 192k + faststart for iOS Safari
+      const webmStream = await provider.openStreamProxy("webm-ios", undefined, {
+        preferAppleSafeM4a: true,
+      });
+      expect(ffmpegCalls).toHaveLength(2);
+      expect(ffmpegCalls[1]).toContain("aac");
+      expect(ffmpegCalls[1]).toContain("192k");
+      expect(ffmpegCalls[1]).toContain("+faststart");
+      expect(webmStream.contentType).toBe("audio/mp4");
+      const webmChunks: Buffer[] = [];
+      for await (const chunk of webmStream.stream) {
+        webmChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      expect(Buffer.concat(webmChunks).toString("utf8")).toBe("TRANSCODED-AAC-192K");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
