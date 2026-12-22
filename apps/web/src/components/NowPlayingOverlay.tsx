@@ -6,6 +6,8 @@ import {
   Quote,
   SkipBack,
   SkipForward,
+  Volume1,
+  Volume2,
   X,
 } from "lucide-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
@@ -18,14 +20,12 @@ import { ArtworkHalo } from "./ArtworkHalo";
 import { LikeButton } from "./LikeButton";
 import { LyricsContent } from "./LyricsContent";
 import { NowPlayingBackdrop } from "./NowPlayingBackdrop";
-import { OfflineDownloadButton } from "./OfflineDownloadButton";
 import {
-  MuteToggleButton,
   PlayPauseMorphIcon,
   RepeatCycleButton,
   ShuffleToggleButton,
 } from "./PlayerControlPrimitives";
-import { PlaylistPickerButton } from "./PlaylistPickerButton";
+import { PlayerMoreMenu } from "./PlayerMoreMenu";
 import { Portal } from "./Portal";
 import { QueueListContent } from "./QueueListContent";
 import { TrackArtwork } from "./TrackArtwork";
@@ -134,10 +134,10 @@ export function NowPlayingOverlay() {
         className="np-immersive apple-transition-dock fixed inset-0 z-40 hidden flex-col overflow-hidden bg-[#141416] text-white min-[900px]:flex"
         style={dialogPresence.dockStyle}
       >
-        <NowPlayingBackdrop track={currentTrack} active={isNowPlayingOpen} />
+        <NowPlayingBackdrop track={currentTrack} active={dialogPresence.isSettled} />
 
         <div className="relative z-10 flex h-full w-full flex-col">
-          {/* Top bar: clear glass Close (left) & Volume pill (right) */}
+          {/* Top bar: ultra-minimal clear glass Close button */}
           <header className="flex shrink-0 items-center justify-between gap-4 px-6 pb-3 pt-5">
             <button
               ref={closeButtonRef}
@@ -148,23 +148,6 @@ export function NowPlayingOverlay() {
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
-
-            <div className="apple-glass-clear flex items-center gap-2 rounded-full px-3 py-1.5">
-              <MuteToggleButton
-                isMuted={isMuted}
-                volume={volume}
-                onClick={toggleMute}
-                sizeClass="h-8 w-8 min-h-[28px] min-w-[28px]"
-                theme="immersive"
-              />
-              <VolumeSlider
-                value={isMuted ? 0 : volume}
-                onChange={setVolume}
-                theme="immersive"
-                size="compact"
-                className="w-28"
-              />
-            </div>
           </header>
 
           {/* Main 2-column Apple Music stage (compositor-only GPU transforms) */}
@@ -189,22 +172,23 @@ export function NowPlayingOverlay() {
                   transform: panelPresence.isVisible
                     ? "translate3d(var(--np-left-shift), 0, 0)"
                     : "translate3d(0, 0, 0)",
+                  transitionDelay: panelPresence.isVisible ? "0ms" : "50ms",
                 }}
               >
                 <div className="flex justify-center">
                   <div
-                    className={`relative aspect-square w-[min(380px,42dvh,100%)] rounded-3xl shadow-[0_24px_64px_rgba(0,0,0,0.52)] transition-transform duration-300 ease-[var(--ease-apple)] motion-reduce:transition-none ${
-                      isPlaying ? "scale-100" : "scale-[0.92]"
+                    className={`relative aspect-square w-[min(380px,42dvh,100%)] rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.56)] transition-transform duration-500 ease-[cubic-bezier(0.22,1.12,0.36,1)] motion-reduce:transition-none ${
+                      isPlaying ? "scale-100" : "scale-[0.86]"
                     }`}
                   >
-                    <ArtworkHalo track={currentTrack} active={isNowPlayingOpen} />
+                    <ArtworkHalo track={currentTrack} active={dialogPresence.isSettled} />
                     <div className="relative z-10 h-full w-full">
                       <TrackArtwork
                         track={currentTrack}
                         isPlaying={isPlaying}
                         sizeClass="h-full w-full"
                         iconSizeClass="h-20 w-20"
-                        roundedClass="rounded-3xl"
+                        roundedClass="rounded-2xl"
                         quality="high"
                         priority
                       />
@@ -213,34 +197,38 @@ export function NowPlayingOverlay() {
                 </div>
 
                 {/* Metadata + Actions */}
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center justify-between gap-3">
                   <div className="min-w-0 flex-1">
                     <h2 className="truncate text-[22px] font-bold tracking-tight text-white">
                       {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
                     </h2>
-                    <p className="mt-0.5 truncate text-[15px] text-white/80">
+                    <p className="mt-0.5 truncate text-[16px] text-white/65">
                       {currentTrack
                         ? `${currentTrack.artist}${playbackMode === "youtube_iframe" ? " · Dự phòng YouTube" : ""}`
                         : "Chọn một bài hát từ thư viện để bắt đầu"}
                     </p>
                   </div>
 
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     <LikeButton
                       track={currentTrack}
                       variant="desktop-bar"
                       theme="immersive"
                     />
-                    {currentTrack ? (
-                      <OfflineDownloadButton track={currentTrack} theme="immersive" />
-                    ) : null}
-                    {currentTrack && !currentIsLocal ? (
-                      <PlaylistPickerButton
-                        trackId={currentTrack.id}
-                        trackTitle={currentTrack.title}
-                        theme="immersive"
-                      />
-                    ) : null}
+                    <PlayerMoreMenu
+                      track={currentTrack}
+                      align="up"
+                      onOpenQueue={() => {
+                        if (activePanel !== "queue") {
+                          togglePanel("queue");
+                        }
+                      }}
+                      onOpenLyrics={() => {
+                        if (!currentIsLocal && activePanel !== "lyrics") {
+                          togglePanel("lyrics");
+                        }
+                      }}
+                    />
                   </div>
                 </div>
 
@@ -268,8 +256,8 @@ export function NowPlayingOverlay() {
                   barCount={64}
                 />
 
-                {/* Spacious transport controls */}
-                <div className="flex items-center justify-center gap-5">
+                {/* Spacious pure-white Apple Music transport controls */}
+                <div className="flex items-center justify-center gap-6">
                   <ShuffleToggleButton
                     isShuffled={isShuffled}
                     onClick={toggleShuffle}
@@ -282,9 +270,9 @@ export function NowPlayingOverlay() {
                     onClick={prevTrack}
                     disabled={!hasQueueControls}
                     aria-label="Bài trước"
-                    className="apple-press flex h-11 w-11 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="apple-press flex h-12 w-12 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <SkipBack className="h-6 w-6 fill-current" aria-hidden="true" />
+                    <SkipBack className="h-7 w-7 fill-current" aria-hidden="true" />
                   </button>
 
                   <button
@@ -292,9 +280,9 @@ export function NowPlayingOverlay() {
                     onClick={togglePlayPause}
                     disabled={!currentTrack}
                     aria-label={isPlaying ? "Tạm dừng" : "Phát nhạc"}
-                    className="apple-play-btn flex h-16 w-16 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded-full bg-[var(--accent-fill)] text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="apple-play-glyph flex h-16 w-16 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded-full text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <PlayPauseMorphIcon isPlaying={isPlaying} iconClassName="h-7 w-7" />
+                    <PlayPauseMorphIcon isPlaying={isPlaying} iconClassName="h-9 w-9" />
                   </button>
 
                   <button
@@ -302,9 +290,9 @@ export function NowPlayingOverlay() {
                     onClick={() => nextTrack()}
                     disabled={!hasQueueControls}
                     aria-label="Bài tiếp theo"
-                    className="apple-press flex h-11 w-11 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="apple-press flex h-12 w-12 min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <SkipForward className="h-6 w-6 fill-current" aria-hidden="true" />
+                    <SkipForward className="h-7 w-7 fill-current" aria-hidden="true" />
                   </button>
 
                   <RepeatCycleButton
@@ -313,6 +301,40 @@ export function NowPlayingOverlay() {
                     sizeClass="h-10 w-10 min-h-[28px] min-w-[28px]"
                     theme="immersive"
                   />
+                </div>
+
+                {/* Persistent Apple Music volume bar */}
+                <div className="flex items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    aria-label={isMuted ? "Bật tiếng" : "Tắt tiếng"}
+                    className="apple-press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-white/65 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+                  >
+                    <Volume1 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+
+                  <VolumeSlider
+                    value={isMuted ? 0 : volume}
+                    onChange={setVolume}
+                    theme="immersive"
+                    size="compact"
+                    className="min-w-0 flex-1"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isMuted) {
+                        toggleMute();
+                      }
+                      setVolume(1);
+                    }}
+                    aria-label="Âm lượng tối đa"
+                    className="apple-press flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-white/65 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+                  >
+                    <Volume2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
 
@@ -330,6 +352,12 @@ export function NowPlayingOverlay() {
                     transform: panelPresence.isVisible
                       ? "translate3d(var(--np-panel-x), 0, 0) scale(1)"
                       : "translate3d(calc(var(--np-panel-x) + 28px), 0, 0) scale(0.96)",
+                    ...(panelPresence.isVisible
+                      ? {}
+                      : {
+                          transitionDuration: "140ms",
+                          transitionDelay: "0ms",
+                        }),
                   }}
                 >
                   <section

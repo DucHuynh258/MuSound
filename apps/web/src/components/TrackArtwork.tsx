@@ -19,6 +19,21 @@ interface TrackArtworkProps {
   priority?: boolean;
 }
 
+const MAX_CACHED_ARTWORK_KEYS = 200;
+const resolvedCandidateIndexCache = new Map<string, number>();
+
+function setCachedCandidateIndex(key: string, index: number) {
+  if (resolvedCandidateIndexCache.has(key)) {
+    resolvedCandidateIndexCache.delete(key);
+  } else if (resolvedCandidateIndexCache.size >= MAX_CACHED_ARTWORK_KEYS) {
+    const oldestKey = resolvedCandidateIndexCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      resolvedCandidateIndexCache.delete(oldestKey);
+    }
+  }
+  resolvedCandidateIndexCache.set(key, index);
+}
+
 export function TrackArtwork({
   track,
   isPlaying = false,
@@ -35,20 +50,28 @@ export function TrackArtwork({
   );
 
   const sourceKey = `${thumbnailUrl ?? ""}|${quality}`;
-  const [attempt, setAttempt] = useState<{ key: string; index: number }>({
+  const [attempt, setAttempt] = useState<{ key: string; index: number }>(() => ({
     key: sourceKey,
-    index: 0,
-  });
+    index: resolvedCandidateIndexCache.get(sourceKey) ?? 0,
+  }));
 
-  const activeIndex = attempt.key === sourceKey ? attempt.index : 0;
+  const activeIndex =
+    attempt.key === sourceKey
+      ? attempt.index
+      : (resolvedCandidateIndexCache.get(sourceKey) ?? 0);
   const activeSrc = candidates[activeIndex] ?? null;
 
   const advanceCandidate = () => {
     setAttempt((prev) => {
-      const currentIndex = prev.key === sourceKey ? prev.index : 0;
+      const currentIndex =
+        prev.key === sourceKey
+          ? prev.index
+          : (resolvedCandidateIndexCache.get(sourceKey) ?? 0);
+      const nextIndex = currentIndex + 1;
+      setCachedCandidateIndex(sourceKey, nextIndex);
       return {
         key: sourceKey,
-        index: currentIndex + 1,
+        index: nextIndex,
       };
     });
   };

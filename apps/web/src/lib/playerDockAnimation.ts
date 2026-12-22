@@ -1,6 +1,6 @@
-export const PLAYER_DOCK_ENTER_MS = 380;
-export const PLAYER_DOCK_EXIT_MS = 360;
-export const PLAYER_DOCK_PULSE_DELAY_MS = 270;
+export const PLAYER_DOCK_ENTER_MS = 400;
+export const PLAYER_DOCK_EXIT_MS = 300;
+export const PLAYER_DOCK_PULSE_DELAY_MS = 230;
 
 export type PlayerDockTarget = "desktop" | "mobile";
 
@@ -17,6 +17,8 @@ export interface ViewportLike {
 }
 
 export interface PlayerDockMetrics {
+  originX: number;
+  originY: number;
   translateX: number;
   translateY: number;
   scale: number;
@@ -89,6 +91,8 @@ export function computePlayerDockMetrics(
   const borderRadius = Math.min(safeRadius / scale, maxUnscaledRadius);
 
   return {
+    originX: roundTo(targetCenterX, 2),
+    originY: roundTo(targetCenterY, 2),
     translateX: roundTo(translateX, 2),
     translateY: roundTo(translateY, 2),
     scale: roundTo(scale, 4),
@@ -104,21 +108,24 @@ export function buildPlayerDockCssVars(
 ): Record<string, string> {
   if (metrics) {
     return {
-      "--np-dock-transform": `translate3d(${metrics.translateX}px, ${metrics.translateY}px, 0) scale(${metrics.scale})`,
-      "--np-dock-clip": `inset(${metrics.insetY}px ${metrics.insetX}px ${metrics.insetY}px ${metrics.insetX}px round ${metrics.borderRadius}px)`,
+      "--np-dock-origin": `${metrics.originX}px ${metrics.originY}px`,
+      "--np-dock-transform":
+        fallback === "mobile"
+          ? "translate3d(0px, 0px, 0) scale(0.2)"
+          : "translate3d(0px, 0px, 0) scale(0.16)",
     };
   }
 
   if (fallback === "mobile") {
     return {
-      "--np-dock-transform": "translate3d(0px, 100%, 0) scale(1)",
-      "--np-dock-clip": "inset(0px 0px 0px 0px round 0px)",
+      "--np-dock-origin": "16% 88%",
+      "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.22)",
     };
   }
 
   return {
-    "--np-dock-transform": "translate3d(0px, 24px, 0) scale(0.975)",
-    "--np-dock-clip": "inset(0px 0px 0px 0px round 0px)",
+    "--np-dock-origin": "20% 92%",
+    "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.2)",
   };
 }
 

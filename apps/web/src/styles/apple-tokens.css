@@ -26,16 +26,17 @@
   --glass-clear-shadow: 0 8px 32px rgba(0, 0, 0, 0.36);
 
   --ease-apple: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-apple-exit: cubic-bezier(0.32, 0, 0.67, 0);
   --ease-apple-spring: cubic-bezier(0.22, 1.25, 0.36, 1);
   --duration-fast: 160ms;
   --duration-normal: 260ms;
   --duration-sheet: 340ms;
   --duration-overlay-enter: 260ms;
   --duration-overlay-exit: 180ms;
-  --duration-sheet-enter: 340ms;
-  --duration-sheet-exit: 240ms;
-  --duration-dock-enter: 380ms;
-  --duration-dock-exit: 360ms;
+  --duration-sheet-enter: 300ms;
+  --duration-sheet-exit: 210ms;
+  --duration-dock-enter: 400ms;
+  --duration-dock-exit: 300ms;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -154,6 +155,35 @@
   transition: transform 100ms var(--ease-apple);
 }
 
+/* Apple Music pure-white Play/Pause glyph transport control */
+.apple-play-glyph {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  will-change: transform;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1.08, 0.36, 1),
+    background-color var(--duration-fast) var(--ease-apple),
+    opacity var(--duration-fast) var(--ease-apple);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .apple-play-glyph:hover:not(:disabled) {
+    transform: scale(1.06);
+    background-color: rgba(255, 255, 255, 0.12);
+    transition:
+      transform 180ms cubic-bezier(0.25, 1, 0.5, 1),
+      background-color var(--duration-fast) var(--ease-apple);
+  }
+}
+
+.apple-play-glyph:active:not(:disabled) {
+  transform: scale(0.86);
+  background-color: rgba(255, 255, 255, 0.15);
+  transition:
+    transform 90ms var(--ease-apple),
+    background-color 90ms var(--ease-apple);
+}
+
 .apple-press-subtle {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
@@ -225,6 +255,7 @@
 
 .apple-transition-overlay[data-state="closed"] {
   transition-duration: var(--duration-overlay-exit);
+  transition-timing-function: var(--ease-apple-exit);
 }
 
 .apple-transition-sheet {
@@ -236,28 +267,46 @@
 
 .apple-transition-sheet[data-state="closed"] {
   transition-duration: var(--duration-sheet-exit);
+  transition-timing-function: var(--ease-apple-exit);
 }
 
 .apple-transition-dock {
-  transform-origin: center center;
+  transform-origin: var(--np-dock-origin, center bottom);
   transform: translate3d(0px, 0px, 0) scale(1);
-  clip-path: inset(0px 0px 0px 0px round 0px);
   opacity: 1;
-  transition-property: transform, clip-path, opacity;
-  transition-duration: var(--duration-dock-enter), var(--duration-dock-enter), 160ms;
-  transition-delay: 0ms, 0ms, 0ms;
-  transition-timing-function: var(--ease-apple), var(--ease-apple), ease-out;
-  will-change: transform, clip-path, opacity;
+  contain: layout paint style;
+  transition-property: transform, opacity;
+  transition-duration: var(--duration-dock-enter), 140ms;
+  transition-delay: 0ms, 0ms;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), ease-out;
+  will-change: transform, opacity;
 }
 
 .apple-transition-dock[data-state="closed"] {
-  transform: var(--np-dock-transform, translate3d(0px, 24px, 0) scale(0.975));
-  clip-path: var(--np-dock-clip, inset(0px 0px 0px 0px round 0px));
+  transform: var(--np-dock-transform, translate3d(0px, 0px, 0) scale(0.2));
   opacity: 0;
   pointer-events: none;
-  transition-duration: var(--duration-dock-exit), var(--duration-dock-exit), 130ms;
-  transition-delay: 0ms, 0ms, 220ms;
-  transition-timing-function: var(--ease-apple), var(--ease-apple), ease-in;
+  transition-duration: var(--duration-dock-exit), 110ms;
+  transition-delay: 0ms, 175ms;
+  transition-timing-function: var(--ease-apple), ease-in;
+}
+
+.apple-menu-zoom {
+  transform: scale(1);
+  opacity: 1;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1.08, 0.36, 1),
+    opacity 160ms ease-out;
+  will-change: transform, opacity;
+}
+
+.apple-menu-zoom[data-state="closed"] {
+  transform: scale(0.35);
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 170ms var(--ease-apple-exit),
+    opacity 130ms ease-in;
 }
 
 .apple-transition-fade {
@@ -268,6 +317,7 @@
 
 .apple-transition-fade[data-state="closed"] {
   transition-duration: var(--duration-overlay-exit);
+  transition-timing-function: var(--ease-apple-exit);
 }
 
 @keyframes apple-panel-swap {

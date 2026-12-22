@@ -5,7 +5,7 @@ import {
 } from "./playerDockAnimation";
 
 describe("computePlayerDockMetrics", () => {
-  it("computes exact uniform dock metrics for desktop widescreen to bottom-left artwork", () => {
+  it("computes exact uniform dock metrics including origin for desktop widescreen", () => {
     const metrics = computePlayerDockMetrics(
       { left: 312, top: 826, width: 40, height: 40 },
       { width: 1440, height: 900 },
@@ -13,6 +13,8 @@ describe("computePlayerDockMetrics", () => {
     );
 
     expect(metrics).not.toBeNull();
+    expect(metrics?.originX).toBe(332);
+    expect(metrics?.originY).toBe(846);
     expect(metrics?.translateX).toBe(-388);
     expect(metrics?.translateY).toBe(396);
     expect(metrics?.scale).toBeCloseTo(40 / 900, 4);
@@ -27,7 +29,7 @@ describe("computePlayerDockMetrics", () => {
     }
   });
 
-  it("computes exact uniform dock metrics for mobile portrait to mini-player artwork", () => {
+  it("computes exact uniform dock metrics including origin for mobile portrait", () => {
     const metrics = computePlayerDockMetrics(
       { left: 24, top: 724, width: 40, height: 40 },
       { width: 390, height: 844 },
@@ -35,6 +37,8 @@ describe("computePlayerDockMetrics", () => {
     );
 
     expect(metrics).not.toBeNull();
+    expect(metrics?.originX).toBe(44);
+    expect(metrics?.originY).toBe(744);
     expect(metrics?.insetX).toBe(0);
     expect(metrics?.insetY).toBe(227);
     expect(metrics?.scale).toBeCloseTo(40 / 390, 4);
@@ -93,9 +97,11 @@ describe("computePlayerDockMetrics", () => {
 });
 
 describe("buildPlayerDockCssVars", () => {
-  it("formats transform and clip-path custom properties when metrics are provided", () => {
+  it("anchors desktop zoom origin to dock artwork center without clip-path", () => {
     const vars = buildPlayerDockCssVars(
       {
+        originX: 332,
+        originY: 846,
         translateX: -388,
         translateY: 396,
         scale: 0.0444,
@@ -107,19 +113,42 @@ describe("buildPlayerDockCssVars", () => {
     );
 
     expect(vars).toEqual({
-      "--np-dock-transform": "translate3d(-388px, 396px, 0) scale(0.0444)",
-      "--np-dock-clip": "inset(0px 270px 0px 270px round 180px)",
+      "--np-dock-origin": "332px 846px",
+      "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.16)",
     });
+    expect(vars).not.toHaveProperty("--np-dock-clip");
+  });
+
+  it("anchors mobile zoom origin to mini-player artwork center without clip-path", () => {
+    const vars = buildPlayerDockCssVars(
+      {
+        originX: 44,
+        originY: 744,
+        translateX: -151,
+        translateY: 322,
+        scale: 0.1026,
+        insetX: 0,
+        insetY: 227,
+        borderRadius: 78,
+      },
+      "mobile"
+    );
+
+    expect(vars).toEqual({
+      "--np-dock-origin": "44px 744px",
+      "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.2)",
+    });
+    expect(vars).not.toHaveProperty("--np-dock-clip");
   });
 
   it("returns desktop and mobile fallbacks when metrics are null", () => {
     expect(buildPlayerDockCssVars(null, "desktop")).toEqual({
-      "--np-dock-transform": "translate3d(0px, 24px, 0) scale(0.975)",
-      "--np-dock-clip": "inset(0px 0px 0px 0px round 0px)",
+      "--np-dock-origin": "20% 92%",
+      "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.2)",
     });
     expect(buildPlayerDockCssVars(null, "mobile")).toEqual({
-      "--np-dock-transform": "translate3d(0px, 100%, 0) scale(1)",
-      "--np-dock-clip": "inset(0px 0px 0px 0px round 0px)",
+      "--np-dock-origin": "16% 88%",
+      "--np-dock-transform": "translate3d(0px, 0px, 0) scale(0.22)",
     });
   });
 });

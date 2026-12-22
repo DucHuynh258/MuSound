@@ -17,6 +17,9 @@ interface PlaylistPickerButtonProps {
   resolveTrack?: () => Promise<Track>;
   disabled?: boolean;
   theme?: "adaptive" | "immersive";
+  controlledOpen?: boolean;
+  onControlledOpenChange?: (open: boolean) => void;
+  hideTrigger?: boolean;
 }
 
 export function PlaylistPickerButton({
@@ -25,13 +28,29 @@ export function PlaylistPickerButton({
   resolveTrack,
   disabled = false,
   theme = "adaptive",
+  controlledOpen,
+  onControlledOpenChange,
+  hideTrigger = false,
 }: PlaylistPickerButtonProps) {
   const playlists = usePlaylistsStore((state) => state.playlists);
   const loaded = usePlaylistsStore((state) => state.loaded);
   const loadPlaylists = usePlaylistsStore((state) => state.loadPlaylists);
   const addTrackToPlaylist = usePlaylistsStore((state) => state.addTrackToPlaylist);
 
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const isControlled = controlledOpen !== undefined;
+  const open = isControlled ? controlledOpen : internalOpen;
+  const setOpen = useCallback(
+    (next: boolean) => {
+      if (isControlled) {
+        onControlledOpenChange?.(next);
+      } else {
+        setInternalOpen(next);
+      }
+    },
+    [isControlled, onControlledOpenChange]
+  );
+
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [addingPlaylistId, setAddingPlaylistId] = useState<string | null>(null);
   const [addedPlaylistId, setAddedPlaylistId] = useState<string | null>(null);
@@ -41,7 +60,15 @@ export function PlaylistPickerButton({
 
   const handleClose = useCallback(() => {
     setOpen(false);
-  }, []);
+  }, [setOpen]);
+
+  useEffect(() => {
+    if (open) {
+      setError(null);
+      setAddedPlaylistId(null);
+      setShowCreateForm(false);
+    }
+  }, [open]);
 
   useEffect(() => {
     if (open && !loaded) {
@@ -85,26 +112,28 @@ export function PlaylistPickerButton({
 
   return (
     <>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={(event) => {
-          event.stopPropagation();
-          setError(null);
-          setAddedPlaylistId(null);
-          setShowCreateForm(false);
-          setOpen(true);
-        }}
-        title="Thêm vào playlist"
-        aria-label={`Thêm ${trackTitle} vào playlist`}
-        className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-50 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
-          theme === "immersive"
-            ? "text-white/85 hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
-            : "text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
-        }`}
-      >
-        <FolderPlus className="h-4 w-4" aria-hidden="true" />
-      </button>
+      {!hideTrigger ? (
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={(event) => {
+            event.stopPropagation();
+            setError(null);
+            setAddedPlaylistId(null);
+            setShowCreateForm(false);
+            setOpen(true);
+          }}
+          title="Thêm vào playlist"
+          aria-label={`Thêm ${trackTitle} vào playlist`}
+          className={`apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-lg disabled:cursor-not-allowed disabled:opacity-50 min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
+            theme === "immersive"
+              ? "text-white/85 hover:bg-white/15 hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+              : "text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)]"
+          }`}
+        >
+          <FolderPlus className="h-4 w-4" aria-hidden="true" />
+        </button>
+      ) : null}
 
       {dialogPresence.shouldRender ? (
         <Portal>

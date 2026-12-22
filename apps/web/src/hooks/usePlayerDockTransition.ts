@@ -9,6 +9,7 @@ import {
   useState,
 } from "react";
 import {
+  PLAYER_DOCK_ENTER_MS,
   PLAYER_DOCK_EXIT_MS,
   PLAYER_DOCK_PULSE_DELAY_MS,
   type PlayerDockMetrics,
@@ -25,6 +26,7 @@ const useIsomorphicLayoutEffect =
 interface PlayerDockTransitionState {
   shouldRender: boolean;
   isVisible: boolean;
+  isSettled: boolean;
   dockStyle: CSSProperties;
 }
 
@@ -34,6 +36,7 @@ export function usePlayerDockTransition(
 ): PlayerDockTransitionState {
   const presence = useAnimatedPresence(open, { durationMs: PLAYER_DOCK_EXIT_MS });
   const [metrics, setMetrics] = useState<PlayerDockMetrics | null>(null);
+  const [isSettled, setIsSettled] = useState(false);
   const prevOpenRef = useRef(open);
   const pulseTimerRef = useRef<number | null>(null);
 
@@ -46,7 +49,7 @@ export function usePlayerDockTransition(
     if (open) {
       setMetrics(measurePlayerDockTarget(target));
     } else if (prevOpenRef.current) {
-      setMetrics(measurePlayerDockTarget(target));
+      setMetrics((prev) => prev ?? measurePlayerDockTarget(target));
       if (!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
         pulseTimerRef.current = window.setTimeout(() => {
           pulseTimerRef.current = null;
@@ -65,6 +68,26 @@ export function usePlayerDockTransition(
     };
   }, [open, target]);
 
+  useEffect(() => {
+    if (!open || !presence.isVisible) {
+      setIsSettled(false);
+      return;
+    }
+
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) {
+      setIsSettled(true);
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      setIsSettled(true);
+    }, PLAYER_DOCK_ENTER_MS);
+
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [open, presence.isVisible]);
+
   const dockStyle = useMemo(
     () => buildPlayerDockCssVars(metrics, target) as CSSProperties,
     [metrics, target]
@@ -73,6 +96,7 @@ export function usePlayerDockTransition(
   return {
     shouldRender: presence.shouldRender,
     isVisible: presence.isVisible,
+    isSettled,
     dockStyle,
   };
 }

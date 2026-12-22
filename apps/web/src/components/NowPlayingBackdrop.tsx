@@ -62,7 +62,7 @@ function BackdropArtworkScene({
 
       {/* Liquid Flow Orbs (feathered radial mask avoids hard circle seams; scale-[1.7] crops out video letterbox bars) */}
       <div
-        className={`np-liquid-orb-a${pausedClass} np-backdrop-layer absolute -left-[16%] -top-[18%] h-[76vmax] w-[76vmax]`}
+        className={`np-liquid-orb-a${pausedClass} np-backdrop-layer absolute -left-[16%] -top-[18%] h-[76vmax] w-[76vmax] transform-gpu`}
         style={ORB_FEATHER_MASK}
       >
         {artworkUrl ? (
@@ -71,7 +71,7 @@ function BackdropArtworkScene({
             alt=""
             aria-hidden="true"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
-            className="h-full w-full scale-[1.7] object-cover object-[30%_35%] blur-3xl saturate-[1.85]"
+            className="h-full w-full scale-[1.7] object-cover object-[30%_35%] blur-2xl saturate-[1.85] transform-gpu"
           />
         ) : (
           <div
@@ -84,7 +84,7 @@ function BackdropArtworkScene({
       </div>
 
       <div
-        className={`np-liquid-orb-b${pausedClass} np-backdrop-layer absolute -bottom-[20%] -right-[16%] h-[78vmax] w-[78vmax]`}
+        className={`np-liquid-orb-b${pausedClass} np-backdrop-layer absolute -bottom-[20%] -right-[16%] h-[78vmax] w-[78vmax] transform-gpu`}
         style={ORB_FEATHER_MASK}
       >
         {artworkUrl ? (
@@ -93,7 +93,7 @@ function BackdropArtworkScene({
             alt=""
             aria-hidden="true"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
-            className="h-full w-full scale-[1.7] object-cover object-[70%_65%] blur-3xl saturate-[1.85]"
+            className="h-full w-full scale-[1.7] object-cover object-[70%_65%] blur-2xl saturate-[1.85] transform-gpu"
           />
         ) : (
           <div
