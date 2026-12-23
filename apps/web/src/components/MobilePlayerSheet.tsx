@@ -24,6 +24,7 @@ import {
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useDialogA11y, useIsDesktopViewport } from "../hooks/useDialogA11y";
 import { usePlayerDockTransition } from "../hooks/usePlayerDockTransition";
+import { useSheetSwipeDismiss } from "../hooks/useSheetSwipeDismiss";
 import { isLocalTrack } from "../lib/localLibrary";
 import {
   type ArtworkMorphMetrics,
@@ -172,6 +173,13 @@ export function MobilePlayerSheet() {
     initialFocusRef: closeButtonRef,
   });
 
+  useSheetSwipeDismiss({
+    sheetRef: dialogRef,
+    enabled: isDesktopViewport === false && sheetPresence.shouldRender,
+    isVisible: sheetPresence.isVisible,
+    onDismiss: closePlayerSheet,
+  });
+
   if (!sheetPresence.shouldRender) {
     return null;
   }
@@ -208,7 +216,7 @@ export function MobilePlayerSheet() {
       aria-label="Trình phát toàn màn hình"
       aria-hidden={!sheetPresence.isVisible || undefined}
       data-state={sheetPresence.isVisible ? "open" : "closed"}
-      className="np-immersive apple-transition-dock fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#141416] text-white min-[900px]:hidden"
+      className="np-immersive apple-transition-dock fixed inset-0 z-40 flex flex-col overflow-hidden overscroll-y-contain bg-[#141416] text-white min-[900px]:hidden"
       style={
         {
           ...sheetPresence.dockStyle,
@@ -232,11 +240,11 @@ export function MobilePlayerSheet() {
             onClick={closePlayerSheet}
             aria-label="Thu nhỏ trình phát"
             title="Thu nhỏ trình phát"
-            className="apple-press-subtle flex min-h-[28px] cursor-pointer items-center justify-center rounded-full px-8 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
+            className="apple-press-subtle flex min-h-[32px] cursor-grab items-center justify-center rounded-full px-10 active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
           >
             <span
               aria-hidden="true"
-              className="h-1 w-9 rounded-full bg-white/30"
+              className="h-1 w-10 rounded-full bg-white/35"
             />
           </button>
         </div>
