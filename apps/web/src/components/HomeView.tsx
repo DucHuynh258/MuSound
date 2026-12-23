@@ -5,15 +5,16 @@ import {
   ChevronLeft,
   ChevronRight,
   Disc3,
-  EyeOff,
   Heart,
   Loader2,
   MoreHorizontal,
   Pause,
   Play,
   Search,
+  ThumbsDown,
 } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLongPress } from "../hooks/useLongPress";
 import { recordTrackFeedback } from "../lib/api";
 import { getHomeGreeting } from "../lib/homeGreeting";
 import {
@@ -239,7 +240,7 @@ function HorizontalShelf({
 
       <div
         ref={scrollerRef}
-        className="flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain pb-2 pt-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain pb-2 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {children}
       </div>
@@ -275,6 +276,10 @@ function ShelfCard({
   onNotInterested,
 }: ShelfCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const longPressHandlers = useLongPress({
+    enabled: Boolean(onNotInterested),
+    onLongPress: () => setMenuOpen(true),
+  });
 
   useEffect(() => {
     if (!menuOpen) {
@@ -285,17 +290,17 @@ function ShelfCard({
         setMenuOpen(false);
       }
     };
-    const handlePointerDown = (event: MouseEvent) => {
+    const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (!target?.closest("[data-shelf-card-menu]")) {
         setMenuOpen(false);
       }
     };
     document.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("pointerdown", handlePointerDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
     };
   }, [menuOpen]);
   const playBadgeClass = `apple-press absolute bottom-2 right-2 z-10 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white shadow-md min-[900px]:h-10 min-[900px]:w-10 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
@@ -313,7 +318,10 @@ function ShelfCard({
   );
 
   return (
-    <article className="apple-card-interactive group relative flex w-[156px] shrink-0 snap-start flex-col rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-3 sm:w-[172px] min-[900px]:w-[184px]">
+    <article
+      {...longPressHandlers}
+      className="apple-card-interactive group relative flex w-[156px] shrink-0 snap-start flex-col rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-3 sm:w-[172px] min-[900px]:w-[184px]"
+    >
       {onNotInterested ? (
         <div className="absolute right-5 top-5 z-20" data-shelf-card-menu>
           <button
@@ -345,8 +353,8 @@ function ShelfCard({
                 }}
                 className="flex min-h-[44px] w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[34px]"
               >
-                <EyeOff className="h-4 w-4 shrink-0 text-[var(--label-2)]" aria-hidden="true" />
-                <span>Không quan tâm</span>
+                <ThumbsDown className="h-4 w-4 shrink-0 text-[var(--label-2)]" aria-hidden="true" />
+                <span>Đề xuất ít hơn</span>
               </button>
             </div>
           ) : null}
@@ -426,7 +434,7 @@ function HomeSkeleton() {
 
       <div className="space-y-3">
         <div className="h-6 w-40 rounded-lg bg-[var(--fill-subtle)] animate-pulse motion-reduce:animate-none" />
-        <div className="flex gap-4 overflow-hidden pb-2 pt-0.5">
+        <div className="flex gap-4 overflow-hidden pb-2 pt-1">
           {SKELETON_CARD_KEYS.map((key) => (
             <div
               key={key}

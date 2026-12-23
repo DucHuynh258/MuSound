@@ -3,13 +3,18 @@ import { and, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import type { db as dbClient } from "../db/index.js";
 import { type TrackRow, likes, playHistory, tracks } from "../db/schema.js";
 import { upsertYouTubeTracks } from "../lib/tracks.js";
-import { getSuppressedTrackIds } from "./feedback.js";
+import {
+  type UserTasteSignals,
+  getUserTasteSignals,
+  normalizeArtistKey,
+} from "./feedback.js";
 import type { MusicProvider } from "./music.js";
 
 export const MAX_RECOMMENDATION_SEEDS = 3;
 export const MAX_RECOMMENDATION_DURATION_SEC = 720;
 export const DEFAULT_RECOMMENDATION_LIMIT = 8;
 export const MAX_RECOMMENDATION_LIMIT = 25;
+export const MAX_TRACKS_PER_ARTIST_IN_BATCH = 2;
 
 const JUNK_TITLE_PATTERN =
   /(?:^|[^\p{L}\p{N}])(1\s*hour|1\s*giờ|full\s*album|playlist|nonstop|non-stop|tuyển\s*tập|liên\s*khúc|compilation|top\s*\d+|mix)(?:$|[^\p{L}\p{N}])/iu;
@@ -84,6 +89,135 @@ export function interleaveBySeed<T>(lists: readonly (readonly T[])[]): T[] {
     }
   }
   return result;
+}
+
+export interface RankedSeedCandidate {
+  candidate: SearchCandidate;
+  reasonSeedId: string;
+  seedIndex: number;
+  rankInSeed: number;
+}
+
+function applyArtistDiversityCap<T>(
+  items: readonly T[],
+  getArtist: (item: T) => string,
+  maxPerArtist: number
+): T[] {
+  if (maxPerArtist <= 0) {
+    return [...items];
+  }
+  const artistCounts = new Map<string, number>();
+  const primary: T[] = [];
+  const overflow: T[] = [];
+
+  for (const item of items) {
+    const artistKey = normalizeArtistKey(getArtist(item));
+    if (!artistKey) {
+      primary.push(item);
+      continue;
+    }
+    const count = artistCounts.get(artistKey) ?? 0;
+    if (count < maxPerArtist) {
+      artistCounts.set(artistKey, count + 1);
+      primary.push(item);
+    } else {
+      overflow.push(item);
+    }
+  }
+
+  return [...primary, ...overflow];
+}
+
+export function rankRecommendationCandidates(
+  perSeedCandidates: readonly (readonly { candidate: SearchCandidate; reasonSeedId: string }[])[],
+  signals: Pick<
+    UserTasteSignals,
+    "artistFeedbackScore" | "likedArtistCounts" | "recentArtistCounts"
+  >,
+  maxPerArtist = MAX_TRACKS_PER_ARTIST_IN_BATCH
+): Array<{ candidate: SearchCandidate; reasonSeedId: string; score: number }> {
+  interface AggregateEntry extends RankedSeedCandidate {
+    seedIndices: Set<number>;
+    positionScore: number;
+    score: number;
+  }
+
+  const bySourceId = new Map<string, AggregateEntry>();
+
+  for (let seedIndex = 0; seedIndex < perSeedCandidates.length; seedIndex += 1) {
+    const list = perSeedCandidates[seedIndex]!;
+    for (let rankInSeed = 0; rankInSeed < list.length; rankInSeed += 1) {
+      const item = list[rankInSeed]!;
+      const sourceId = item.candidate.sourceId.trim();
+      if (!sourceId) {
+        continue;
+      }
+
+      const existing = bySourceId.get(sourceId);
+      if (!existing) {
+        bySourceId.set(sourceId, {
+          candidate: item.candidate,
+          reasonSeedId: item.reasonSeedId,
+          seedIndex,
+          rankInSeed,
+          seedIndices: new Set([seedIndex]),
+          positionScore: 1 / (1 + rankInSeed * 0.15),
+          score: 0,
+        });
+      } else {
+        if (!existing.seedIndices.has(seedIndex)) {
+          existing.seedIndices.add(seedIndex);
+          existing.positionScore += 1 / (1 + rankInSeed * 0.15);
+        }
+        if (
+          seedIndex < existing.seedIndex ||
+          (seedIndex === existing.seedIndex && rankInSeed < existing.rankInSeed)
+        ) {
+          existing.seedIndex = seedIndex;
+          existing.rankInSeed = rankInSeed;
+          existing.reasonSeedId = item.reasonSeedId;
+        }
+      }
+    }
+  }
+
+  const ranked: AggregateEntry[] = [];
+  for (const entry of bySourceId.values()) {
+    const occurrences = entry.seedIndices.size;
+    const consensusBonus = (occurrences - 1) * 0.8;
+    const artistKey = normalizeArtistKey(entry.candidate.artist);
+    const likedBonus = artistKey
+      ? Math.min(signals.likedArtistCounts.get(artistKey) ?? 0, 4) * 0.25
+      : 0;
+    const recentBonus = artistKey
+      ? Math.min(signals.recentArtistCounts.get(artistKey) ?? 0, 4) * 0.15
+      : 0;
+    const feedbackAdj = artistKey
+      ? Math.max(-1.5, Math.min(1.0, (signals.artistFeedbackScore.get(artistKey) ?? 0) * 0.35))
+      : 0;
+    entry.score = entry.positionScore + consensusBonus + likedBonus + recentBonus + feedbackAdj;
+    ranked.push(entry);
+  }
+
+  ranked.sort((a, b) => {
+    if (b.score !== a.score) {
+      return b.score - a.score;
+    }
+    if (a.rankInSeed !== b.rankInSeed) {
+      return a.rankInSeed - b.rankInSeed;
+    }
+    return a.seedIndex - b.seedIndex;
+  });
+
+  return applyArtistDiversityCap(
+    ranked.map((entry) => ({
+      candidate: entry.candidate,
+      reasonSeedId: entry.reasonSeedId,
+      score: entry.score,
+    })),
+    (item) => item.candidate.artist,
+    maxPerArtist
+  );
 }
 
 type DbInstance = NonNullable<typeof dbClient>;
@@ -252,8 +386,8 @@ export async function getRecommendations({
   const limitedSeeds = seedTracks.slice(0, MAX_RECOMMENDATION_SEEDS);
   const primarySeed = limitedSeeds[0]!;
   const excludeIds = new Set<string>(rawExcludeIds);
-  const suppressedIds = await getSuppressedTrackIds(userId);
-  for (const id of suppressedIds) {
+  const tasteSignals = await getUserTasteSignals(userId);
+  for (const id of tasteSignals.suppressedTrackIds) {
     excludeIds.add(id);
   }
   const seedSourceIds = new Set<string>();
@@ -333,15 +467,17 @@ export async function getRecommendations({
       }
     }
 
-    const interleaved = interleaveBySeed(perSeedCandidates);
+    const ranked = rankRecommendationCandidates(perSeedCandidates, tasteSignals);
     const uniqueCandidates: SearchCandidate[] = [];
     const reasonBySourceId = new Map<string, string>();
-    for (const entry of interleaved) {
+    const scoreBySourceId = new Map<string, number>();
+    for (const entry of ranked) {
       const normalizedSourceId = entry.candidate.sourceId.trim();
       if (!normalizedSourceId || reasonBySourceId.has(normalizedSourceId)) {
         continue;
       }
       reasonBySourceId.set(normalizedSourceId, entry.reasonSeedId);
+      scoreBySourceId.set(normalizedSourceId, entry.score);
       uniqueCandidates.push(entry.candidate);
     }
 
@@ -354,26 +490,57 @@ export async function getRecommendations({
         }
       }
 
-      for (const candidate of uniqueCandidates) {
-        if (selectedTracks.length >= limit) {
-          break;
+      const resolvedEntries = uniqueCandidates
+        .map((candidate, index) => {
+          const sourceId = candidate.sourceId.trim();
+          const row = rowsBySourceId.get(sourceId);
+          if (!row) {
+            return null;
+          }
+          const baseScore = scoreBySourceId.get(sourceId) ?? 0;
+          const trackScore = tasteSignals.trackScoreByTrackId.get(row.id) ?? 0;
+          return {
+            sourceId,
+            row,
+            adjustedScore: baseScore + trackScore * 0.35,
+            index,
+          };
+        })
+        .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+      resolvedEntries.sort((a, b) => {
+        if (b.adjustedScore !== a.adjustedScore) {
+          return b.adjustedScore - a.adjustedScore;
         }
-        const sourceId = candidate.sourceId.trim();
-        const row = rowsBySourceId.get(sourceId);
-        if (!row) {
+        return a.index - b.index;
+      });
+
+      const dedupedEntries: typeof resolvedEntries = [];
+      for (const entry of resolvedEntries) {
+        if (excludeIds.has(entry.row.id) || isJunkCandidate(entry.row)) {
           continue;
         }
-        if (excludeIds.has(row.id) || isJunkCandidate(row)) {
-          continue;
-        }
-        const key = songKey(row.title, row.artist);
+        const key = songKey(entry.row.title, entry.row.artist);
         if (seenSongKeys.has(key)) {
           continue;
         }
-        excludeIds.add(row.id);
+        excludeIds.add(entry.row.id);
         seenSongKeys.add(key);
-        selectedTracks.push(row);
-        reasonSeedByTrackId[row.id] = reasonBySourceId.get(sourceId) ?? primarySeed.id;
+        dedupedEntries.push(entry);
+      }
+
+      const diversified = applyArtistDiversityCap(
+        dedupedEntries,
+        (entry) => entry.row.artist,
+        MAX_TRACKS_PER_ARTIST_IN_BATCH
+      );
+
+      for (const entry of diversified) {
+        if (selectedTracks.length >= limit) {
+          break;
+        }
+        selectedTracks.push(entry.row);
+        reasonSeedByTrackId[entry.row.id] = reasonBySourceId.get(entry.sourceId) ?? primarySeed.id;
         gotFromProvider = true;
       }
     }

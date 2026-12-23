@@ -38,7 +38,13 @@ export function createApp(deps: AppDependencies = {}) {
       maxConcurrency: env.CACHE_CONCURRENCY,
       maxCacheBytes: env.CACHE_MAX_BYTES,
     });
-  const lyricsProvider = deps.lyricsProvider ?? createLyricsProvider();
+  const lyricsProvider =
+    deps.lyricsProvider ??
+    createLyricsProvider(
+      musicProvider.getLyrics
+        ? { fallbackPlainLyrics: (sourceId) => musicProvider.getLyrics!(sourceId) }
+        : undefined
+    );
   const sponsorBlockProvider = deps.sponsorBlockProvider ?? createSponsorBlockProvider();
   const allowedOrigins = new Set(
     (deps.allowedOrigins ?? resolveAllowedOrigins(env.WEB_ORIGIN)).map((origin) =>

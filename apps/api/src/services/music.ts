@@ -114,6 +114,7 @@ export interface MusicProvider {
   resolveUrl(url: string): Promise<SearchCandidate>;
   resolvePlaylist(url: string, maxItems?: number): Promise<ResolvedPlaylist>;
   getRelated(sourceId: string, limit?: number): Promise<SearchCandidate[]>;
+  getLyrics?(sourceId: string): Promise<string | null>;
   getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo>;
   probeStream?(sourceId: string): Promise<StreamProbeInfo>;
   openStreamProxy(
@@ -1166,8 +1167,25 @@ export class HybridMusicProvider implements MusicProvider {
     return this.fallbackProvider.search(query);
   }
 
-  resolveUrl(url: string): Promise<SearchCandidate> {
+  async resolveUrl(url: string): Promise<SearchCandidate> {
+    if (this.metadataProvider.resolveUrl) {
+      try {
+        const candidate = await this.metadataProvider.resolveUrl(url);
+        if (candidate && candidate.title.trim() && candidate.durationSec > 0) {
+          return candidate;
+        }
+      } catch {
+        // Fail-open to yt-dlp fallback
+      }
+    }
     return this.fallbackProvider.resolveUrl(url);
+  }
+
+  async getLyrics(sourceId: string): Promise<string | null> {
+    if (this.metadataProvider.getLyrics) {
+      return this.metadataProvider.getLyrics(sourceId).catch(() => null);
+    }
+    return null;
   }
 
   async resolvePlaylist(

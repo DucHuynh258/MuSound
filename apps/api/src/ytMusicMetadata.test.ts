@@ -279,6 +279,134 @@ describe("YouTubeMusicInnerTubeClient", () => {
       StreamUnavailableError
     );
   });
+
+  it("extracts plain lyrics from YouTube Music and returns null on missing tab or error", async () => {
+    const getLyrics = vi
+      .fn()
+      .mockResolvedValueOnce({ description: { toString: () => "Dòng 1\nDòng 2" } })
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("Lyrics tab missing"));
+
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search: vi.fn(), getUpNext: vi.fn(), getPlaylist: vi.fn(), getLyrics },
+        getPlaylist: vi.fn(),
+      }),
+    });
+
+    expect(await client.getLyrics("vid-ok")).toBe("Dòng 1\nDòng 2");
+    expect(await client.getLyrics("vid-empty")).toBeNull();
+    expect(await client.getLyrics("vid-err")).toBeNull();
+    expect(await client.getLyrics("   ")).toBeNull();
+  });
+
+  it("merges getUpNext(automix=true) with getRelated shelves and degrades gracefully when one fails", async () => {
+    const getUpNext = vi
+      .fn()
+      .mockResolvedValueOnce({
+        contents: [
+          { id: "up-1", title: "Up 1", artists: [{ name: "A" }], duration: { seconds: 180 } },
+          { id: "up-2", title: "Up 2", artists: [{ name: "B" }], duration: { seconds: 190 } },
+          { id: "up-3", title: "Up 3", artists: [{ name: "C" }], duration: { seconds: 200 } },
+        ],
+      })
+      .mockRejectedValueOnce(new Error("upNext failed"));
+
+    const getRelated = vi
+      .fn()
+      .mockResolvedValueOnce({
+        contents: [
+          {
+            contents: [
+              { id: "alb-skip", item_type: "album", title: "Album" },
+              { id: "rel-1", title: "Rel 1", artists: [{ name: "D" }], duration: { seconds: 210 } },
+              { id: "up-1", title: "Dup Up 1", artists: [{ name: "A" }], duration: { seconds: 180 } },
+            ],
+          },
+          {
+            contents: [
+              { id: "rel-2", title: "Rel 2", artists: [{ name: "E" }], duration: { seconds: 220 } },
+            ],
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        contents: [
+          {
+            contents: [
+              { id: "rel-only", title: "Rel Only", artists: [{ name: "F" }], duration: { seconds: 205 } },
+            ],
+          },
+        ],
+      });
+
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search: vi.fn(), getUpNext, getPlaylist: vi.fn(), getRelated },
+        getPlaylist: vi.fn(),
+      }),
+    });
+
+    const merged = await client.getRelated("seed-mix", 10);
+    expect(getUpNext).toHaveBeenCalledWith("seed-mix", true);
+    expect(getRelated).toHaveBeenCalledWith("seed-mix");
+    expect(merged.map((r) => r.sourceId)).toEqual(["up-1", "up-2", "rel-1", "up-3", "rel-2"]);
+
+    const degraded = await client.getRelated("seed-fallback-rel", 10);
+    expect(degraded.map((r) => r.sourceId)).toEqual(["rel-only"]);
+  });
+
+  it("throws when both getUpNext and getRelated fail so HybridMusicProvider can fail over", async () => {
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: {
+          search: vi.fn(),
+          getUpNext: vi.fn().mockRejectedValue(new Error("upNext down")),
+          getPlaylist: vi.fn(),
+          getRelated: vi.fn().mockRejectedValue(new Error("related down")),
+        },
+        getPlaylist: vi.fn(),
+      }),
+    });
+
+    await expect(client.getRelated("seed-both-fail", 5)).rejects.toThrow("upNext down");
+  });
+
+  it("resolves single video URL via yt.music.getInfo and returns null on invalid URL or error", async () => {
+    const getInfo = vi
+      .fn()
+      .mockResolvedValueOnce({
+        basic_info: {
+          id: "abc123",
+          title: "Official Audio Title",
+          author: "Clean Artist",
+          duration: 213.7,
+          thumbnail: [
+            { url: "https://img.test/sm.jpg", width: 120, height: 90 },
+            { url: "https://img.test/lg.jpg", width: 640, height: 480 },
+          ],
+        },
+      })
+      .mockRejectedValueOnce(new Error("info unavailable"));
+
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search: vi.fn(), getUpNext: vi.fn(), getPlaylist: vi.fn(), getInfo },
+        getPlaylist: vi.fn(),
+      }),
+    });
+
+    expect(await client.resolveUrl("https://not-youtube.example/x")).toBeNull();
+    expect(await client.resolveUrl("https://music.youtube.com/watch?v=abc123")).toEqual({
+      sourceId: "abc123",
+      title: "Official Audio Title",
+      artist: "Clean Artist",
+      durationSec: 214,
+      thumbnailUrl: "https://img.test/lg.jpg",
+      webpageUrl: "https://www.youtube.com/watch?v=abc123",
+    });
+    expect(await client.resolveUrl("https://www.youtube.com/watch?v=err999")).toBeNull();
+  });
 });
 
 describe("HybridMusicProvider", () => {
@@ -300,6 +428,21 @@ describe("HybridMusicProvider", () => {
         .mockResolvedValueOnce([]),
       getRelated: vi.fn().mockRejectedValueOnce(new Error("up next failed")),
       resolvePlaylist: vi.fn().mockRejectedValueOnce(new Error("playlist failed")),
+      resolveUrl: vi
+        .fn()
+        .mockResolvedValueOnce({
+          sourceId: "ytm-url-1",
+          title: "Clean Song",
+          artist: "Clean Singer",
+          durationSec: 195,
+          thumbnailUrl: "https://img.test/u1.jpg",
+          webpageUrl: "https://www.youtube.com/watch?v=ytm-url-1",
+        })
+        .mockResolvedValueOnce(null),
+      getLyrics: vi
+        .fn()
+        .mockResolvedValueOnce("Plain YTMusic Lyrics")
+        .mockRejectedValueOnce(new Error("lyrics err")),
     };
     const fallback = createFakeFallbackProvider();
     const hybrid = new HybridMusicProvider({ metadataProvider: metadata, fallbackProvider: fallback });
@@ -331,5 +474,15 @@ describe("HybridMusicProvider", () => {
     await hybrid.probeStream("abc");
     expect(fallback.getDirectStreamUrl).toHaveBeenCalledWith("abc");
     expect(fallback.probeStream).toHaveBeenCalledWith("abc");
+
+    // resolveUrl prefers metadataProvider and falls back on null
+    const resolvedFromYtm = await hybrid.resolveUrl("https://www.youtube.com/watch?v=ytm-url-1");
+    expect(resolvedFromYtm.sourceId).toBe("ytm-url-1");
+    const resolvedFromFallback = await hybrid.resolveUrl("https://www.youtube.com/watch?v=fb-1");
+    expect(resolvedFromFallback.sourceId).toBe("resolved-1");
+
+    // getLyrics delegates to metadataProvider and swallows errors
+    expect(await hybrid.getLyrics("ytm-url-1")).toBe("Plain YTMusic Lyrics");
+    expect(await hybrid.getLyrics("err-id")).toBeNull();
   });
 });

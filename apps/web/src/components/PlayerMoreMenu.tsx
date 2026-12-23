@@ -11,6 +11,7 @@ import {
   MoreHorizontal,
   Quote,
   Share2,
+  ThumbsDown,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
@@ -19,6 +20,7 @@ import { desktopBridge } from "../lib/desktopBridge";
 import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
 import { useLibraryStore } from "../store/libraryStore";
 import { useOfflineStore } from "../store/offlineStore";
+import { usePlayerStore } from "../store/playerStore";
 import { useToastStore } from "../store/toastStore";
 import { PlaylistPickerButton } from "./PlaylistPickerButton";
 
@@ -54,6 +56,11 @@ export function PlayerMoreMenu({
   );
   const saveTrackOffline = useOfflineStore((state) => state.saveTrackOffline);
   const deleteOfflineTrack = useOfflineStore((state) => state.deleteOfflineTrack);
+
+  const markNotInterested = usePlayerStore((state) => state.markNotInterested);
+  const nextTrack = usePlayerStore((state) => state.nextTrack);
+  const currentTrack = usePlayerStore((state) => state.currentTrack);
+  const queue = usePlayerStore((state) => state.queue);
 
   const currentIsLocal = isLocalTrack(track);
   const isLiked = Boolean(track && !currentIsLocal && likedIds.has(track.id));
@@ -194,6 +201,23 @@ export function PlayerMoreMenu({
     });
   };
 
+  const handleSuggestLess = () => {
+    if (!track || currentIsLocal) {
+      return;
+    }
+    setOpen(false);
+    const result = markNotInterested(track.id);
+    if (currentTrack?.id === track.id && queue.length > 1) {
+      nextTrack();
+    }
+    useToastStore.getState().showToast("Sẽ đề xuất ít nội dung tương tự hơn", {
+      action: {
+        label: "Hoàn tác",
+        onAction: result.undo,
+      },
+    });
+  };
+
   const offlinePercent = Math.max(0, Math.min(100, Math.round(offlineProgress)));
   const positionClass =
     align === "up"
@@ -280,6 +304,18 @@ export function PlayerMoreMenu({
                 >
                   <span>Thêm vào playlist</span>
                   <ListPlus className="h-4 w-4 shrink-0 text-white/80" aria-hidden="true" />
+                </button>
+              ) : null}
+
+              {!currentIsLocal ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleSuggestLess}
+                  className="apple-press-subtle flex min-h-[42px] w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[14px] font-medium text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/80"
+                >
+                  <span>Đề xuất ít hơn</span>
+                  <ThumbsDown className="h-4 w-4 shrink-0 text-white/80" aria-hidden="true" />
                 </button>
               ) : null}
 

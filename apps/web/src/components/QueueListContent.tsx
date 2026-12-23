@@ -3,15 +3,16 @@
 import {
   ChevronDown,
   ChevronUp,
-  EyeOff,
   ListMusic,
   Loader2,
   MoreHorizontal,
   Play,
   RefreshCw,
+  ThumbsDown,
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useLongPress } from "../hooks/useLongPress";
 import { formatDuration } from "../lib/format";
 import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
 import { usePlayerStore } from "../store/playerStore";
@@ -25,6 +26,173 @@ interface QueueListContentProps {
   hideCurrent?: boolean;
   hideAutoplay?: boolean;
   onPlayTrackFromQueue?: () => void;
+}
+
+interface QueueTrackRowProps {
+  track: PlayableTrack;
+  index: number;
+  queueLength: number;
+  isSuggested: boolean;
+  reasonTitle?: string;
+  isMenuOpen: boolean;
+  variant: "desktop" | "mobile";
+  theme: "adaptive" | "immersive";
+  iconBtnSize: string;
+  dragFromIndex: number | null;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onDropRow: () => void;
+  onPlay: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onToggleMenu: () => void;
+  onOpenMenu: () => void;
+  onNotInterested: () => void;
+  onRemove: () => void;
+}
+
+function QueueTrackRow({
+  track,
+  index,
+  queueLength,
+  isSuggested,
+  reasonTitle,
+  isMenuOpen,
+  variant,
+  theme,
+  iconBtnSize,
+  dragFromIndex,
+  onDragStart,
+  onDragEnd,
+  onDropRow,
+  onPlay,
+  onMoveUp,
+  onMoveDown,
+  onToggleMenu,
+  onOpenMenu,
+  onNotInterested,
+  onRemove,
+}: QueueTrackRowProps) {
+  const canMoveUp = index > 1;
+  const canMoveDown = index < queueLength - 1;
+  const canSuggestLess = isSuggested && !isLocalTrack(track);
+  const longPressHandlers = useLongPress({
+    enabled: canSuggestLess,
+    onLongPress: onOpenMenu,
+  });
+
+  return (
+    <li
+      {...longPressHandlers}
+      draggable
+      onDragStart={onDragStart}
+      onDragOver={(event) => {
+        if (dragFromIndex !== null && dragFromIndex >= 1) {
+          event.preventDefault();
+        }
+      }}
+      onDrop={onDropRow}
+      onDragEnd={onDragEnd}
+      className="apple-row relative flex items-center justify-between gap-2 rounded-xl px-2 py-2"
+    >
+      <button
+        type="button"
+        onClick={onPlay}
+        aria-label={`Phát ${track.title} trong hàng đợi`}
+        className={`flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left ${
+          variant === "mobile" ? "min-h-[44px]" : ""
+        }`}
+      >
+        <TrackArtwork
+          track={track}
+          isPlaying={false}
+          sizeClass="h-10 w-10"
+          iconSizeClass="h-4 w-4"
+        />
+
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[14px] font-semibold text-[var(--label)]">
+            {track.title}
+          </p>
+          <p className="truncate text-[12px] text-[var(--label-2)]">
+            {track.artist}
+            {isLocalTrack(track) ? " · Trên máy" : ""}
+            {track.durationSec > 0 ? ` · ${formatDuration(track.durationSec)}` : ""}
+          </p>
+          {reasonTitle ? (
+            <p className="mt-0.5 truncate text-[11px] text-[var(--label-3)]">
+              Vì bạn nghe {reasonTitle}
+            </p>
+          ) : null}
+        </div>
+      </button>
+
+      <div className="flex shrink-0 items-center gap-0.5">
+        <OfflineDownloadButton track={track} theme={theme} />
+        <button
+          type="button"
+          disabled={!canMoveUp}
+          onClick={onMoveUp}
+          aria-label={`Đưa ${track.title} lên`}
+          className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 ${iconBtnSize}`}
+        >
+          <ChevronUp className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        <button
+          type="button"
+          disabled={!canMoveDown}
+          onClick={onMoveDown}
+          aria-label={`Đưa ${track.title} xuống`}
+          className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 ${iconBtnSize}`}
+        >
+          <ChevronDown className="h-4 w-4" aria-hidden="true" />
+        </button>
+
+        {canSuggestLess ? (
+          <div className="relative" data-queue-row-menu>
+            <button
+              type="button"
+              aria-label={`Tùy chọn cho ${track.title}`}
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              onClick={onToggleMenu}
+              className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] ${iconBtnSize}`}
+            >
+              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+            </button>
+            {isMenuOpen ? (
+              <div
+                role="menu"
+                className="apple-glass absolute right-0 top-full z-20 mt-1 min-w-[172px] overflow-hidden rounded-xl border border-[var(--separator)] p-1 shadow-lg"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={onNotInterested}
+                  className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] ${
+                    variant === "mobile" ? "min-h-[44px]" : "min-h-[34px]"
+                  }`}
+                >
+                  <ThumbsDown className="h-4 w-4 shrink-0 text-[var(--label-2)]" aria-hidden="true" />
+                  <span>Đề xuất ít hơn</span>
+                </button>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
+
+        <button
+          type="button"
+          onClick={onRemove}
+          aria-label={`Xóa ${track.title} khỏi hàng đợi`}
+          className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)] ${iconBtnSize}`}
+        >
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </li>
+  );
 }
 
 export function QueueListContent({
@@ -82,17 +250,17 @@ export function QueueListContent({
         setOpenMenuTrackId(null);
       }
     };
-    const handlePointerDown = (event: MouseEvent) => {
+    const handlePointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (!target?.closest("[data-queue-row-menu]")) {
         setOpenMenuTrackId(null);
       }
     };
     document.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("pointerdown", handlePointerDown);
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
     };
   }, [openMenuTrackId]);
 
@@ -126,134 +294,41 @@ export function QueueListContent({
   }
 
   function renderQueueRow(track: PlayableTrack, index: number, isSuggested: boolean) {
-    const canMoveUp = index > 1;
-    const canMoveDown = index < queue.length - 1;
-    const reasonTitle = isSuggested ? suggestionReasons[track.id] : undefined;
-    const isMenuOpen = openMenuTrackId === `${track.id}-${index}`;
-
+    const rowMenuKey = `${track.id}-${index}`;
     return (
-      <li
-        key={`${track.id}-${index}`}
-        draggable
+      <QueueTrackRow
+        key={rowMenuKey}
+        track={track}
+        index={index}
+        queueLength={queue.length}
+        isSuggested={isSuggested}
+        reasonTitle={isSuggested ? suggestionReasons[track.id] : undefined}
+        isMenuOpen={openMenuTrackId === rowMenuKey}
+        variant={variant}
+        theme={theme}
+        iconBtnSize={iconBtnSize}
+        dragFromIndex={dragFromIndex}
         onDragStart={() => setDragFromIndex(index)}
-        onDragOver={(event) => {
-          if (dragFromIndex !== null && dragFromIndex >= 1) {
-            event.preventDefault();
-          }
-        }}
-        onDrop={() => {
+        onDragEnd={() => setDragFromIndex(null)}
+        onDropRow={() => {
           if (dragFromIndex !== null && dragFromIndex >= 1 && dragFromIndex !== index) {
             reorderQueue(dragFromIndex, index);
           }
           setDragFromIndex(null);
         }}
-        onDragEnd={() => setDragFromIndex(null)}
-        className="apple-row relative flex items-center justify-between gap-2 rounded-xl px-2 py-2"
-      >
-        <button
-          type="button"
-          onClick={() => {
-            playQueueIndex(index);
-            onPlayTrackFromQueue?.();
-          }}
-          aria-label={`Phát ${track.title} trong hàng đợi`}
-          className={`flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left ${
-            variant === "mobile" ? "min-h-[44px]" : ""
-          }`}
-        >
-          <TrackArtwork
-            track={track}
-            isPlaying={false}
-            sizeClass="h-10 w-10"
-            iconSizeClass="h-4 w-4"
-          />
-
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-[14px] font-semibold text-[var(--label)]">
-              {track.title}
-            </p>
-            <p className="truncate text-[12px] text-[var(--label-2)]">
-              {track.artist}
-              {isLocalTrack(track) ? " · Trên máy" : ""}
-              {track.durationSec > 0 ? ` · ${formatDuration(track.durationSec)}` : ""}
-            </p>
-            {reasonTitle ? (
-              <p className="mt-0.5 truncate text-[11px] text-[var(--label-3)]">
-                Vì bạn nghe {reasonTitle}
-              </p>
-            ) : null}
-          </div>
-        </button>
-
-        <div className="flex shrink-0 items-center gap-0.5">
-          <OfflineDownloadButton track={track} theme={theme} />
-          <button
-            type="button"
-            disabled={!canMoveUp}
-            onClick={() => reorderQueue(index, index - 1)}
-            aria-label={`Đưa ${track.title} lên`}
-            className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 ${iconBtnSize}`}
-          >
-            <ChevronUp className="h-4 w-4" aria-hidden="true" />
-          </button>
-
-          <button
-            type="button"
-            disabled={!canMoveDown}
-            onClick={() => reorderQueue(index, index + 1)}
-            aria-label={`Đưa ${track.title} xuống`}
-            className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] disabled:cursor-not-allowed disabled:opacity-30 ${iconBtnSize}`}
-          >
-            <ChevronDown className="h-4 w-4" aria-hidden="true" />
-          </button>
-
-          {isSuggested && !isLocalTrack(track) ? (
-            <div className="relative" data-queue-row-menu>
-              <button
-                type="button"
-                aria-label={`Tùy chọn cho ${track.title}`}
-                aria-haspopup="menu"
-                aria-expanded={isMenuOpen}
-                onClick={() =>
-                  setOpenMenuTrackId((prev) =>
-                    prev === `${track.id}-${index}` ? null : `${track.id}-${index}`
-                  )
-                }
-                className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] ${iconBtnSize}`}
-              >
-                <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-              </button>
-              {isMenuOpen ? (
-                <div
-                  role="menu"
-                  className="apple-glass absolute right-0 top-full z-20 mt-1 min-w-[172px] overflow-hidden rounded-xl border border-[var(--separator)] p-1 shadow-lg"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => handleNotInterested(track)}
-                    className={`flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] ${
-                      variant === "mobile" ? "min-h-[44px]" : "min-h-[34px]"
-                    }`}
-                  >
-                    <EyeOff className="h-4 w-4 shrink-0 text-[var(--label-2)]" aria-hidden="true" />
-                    <span>Không quan tâm</span>
-                  </button>
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          <button
-            type="button"
-            onClick={() => handleRemove(index)}
-            aria-label={`Xóa ${track.title} khỏi hàng đợi`}
-            className={`apple-press flex cursor-pointer items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)] ${iconBtnSize}`}
-          >
-            <Trash2 className="h-4 w-4" aria-hidden="true" />
-          </button>
-        </div>
-      </li>
+        onPlay={() => {
+          playQueueIndex(index);
+          onPlayTrackFromQueue?.();
+        }}
+        onMoveUp={() => reorderQueue(index, index - 1)}
+        onMoveDown={() => reorderQueue(index, index + 1)}
+        onToggleMenu={() =>
+          setOpenMenuTrackId((prev) => (prev === rowMenuKey ? null : rowMenuKey))
+        }
+        onOpenMenu={() => setOpenMenuTrackId(rowMenuKey)}
+        onNotInterested={() => handleNotInterested(track)}
+        onRemove={() => handleRemove(index)}
+      />
     );
   }
 

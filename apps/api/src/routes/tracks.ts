@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   MAX_UPLOAD_SIZE_BYTES,
+  type NonMusicSegment,
   STREAM_UNAVAILABLE,
   cacheTriggerResponseSchema,
   computeNonMusicDurationSec,
@@ -31,6 +32,7 @@ import {
   type LyricsProvider,
   createLyricsProvider,
   isNotFoundLyricsExpired,
+  isPlainLyricsStaleForUpgrade,
   toPublicTrackLyrics,
 } from "../services/lyrics.js";
 import {
@@ -144,8 +146,37 @@ export function createTracksRouter(
   const router = Router();
   const resolvedCacheManager =
     cacheManager ?? createCacheManager({ storageProvider, musicProvider });
-  const resolvedLyricsProvider = lyricsProvider ?? createLyricsProvider();
+  const resolvedLyricsProvider =
+    lyricsProvider ??
+    createLyricsProvider(
+      musicProvider.getLyrics
+        ? { fallbackPlainLyrics: (sourceId) => musicProvider.getLyrics!(sourceId) }
+        : undefined
+    );
   const resolvedSponsorBlockProvider = sponsorBlockProvider ?? createSponsorBlockProvider();
+  const inFlightLyricsRevalidations = new Set<string>();
+
+  async function resolveEffectiveDurationSec(
+    track: { sourceType: string; sourceId: string | null; durationSec: number },
+    existingSegments?: NonMusicSegment[]
+  ): Promise<{ nonMusicSegments: NonMusicSegment[]; effectiveDurationSec: number }> {
+    const nonMusicSegments =
+      existingSegments ??
+      (track.sourceType === "youtube" && track.sourceId
+        ? await resolvedSponsorBlockProvider.getNonMusicSegments(track.sourceId)
+        : []);
+    const adjustedDurationSec =
+      nonMusicSegments.length > 0 && track.durationSec > 0
+        ? Math.round(
+            track.durationSec - computeNonMusicDurationSec(nonMusicSegments, track.durationSec)
+          )
+        : track.durationSec;
+    const effectiveDurationSec =
+      nonMusicSegments.length > 0 && track.durationSec > 0 && adjustedDurationSec >= 30
+        ? adjustedDurationSec
+        : track.durationSec;
+    return { nonMusicSegments, effectiveDurationSec };
+  }
 
   router.get("/", requireAuth, async (req, res) => {
     if (!db) {
@@ -673,9 +704,10 @@ export function createTracksRouter(
     }
 
     const forceRefresh = req.query.refresh === "1" || req.query.refresh === "true";
+    const database = db;
 
     if (!forceRefresh) {
-      const [cached] = await db
+      const [cached] = await database
         .select()
         .from(trackLyrics)
         .where(eq(trackLyrics.trackId, track.id))
@@ -683,22 +715,63 @@ export function createTracksRouter(
 
       if (cached && !isNotFoundLyricsExpired(cached)) {
         res.status(200).json(trackLyricsResponseSchema.parse({ lyrics: toPublicTrackLyrics(cached) }));
+
+        if (isPlainLyricsStaleForUpgrade(cached) && !inFlightLyricsRevalidations.has(track.id)) {
+          inFlightLyricsRevalidations.add(track.id);
+          void (async () => {
+            try {
+              const { effectiveDurationSec } = await resolveEffectiveDurationSec(
+                track,
+                cached.nonMusicSegments
+              );
+              const upgraded = await resolvedLyricsProvider.lookup({
+                title: track.title,
+                artist: track.artist,
+                durationSec: effectiveDurationSec,
+                sourceId: null,
+              });
+              const now = new Date();
+              if (upgraded.status === "synced" && upgraded.syncedLyrics) {
+                await database
+                  .update(trackLyrics)
+                  .set({
+                    status: "synced",
+                    syncedLyrics: upgraded.syncedLyrics,
+                    plainLyrics: upgraded.plainLyrics,
+                    source: upgraded.source,
+                    offsetMs: 0,
+                    fetchedAt: now,
+                  })
+                  .where(
+                    and(
+                      eq(trackLyrics.trackId, track.id),
+                      sql`${trackLyrics.source} <> 'manual'`
+                    )
+                  );
+              } else {
+                await database
+                  .update(trackLyrics)
+                  .set({ fetchedAt: now })
+                  .where(
+                    and(
+                      eq(trackLyrics.trackId, track.id),
+                      eq(trackLyrics.status, "plain"),
+                      sql`${trackLyrics.source} <> 'manual'`
+                    )
+                  );
+              }
+            } catch {
+              // Keep existing plain lyrics silently on background refresh failure
+            } finally {
+              inFlightLyricsRevalidations.delete(track.id);
+            }
+          })();
+        }
         return;
       }
     }
 
-    const nonMusicSegments =
-      track.sourceType === "youtube" && track.sourceId
-        ? await resolvedSponsorBlockProvider.getNonMusicSegments(track.sourceId)
-        : [];
-    const adjustedDurationSec =
-      nonMusicSegments.length > 0 && track.durationSec > 0
-        ? Math.round(track.durationSec - computeNonMusicDurationSec(nonMusicSegments, track.durationSec))
-        : track.durationSec;
-    const effectiveDurationSec =
-      nonMusicSegments.length > 0 && track.durationSec > 0 && adjustedDurationSec >= 30
-        ? adjustedDurationSec
-        : track.durationSec;
+    const { nonMusicSegments, effectiveDurationSec } = await resolveEffectiveDurationSec(track);
 
     let lookupResult;
     try {
@@ -706,6 +779,7 @@ export function createTracksRouter(
         title: track.title,
         artist: track.artist,
         durationSec: effectiveDurationSec,
+        sourceId: track.sourceType === "youtube" ? track.sourceId : null,
       });
     } catch {
       res.status(503).json({
@@ -884,7 +958,7 @@ export function createTracksRouter(
         status,
         syncedLyrics,
         plainLyrics,
-        source: "lrclib",
+        source: "manual",
         offsetMs: 0,
         nonMusicSegments,
         fetchedAt,
@@ -895,7 +969,7 @@ export function createTracksRouter(
           status,
           syncedLyrics,
           plainLyrics,
-          source: "lrclib",
+          source: "manual",
           offsetMs: 0,
           nonMusicSegments,
           fetchedAt,
@@ -911,7 +985,7 @@ export function createTracksRouter(
             status,
             syncedLyrics,
             plainLyrics,
-            source: "lrclib",
+            source: "manual",
             offsetMs: 0,
             nonMusicSegments,
             fetchedAt,

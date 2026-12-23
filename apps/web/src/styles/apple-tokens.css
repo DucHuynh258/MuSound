@@ -564,7 +564,8 @@
   }
 
   .np-backdrop-reduced .np-backdrop-layer,
-  .np-halo-layer {
+  .np-halo-layer,
+  .np-bar-ambient-tint {
     display: none !important;
   }
 }

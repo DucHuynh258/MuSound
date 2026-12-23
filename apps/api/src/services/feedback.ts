@@ -1,7 +1,7 @@
 import type { TrackFeedbackEvent } from "@musound/shared";
-import { and, eq, gt, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, notInArray, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
-import { likes, trackFeedback } from "../db/schema.js";
+import { likes, playHistory, trackFeedback, tracks } from "../db/schema.js";
 
 export const SUPPRESSION_THRESHOLD = -3;
 export const SUPPRESSION_DAYS = 90;
@@ -179,6 +179,119 @@ export async function getSuppressedTrackIds(userId: string): Promise<Set<string>
     );
 
   return new Set(rows.map((row) => row.trackId));
+}
+
+export function normalizeArtistKey(artist: string): string {
+  const normalized = artist
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase()
+    .replace(/[\(\[]\s*(?:feat\.?|ft\.?|featuring)\b[^\)\]]*[\)\]]/g, " ")
+    .replace(/\b(?:feat\.?|ft\.?|featuring)\b.*$/g, " ")
+    .trim();
+  const primary = normalized.split(/\s*(?:,|&|\/)\s*|\s+x\s+/)[0] ?? "";
+  return primary.replace(/\s+/g, " ").trim();
+}
+
+export interface UserTasteSignals {
+  suppressedTrackIds: Set<string>;
+  trackScoreByTrackId: Map<string, number>;
+  artistFeedbackScore: Map<string, number>;
+  likedArtistCounts: Map<string, number>;
+  recentArtistCounts: Map<string, number>;
+}
+
+export async function getUserTasteSignals(userId: string): Promise<UserTasteSignals> {
+  const suppressedTrackIds = new Set<string>();
+  const trackScoreByTrackId = new Map<string, number>();
+  const artistFeedbackScore = new Map<string, number>();
+  const likedArtistCounts = new Map<string, number>();
+  const recentArtistCounts = new Map<string, number>();
+
+  if (!db) {
+    return {
+      suppressedTrackIds,
+      trackScoreByTrackId,
+      artistFeedbackScore,
+      likedArtistCounts,
+      recentArtistCounts,
+    };
+  }
+
+  const [likedRows, feedbackRows, historyRows] = await Promise.all([
+    db
+      .select({ trackId: likes.trackId, artist: tracks.artist })
+      .from(likes)
+      .innerJoin(tracks, eq(likes.trackId, tracks.id))
+      .where(eq(likes.userId, userId))
+      .orderBy(desc(likes.createdAt))
+      .limit(200),
+    db
+      .select({
+        trackId: trackFeedback.trackId,
+        score: trackFeedback.score,
+        suppressedUntil: trackFeedback.suppressedUntil,
+        artist: tracks.artist,
+      })
+      .from(trackFeedback)
+      .innerJoin(tracks, eq(trackFeedback.trackId, tracks.id))
+      .where(eq(trackFeedback.userId, userId)),
+    db
+      .select({ artist: tracks.artist })
+      .from(playHistory)
+      .innerJoin(tracks, eq(playHistory.trackId, tracks.id))
+      .where(eq(playHistory.userId, userId))
+      .orderBy(desc(playHistory.playedAt))
+      .limit(50),
+  ]);
+
+  const likedTrackIds = new Set<string>();
+  for (const row of likedRows) {
+    likedTrackIds.add(row.trackId);
+    const key = normalizeArtistKey(row.artist);
+    if (key) {
+      likedArtistCounts.set(key, (likedArtistCounts.get(key) ?? 0) + 1);
+    }
+  }
+
+  const nowMs = Date.now();
+  const artistScoreTotals = new Map<string, { sum: number; count: number }>();
+  for (const row of feedbackRows) {
+    trackScoreByTrackId.set(row.trackId, row.score);
+    if (
+      row.suppressedUntil &&
+      row.suppressedUntil.getTime() > nowMs &&
+      !likedTrackIds.has(row.trackId)
+    ) {
+      suppressedTrackIds.add(row.trackId);
+    }
+    const key = normalizeArtistKey(row.artist);
+    if (key) {
+      const entry = artistScoreTotals.get(key) ?? { sum: 0, count: 0 };
+      entry.sum += row.score;
+      entry.count += 1;
+      artistScoreTotals.set(key, entry);
+    }
+  }
+  for (const [key, entry] of artistScoreTotals) {
+    artistFeedbackScore.set(key, entry.sum / entry.count);
+  }
+
+  for (const row of historyRows) {
+    const key = normalizeArtistKey(row.artist);
+    if (key) {
+      recentArtistCounts.set(key, (recentArtistCounts.get(key) ?? 0) + 1);
+    }
+  }
+
+  return {
+    suppressedTrackIds,
+    trackScoreByTrackId,
+    artistFeedbackScore,
+    likedArtistCounts,
+    recentArtistCounts,
+  };
 }
 
 export async function clearTrackFeedback(userId: string, trackId: string): Promise<void> {

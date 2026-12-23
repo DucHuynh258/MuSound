@@ -9,7 +9,12 @@ import { db } from "./db/index.js";
 import { trackFeedback, tracks, users } from "./db/schema.js";
 import { applyTrackFeedback } from "./services/feedback.js";
 import type { MusicProvider } from "./services/music.js";
-import { interleaveBySeed, isJunkCandidate, songKey } from "./services/recommendations.js";
+import {
+  interleaveBySeed,
+  isJunkCandidate,
+  rankRecommendationCandidates,
+  songKey,
+} from "./services/recommendations.js";
 import type { StorageProvider, StorageStreamResult } from "./services/storage.js";
 
 class StubStorage implements StorageProvider {
@@ -103,6 +108,50 @@ describe("recommendations pure helpers", () => {
         ["c1"],
       ])
     ).toEqual(["a1", "b1", "c1", "a2", "b2", "a3"]);
+  });
+
+  it("re-ranks candidates by multi-seed consensus, taste affinity, feedback, and artist diversity", () => {
+    const mk = (sourceId: string, artist: string): SearchCandidate => ({
+      sourceId,
+      title: `Track ${sourceId}`,
+      artist,
+      durationSec: 200,
+      thumbnailUrl: null,
+      webpageUrl: `https://www.youtube.com/watch?v=${sourceId}`,
+    });
+
+    const ranked = rankRecommendationCandidates(
+      [
+        [
+          { candidate: mk("same-1", "Repeat Artist"), reasonSeedId: "s1" },
+          { candidate: mk("same-2", "Repeat Artist"), reasonSeedId: "s1" },
+          { candidate: mk("same-3", "Repeat Artist"), reasonSeedId: "s1" },
+          { candidate: mk("bad-1", "Skipped Artist"), reasonSeedId: "s1" },
+          { candidate: mk("shared", "Neutral Artist"), reasonSeedId: "s1" },
+        ],
+        [
+          { candidate: mk("liked-1", "Liked Artist"), reasonSeedId: "s2" },
+          { candidate: mk("shared", "Neutral Artist"), reasonSeedId: "s2" },
+        ],
+      ],
+      {
+        likedArtistCounts: new Map([["liked artist", 3]]),
+        recentArtistCounts: new Map([["liked artist", 2]]),
+        artistFeedbackScore: new Map([["skipped artist", -3]]),
+      },
+      2
+    );
+
+    const ids = ranked.map((r) => r.candidate.sourceId);
+    // "shared" appears in both seeds -> consensus boosts it to #1.
+    expect(ids[0]).toBe("shared");
+    // "liked-1" gets liked+recent bonus and ranks ahead of "bad-1" and overflow.
+    expect(ids.indexOf("liked-1")).toBeLessThan(ids.indexOf("bad-1"));
+    // "same-3" exceeds per-artist cap of 2 so it is pushed to overflow after non-repeat artists.
+    expect(ids[ids.length - 1]).toBe("same-3");
+    // "bad-1" is penalized below the first two "Repeat Artist" tracks.
+    expect(ids.indexOf("same-1")).toBeLessThan(ids.indexOf("bad-1"));
+    expect(ids.indexOf("same-2")).toBeLessThan(ids.indexOf("bad-1"));
   });
 });
 

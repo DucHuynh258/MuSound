@@ -417,7 +417,7 @@ export function LyricsContent({
             Chưa tìm thấy lời bài hát
           </p>
           <p className="text-[13px] text-[var(--label-2)]">
-            Hiện chưa có lời bài hát cho bản nhạc này trên LRCLIB.
+            Hiện chưa có lời bài hát cho bản nhạc này.
           </p>
         </div>
         <div className="mt-1 flex flex-wrap items-center justify-center gap-2">

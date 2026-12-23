@@ -1,11 +1,16 @@
-import { MAX_IMPORT_PLAYLIST_TRACKS, type SearchCandidate, extractYouTubePlaylistId } from "@musound/shared";
+import {
+  MAX_IMPORT_PLAYLIST_TRACKS,
+  type SearchCandidate,
+  extractYouTubePlaylistId,
+  extractYouTubeVideoId,
+} from "@musound/shared";
 import { LRUCache } from "lru-cache";
 import { Innertube } from "youtubei.js";
 import { type ResolvedPlaylist, StreamUnavailableError } from "./music.js";
 
 const RELATED_CACHE_MAX_ITEMS = 200;
 const RELATED_CACHE_TTL_MS = 30 * 60 * 1000;
-const RELATED_FETCH_COUNT = 25;
+const RELATED_FETCH_COUNT = 30;
 const DEFAULT_RELATED_LIMIT = 10;
 const SEARCH_TARGET_COUNT = 10;
 const SEARCH_MIN_SONGS_BEFORE_VIDEO_BACKFILL = 5;
@@ -24,6 +29,8 @@ export interface MetadataProvider {
   search(query: string): Promise<SearchCandidate[]>;
   resolvePlaylist(url: string, maxItems?: number): Promise<ResolvedPlaylist>;
   getRelated(sourceId: string, limit?: number): Promise<SearchCandidate[]>;
+  getLyrics?(sourceId: string): Promise<string | null>;
+  resolveUrl?(url: string): Promise<SearchCandidate | null>;
 }
 
 interface RawThumbnail {
@@ -102,6 +109,25 @@ export interface InnertubeLike {
     search(query: string, filters?: { type?: "song" | "video" }): Promise<RawMusicSearchResult>;
     getUpNext(videoId: string, automix?: boolean): Promise<RawPlaylistPanel>;
     getPlaylist(playlistId: string): Promise<RawMusicPlaylist>;
+    getLyrics?(
+      videoId: string
+    ): Promise<{ description?: string | RawTextLike; footer?: string | RawTextLike } | undefined>;
+    getRelated?(
+      videoId: string
+    ): Promise<{ contents?: Array<{ contents?: RawMusicItem[] }> } | null | undefined>;
+    getInfo?(videoId: string): Promise<
+      | {
+          basic_info?: {
+            id?: string;
+            title?: string;
+            author?: string;
+            duration?: number;
+            thumbnail?: RawThumbnail[];
+          };
+        }
+      | null
+      | undefined
+    >;
   };
   getPlaylist(playlistId: string): Promise<RawYouTubePlaylist>;
 }
@@ -334,6 +360,69 @@ export class YouTubeMusicInnerTubeClient implements MetadataProvider {
     return candidates;
   }
 
+  async getLyrics(sourceId: string): Promise<string | null> {
+    const normalizedId = sourceId.trim();
+    if (!normalizedId) {
+      return null;
+    }
+
+    try {
+      const yt = await this.getClient();
+      if (typeof yt.music.getLyrics !== "function") {
+        return null;
+      }
+      const shelf = await yt.music.getLyrics(normalizedId);
+      const text = toCleanText(shelf?.description);
+      return text || null;
+    } catch {
+      return null;
+    }
+  }
+
+  async resolveUrl(url: string): Promise<SearchCandidate | null> {
+    const videoId = extractYouTubeVideoId(url);
+    if (!videoId) {
+      return null;
+    }
+
+    try {
+      const yt = await this.getClient();
+      if (typeof yt.music.getInfo !== "function") {
+        return null;
+      }
+      const info = await yt.music.getInfo(videoId);
+      const basic = info?.basic_info;
+      if (!basic) {
+        return null;
+      }
+
+      const title = toCleanText(basic.title);
+      if (!title || UNAVAILABLE_PLAYLIST_TITLE_PATTERN.test(title)) {
+        return null;
+      }
+
+      const artist = toCleanText(basic.author) || "YouTube Music";
+      const durationSec =
+        typeof basic.duration === "number" &&
+        Number.isFinite(basic.duration) &&
+        basic.duration > 0
+          ? Math.round(basic.duration)
+          : 0;
+      const thumbnailUrl = pickBestThumbnail(basic.thumbnail, videoId);
+
+      return {
+        sourceId: videoId,
+        title,
+        artist,
+        durationSec,
+        thumbnailUrl,
+        webpageUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`,
+      };
+    } catch {
+      return null;
+    }
+  }
+
   async getRelated(sourceId: string, limit = DEFAULT_RELATED_LIMIT): Promise<SearchCandidate[]> {
     const normalizedId = sourceId.trim();
     if (!normalizedId) {
@@ -350,21 +439,71 @@ export class YouTubeMusicInnerTubeClient implements MetadataProvider {
     }
 
     const yt = await this.getClient();
-    const panel = await yt.music.getUpNext(normalizedId);
-    const rawItems = Array.isArray(panel?.contents) ? panel.contents : [];
+    const hasGetRelated = typeof yt.music.getRelated === "function";
+    const [upNextOutcome, relatedOutcome] = await Promise.allSettled([
+      yt.music.getUpNext(normalizedId, true),
+      hasGetRelated ? yt.music.getRelated!(normalizedId) : Promise.resolve(null),
+    ]);
+
+    if (
+      upNextOutcome.status === "rejected" &&
+      (!hasGetRelated || relatedOutcome.status === "rejected")
+    ) {
+      throw upNextOutcome.reason;
+    }
+
+    const upNextItems: SearchCandidate[] = [];
+    if (upNextOutcome.status === "fulfilled" && Array.isArray(upNextOutcome.value?.contents)) {
+      for (const raw of upNextOutcome.value.contents) {
+        const normalized = normalizeMusicItem(raw);
+        if (normalized) {
+          upNextItems.push(normalized);
+        }
+      }
+    }
+
+    const relatedItems: SearchCandidate[] = [];
+    if (
+      relatedOutcome.status === "fulfilled" &&
+      Array.isArray(relatedOutcome.value?.contents)
+    ) {
+      for (const section of relatedOutcome.value.contents) {
+        if (!section || !Array.isArray(section.contents)) {
+          continue;
+        }
+        for (const raw of section.contents) {
+          const normalized = normalizeMusicItem(raw);
+          if (normalized) {
+            relatedItems.push(normalized);
+          }
+        }
+      }
+    }
+
     const seen = new Set<string>([normalizedId]);
     const candidates: SearchCandidate[] = [];
+    const appendCandidate = (item: SearchCandidate) => {
+      if (candidates.length >= RELATED_FETCH_COUNT || seen.has(item.sourceId)) {
+        return;
+      }
+      seen.add(item.sourceId);
+      candidates.push(item);
+    };
 
-    for (const raw of rawItems) {
-      if (candidates.length >= RELATED_FETCH_COUNT) {
-        break;
+    let upIdx = 0;
+    let relIdx = 0;
+    while (
+      candidates.length < RELATED_FETCH_COUNT &&
+      (upIdx < upNextItems.length || relIdx < relatedItems.length)
+    ) {
+      for (let i = 0; i < 2 && upIdx < upNextItems.length; i += 1) {
+        appendCandidate(upNextItems[upIdx]!);
+        upIdx += 1;
       }
-      const normalized = normalizeMusicItem(raw);
-      if (!normalized || seen.has(normalized.sourceId)) {
-        continue;
+      if (relIdx < relatedItems.length) {
+        appendCandidate(relatedItems[relIdx]!);
+        relIdx += 1;
       }
-      seen.add(normalized.sourceId);
-      candidates.push(normalized);
     }
 
     if (candidates.length > 0) {

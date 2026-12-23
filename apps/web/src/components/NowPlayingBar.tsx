@@ -10,6 +10,8 @@ import {
   SkipBack,
   SkipForward,
 } from "lucide-react";
+import { useState } from "react";
+import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { isLocalTrack } from "../lib/localLibrary";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
@@ -20,6 +22,7 @@ import {
   RepeatCycleButton,
   ShuffleToggleButton,
 } from "./PlayerControlPrimitives";
+import { PlayingEqualizer } from "./PlayingEqualizer";
 import { TrackArtwork } from "./TrackArtwork";
 import { VolumeSlider } from "./VolumeSlider";
 import { WaveformScrubber } from "./WaveformScrubber";
@@ -56,47 +59,99 @@ export function NowPlayingBar() {
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const upcomingCount = Math.max(0, queue.length - 1);
   const currentIsLocal = isLocalTrack(currentTrack);
+  const [failedArtworkUrl, setFailedArtworkUrl] = useState<string | null>(null);
+  const artworkUrl = currentTrack?.thumbnailUrl ?? null;
+  const resolvedArtworkUrl =
+    artworkUrl && failedArtworkUrl !== artworkUrl ? artworkUrl : null;
+  const ambientGlow = useTrackAmbientTint(currentTrack, "glow");
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-4 left-64 z-20 hidden px-6 min-[900px]:block">
       <section
         aria-label="Trình phát hiện tại"
-        className="apple-glass pointer-events-auto mx-auto max-w-5xl rounded-2xl px-4 py-3"
+        className="apple-glass relative overflow-hidden pointer-events-auto mx-auto max-w-5xl rounded-2xl px-4 py-3"
       >
-        <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-4">
+        <span className="sr-only" aria-live="polite" aria-atomic="true">
+          {currentTrack
+            ? `${isPlaying ? "Đang phát" : "Tạm dừng"}: ${currentTrack.title} — ${currentTrack.artist}`
+            : "Chưa phát bài hát nào"}
+        </span>
+
+        <div className="relative z-10 grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_auto] items-center gap-4">
           {/* Track identity */}
           <div className="flex min-w-0 items-center gap-3">
-            <button
-              type="button"
-              data-player-dock-target="desktop"
-              disabled={!currentTrack}
-              onClick={() => {
-                if (!currentTrack) {
-                  return;
-                }
-                setLyricsOpen(false);
-                openNowPlaying();
-              }}
-              aria-label="Mở trình phát toàn màn hình"
-              title="Mở trình phát toàn màn hình"
-              className="group apple-press relative shrink-0 cursor-pointer overflow-hidden rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-70"
-            >
-              <div className="transition-transform duration-200 ease-[var(--ease-apple)] group-hover:scale-105 group-focus-visible:scale-105 motion-reduce:transition-none">
-                <TrackArtwork track={currentTrack} isPlaying={isPlaying} />
-              </div>
-              {currentTrack ? (
+            <div className="relative flex shrink-0 items-center">
+              {currentTrack && resolvedArtworkUrl ? (
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-black/45 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
+                  className="np-bar-ambient-tint pointer-events-none absolute -inset-[46px] z-0 transition-opacity duration-500 ease-[var(--ease-apple)] motion-reduce:transition-none"
+                  style={{
+                    opacity: isPlaying ? 0.42 : 0.14,
+                    maskImage:
+                      "radial-gradient(circle at center, black 12%, rgba(0, 0, 0, 0.45) 42%, transparent 72%)",
+                    WebkitMaskImage:
+                      "radial-gradient(circle at center, black 12%, rgba(0, 0, 0, 0.45) 42%, transparent 72%)",
+                  }}
                 >
-                  <Maximize2 className="h-3.5 w-3.5" />
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={resolvedArtworkUrl}
+                    alt=""
+                    aria-hidden="true"
+                    onError={() => setFailedArtworkUrl(resolvedArtworkUrl)}
+                    className="h-full w-full scale-150 rounded-full object-cover blur-2xl saturate-[1.85] brightness-110 transform-gpu dark:mix-blend-screen"
+                  />
                 </span>
+              ) : currentTrack && ambientGlow ? (
+                <span
+                  aria-hidden="true"
+                  className="np-bar-ambient-tint pointer-events-none absolute -inset-[42px] z-0 rounded-full blur-xl transition-opacity duration-500 ease-[var(--ease-apple)] motion-reduce:transition-none"
+                  style={{
+                    opacity: isPlaying ? 0.55 : 0.18,
+                    backgroundImage: `radial-gradient(circle at center, ${ambientGlow}, transparent 70%)`,
+                  }}
+                />
               ) : null}
-            </button>
+              <button
+                type="button"
+                data-player-dock-target="desktop"
+                disabled={!currentTrack}
+                onClick={() => {
+                  if (!currentTrack) {
+                    return;
+                  }
+                  setLyricsOpen(false);
+                  openNowPlaying();
+                }}
+                aria-label="Mở trình phát toàn màn hình"
+                title="Mở trình phát toàn màn hình"
+                className="group apple-press relative z-10 shrink-0 cursor-pointer overflow-hidden rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent)] disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                <div
+                  className={`transition-[scale,transform,opacity] duration-300 ease-[var(--ease-apple)] group-hover:scale-105 group-focus-visible:scale-105 motion-reduce:transition-none ${currentTrack && !isPlaying ? "scale-[0.94] opacity-90" : "scale-100 opacity-100"
+                    }`}
+                >
+                  <TrackArtwork track={currentTrack} isPlaying={isPlaying} />
+                </div>
+                {currentTrack ? (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center rounded-lg bg-black/45 text-white opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </span>
+                ) : null}
+              </button>
+            </div>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[14px] font-semibold text-[var(--label)]">
-                {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
-              </p>
+              <div className="flex min-w-0 items-center gap-1.5">
+                {currentTrack ? (
+                  <PlayingEqualizer isPlaying={isPlaying} className="shrink-0" />
+                ) : null}
+                <p className="min-w-0 truncate text-[14px] font-semibold text-[var(--label)]">
+                  {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
+                </p>
+              </div>
               <p className="truncate text-[12px] text-[var(--label-2)]">
                 {currentTrack
                   ? `${currentTrack.artist} · ${isPlaying ? "Đang phát" : "Tạm dừng"}${playbackMode === "youtube_iframe" ? " · Dự phòng YouTube" : ""}`
@@ -251,7 +306,7 @@ export function NowPlayingBar() {
         {playbackError ? (
           <div
             role="alert"
-            className="mt-2 flex items-center gap-1.5 text-[12px] text-[var(--danger-text)]"
+            className="relative z-10 mt-2 flex items-center gap-1.5 text-[12px] text-[var(--danger-text)]"
           >
             <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>{playbackError}</span>

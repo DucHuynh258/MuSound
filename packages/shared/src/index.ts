@@ -488,7 +488,7 @@ export type NonMusicSegment = z.infer<typeof nonMusicSegmentSchema>;
 export const lyricsStatusSchema = z.enum(["synced", "plain", "instrumental", "not_found"]);
 export type LyricsStatus = z.infer<typeof lyricsStatusSchema>;
 
-export const lyricsSourceSchema = z.enum(["lrclib"]);
+export const lyricsSourceSchema = z.enum(["lrclib", "ytmusic", "manual"]);
 export type LyricsSource = z.infer<typeof lyricsSourceSchema>;
 
 export const lyricLineSchema = z.object({
