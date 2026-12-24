@@ -8,6 +8,7 @@ import {
   addPlaylistTrackInputSchema,
   createPlaylistInputSchema,
   deletePlaylistResponseSchema,
+  importCollectionInputSchema,
   importYouTubePlaylistInputSchema,
   importYouTubePlaylistResponseSchema,
   playlistDetailResponseSchema,
@@ -169,6 +170,146 @@ async function loadPlaylistDetail(
   };
 }
 
+async function importCandidatesIntoPlaylist(params: {
+  userId: string;
+  targetPlaylist: PlaylistRow | null;
+  defaultName: string;
+  overrideName?: string;
+  description: string | null;
+  coverUrl?: string | null;
+  entries: SearchCandidate[];
+  truncated: boolean;
+  res: Response;
+}): Promise<void> {
+  if (!db) {
+    sendDbUnavailable(params.res);
+    return;
+  }
+
+  const truncated = params.truncated || params.entries.length > MAX_IMPORT_PLAYLIST_TRACKS;
+  const cappedEntries = params.entries.slice(0, MAX_IMPORT_PLAYLIST_TRACKS);
+
+  const seenSourceIds = new Set<string>();
+  const uniqueEntries: SearchCandidate[] = [];
+  let skippedCount = 0;
+
+  for (const entry of cappedEntries) {
+    if (seenSourceIds.has(entry.sourceId)) {
+      skippedCount += 1;
+      continue;
+    }
+    seenSourceIds.add(entry.sourceId);
+    uniqueEntries.push(entry);
+  }
+
+  const txResult = await db.transaction(async (tx) => {
+    const trackIdBySourceId = new Map<string, string>();
+    if (uniqueEntries.length > 0) {
+      const upsertedTracks = await upsertYouTubeTracks(tx, uniqueEntries);
+      for (const row of upsertedTracks) {
+        if (row.sourceId) {
+          trackIdBySourceId.set(row.sourceId, row.id);
+        }
+      }
+    }
+
+    let playlistRow: PlaylistRow;
+    let existingTrackIds = new Set<string>();
+    let nextPosition = 0;
+
+    if (params.targetPlaylist) {
+      const existingEntries = await tx
+        .select({ trackId: playlistTracks.trackId, position: playlistTracks.position })
+        .from(playlistTracks)
+        .where(eq(playlistTracks.playlistId, params.targetPlaylist.id));
+
+      existingTrackIds = new Set(existingEntries.map((row) => row.trackId));
+      nextPosition =
+        existingEntries.length > 0
+          ? Math.max(...existingEntries.map((row) => row.position)) + 1
+          : 0;
+
+      const [touched] = await tx
+        .update(playlists)
+        .set({ updatedAt: new Date() })
+        .where(eq(playlists.id, params.targetPlaylist.id))
+        .returning();
+      playlistRow = touched ?? params.targetPlaylist;
+    } else {
+      const playlistName = (
+        params.overrideName?.trim() ||
+        params.defaultName.trim() ||
+        "Playlist YouTube"
+      ).slice(0, 120);
+      const playlistDescription = params.description?.trim()
+        ? params.description.trim().slice(0, 500)
+        : null;
+
+      const [created] = await tx
+        .insert(playlists)
+        .values({
+          userId: params.userId,
+          name: playlistName,
+          description: playlistDescription,
+          coverUrl: params.coverUrl ?? null,
+        })
+        .returning();
+
+      if (!created) {
+        throw new Error("Không thể tạo playlist khi nhập từ YouTube");
+      }
+      playlistRow = created;
+    }
+
+    const rowsToInsert: Array<{ playlistId: string; trackId: string; position: number }> = [];
+    for (const entry of uniqueEntries) {
+      const trackId = trackIdBySourceId.get(entry.sourceId);
+      if (!trackId) {
+        continue;
+      }
+      if (existingTrackIds.has(trackId)) {
+        skippedCount += 1;
+        continue;
+      }
+      existingTrackIds.add(trackId);
+      rowsToInsert.push({
+        playlistId: playlistRow.id,
+        trackId,
+        position: nextPosition,
+      });
+      nextPosition += 1;
+    }
+
+    let importedCount = 0;
+    if (rowsToInsert.length > 0) {
+      const inserted = await tx
+        .insert(playlistTracks)
+        .values(rowsToInsert)
+        .onConflictDoNothing()
+        .returning({ trackId: playlistTracks.trackId });
+      importedCount = inserted.length;
+      skippedCount += rowsToInsert.length - importedCount;
+    }
+
+    return { playlistRow, importedCount, skippedCount };
+  });
+
+  const detail = await loadPlaylistDetail(txResult.playlistRow.id, txResult.playlistRow);
+  if (!detail) {
+    params.res.status(404).json({ error: "Không tìm thấy playlist", code: "PLAYLIST_NOT_FOUND" });
+    return;
+  }
+
+  params.res.status(params.targetPlaylist ? 200 : 201).json(
+    importYouTubePlaylistResponseSchema.parse({
+      playlist: detail,
+      importedCount: txResult.importedCount,
+      skippedCount: txResult.skippedCount,
+      truncated,
+    })
+  );
+}
+
 export function createPlaylistsRouter(
   cacheManager?: CacheManager,
   musicProvider?: MusicProvider
@@ -314,128 +455,72 @@ export function createPlaylistsRouter(
       throw error;
     }
 
-    const truncated = resolved.truncated || resolved.entries.length > MAX_IMPORT_PLAYLIST_TRACKS;
-    const cappedEntries = resolved.entries.slice(0, MAX_IMPORT_PLAYLIST_TRACKS);
-
-    const seenSourceIds = new Set<string>();
-    const uniqueEntries: SearchCandidate[] = [];
-    let skippedCount = 0;
-
-    for (const entry of cappedEntries) {
-      if (seenSourceIds.has(entry.sourceId)) {
-        skippedCount += 1;
-        continue;
-      }
-      seenSourceIds.add(entry.sourceId);
-      uniqueEntries.push(entry);
-    }
-
-    const txResult = await db.transaction(async (tx) => {
-      const trackIdBySourceId = new Map<string, string>();
-      if (uniqueEntries.length > 0) {
-        const upsertedTracks = await upsertYouTubeTracks(tx, uniqueEntries);
-        for (const row of upsertedTracks) {
-          if (row.sourceId) {
-            trackIdBySourceId.set(row.sourceId, row.id);
-          }
-        }
-      }
-
-      let playlistRow: PlaylistRow;
-      let existingTrackIds = new Set<string>();
-      let nextPosition = 0;
-
-      if (targetPlaylist) {
-        const existingEntries = await tx
-          .select({ trackId: playlistTracks.trackId, position: playlistTracks.position })
-          .from(playlistTracks)
-          .where(eq(playlistTracks.playlistId, targetPlaylist.id));
-
-        existingTrackIds = new Set(existingEntries.map((row) => row.trackId));
-        nextPosition =
-          existingEntries.length > 0
-            ? Math.max(...existingEntries.map((row) => row.position)) + 1
-            : 0;
-
-        const [touched] = await tx
-          .update(playlists)
-          .set({ updatedAt: new Date() })
-          .where(eq(playlists.id, targetPlaylist.id))
-          .returning();
-        playlistRow = touched ?? targetPlaylist;
-      } else {
-        const playlistName = (
-          parsed.data.name?.trim() ||
-          resolved.title.trim() ||
-          "Playlist YouTube"
-        ).slice(0, 120);
-        const playlistDescription = resolved.description?.trim()
-          ? resolved.description.trim().slice(0, 500)
-          : null;
-
-        const [created] = await tx
-          .insert(playlists)
-          .values({
-            userId: req.user!.id,
-            name: playlistName,
-            description: playlistDescription,
-            coverUrl: null,
-          })
-          .returning();
-
-        if (!created) {
-          throw new Error("Không thể tạo playlist khi nhập từ YouTube");
-        }
-        playlistRow = created;
-      }
-
-      const rowsToInsert: Array<{ playlistId: string; trackId: string; position: number }> = [];
-      for (const entry of uniqueEntries) {
-        const trackId = trackIdBySourceId.get(entry.sourceId);
-        if (!trackId) {
-          continue;
-        }
-        if (existingTrackIds.has(trackId)) {
-          skippedCount += 1;
-          continue;
-        }
-        existingTrackIds.add(trackId);
-        rowsToInsert.push({
-          playlistId: playlistRow.id,
-          trackId,
-          position: nextPosition,
-        });
-        nextPosition += 1;
-      }
-
-      let importedCount = 0;
-      if (rowsToInsert.length > 0) {
-        const inserted = await tx
-          .insert(playlistTracks)
-          .values(rowsToInsert)
-          .onConflictDoNothing()
-          .returning({ trackId: playlistTracks.trackId });
-        importedCount = inserted.length;
-        skippedCount += rowsToInsert.length - importedCount;
-      }
-
-      return { playlistRow, importedCount, skippedCount };
+    await importCandidatesIntoPlaylist({
+      userId: req.user!.id,
+      targetPlaylist,
+      defaultName: resolved.title,
+      overrideName: parsed.data.name,
+      description: resolved.description,
+      entries: resolved.entries,
+      truncated: resolved.truncated,
+      res,
     });
+  });
 
-    const detail = await loadPlaylistDetail(txResult.playlistRow.id, txResult.playlistRow);
-    if (!detail) {
-      res.status(404).json({ error: "Không tìm thấy playlist", code: "PLAYLIST_NOT_FOUND" });
+  router.post("/import-collection", requireAuth, async (req, res) => {
+    if (!db) {
+      sendDbUnavailable(res);
       return;
     }
 
-    res.status(targetPlaylist ? 200 : 201).json(
-      importYouTubePlaylistResponseSchema.parse({
-        playlist: detail,
-        importedCount: txResult.importedCount,
-        skippedCount: txResult.skippedCount,
-        truncated,
-      })
-    );
+    const parsed = importCollectionInputSchema.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      sendValidationError(res, parsed.error, "Thông tin lưu bộ sưu tập không hợp lệ");
+      return;
+    }
+
+    if (!musicProvider || typeof musicProvider.getCollectionDetail !== "function") {
+      res.status(503).json({
+        error: "Nguồn dữ liệu YouTube Music chưa sẵn sàng",
+        code: STREAM_UNAVAILABLE,
+      });
+      return;
+    }
+
+    let targetPlaylist: PlaylistRow | null = null;
+    if (parsed.data.targetPlaylistId) {
+      targetPlaylist = await requireOwnedPlaylist(parsed.data.targetPlaylistId, req.user!.id, res);
+      if (!targetPlaylist) {
+        return;
+      }
+    }
+
+    let detail;
+    try {
+      detail = await musicProvider.getCollectionDetail(parsed.data.kind, parsed.data.id);
+    } catch (error) {
+      if (error instanceof StreamUnavailableError) {
+        res.status(503).json({
+          code: STREAM_UNAVAILABLE,
+          message: error.message,
+          error: error.message,
+        });
+        return;
+      }
+      throw error;
+    }
+
+    await importCandidatesIntoPlaylist({
+      userId: req.user!.id,
+      targetPlaylist,
+      defaultName: detail.title,
+      overrideName: parsed.data.name,
+      description: detail.description ?? detail.subtitle,
+      coverUrl: detail.thumbnailUrl,
+      entries: detail.tracks,
+      truncated: detail.tracks.length > MAX_IMPORT_PLAYLIST_TRACKS,
+      res,
+    });
   });
 
   router.get("/:id", requireAuth, async (req, res) => {

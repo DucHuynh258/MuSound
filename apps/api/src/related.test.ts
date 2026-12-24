@@ -435,7 +435,7 @@ describe("GET /api/tracks/:id/related HTTP seam", () => {
     });
 
     // 1. Provider throws error on YouTube seed -> library_fallback
-    // Order: same artist -> liked/uploaded library tracks -> play history -> recently cached
+    // v5 novelty-first order: unheard YouTube tracks (same-artist first, cachedTrack) before liked/history
     fakeMusic.failRelatedForIds.add(ytSeed.sourceId!);
     const fallbackRes = await alice
       .get(`/api/tracks/${ytSeed.id}/related`)
@@ -448,9 +448,16 @@ describe("GET /api/tracks/:id/related HTTP seam", () => {
     expect(returnedIds).not.toContain(ytSeed.id);
     expect(returnedIds).not.toContain(aliceUploadSeed.id);
     expect(returnedIds).not.toContain(bobPrivateUpload.id);
-    expect(returnedIds.slice(1, 3)).toEqual([aliceLikedTrack.id, aliceOtherUpload.id]);
-    expect(returnedIds).toContain(aliceHistoryTrack.id);
     expect(returnedIds).toContain(cachedTrack.id);
+    const cachedIdx = returnedIds.indexOf(cachedTrack.id);
+    const likedIdx = returnedIds.indexOf(aliceLikedTrack.id);
+    const historyIdx = returnedIds.indexOf(aliceHistoryTrack.id);
+    if (likedIdx !== -1) {
+      expect(cachedIdx).toBeLessThan(likedIdx);
+    }
+    if (historyIdx !== -1) {
+      expect(cachedIdx).toBeLessThan(historyIdx);
+    }
 
     // 2. Upload seed skips MusicProvider entirely -> library_fallback
     const callsBeforeUploadSeed = fakeMusic.relatedCalls.length;

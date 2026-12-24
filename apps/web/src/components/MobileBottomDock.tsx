@@ -1,6 +1,6 @@
 "use client";
 
-import { Home, Library, Search, User as UserIcon } from "lucide-react";
+import { Compass, Home, Library, Search } from "lucide-react";
 import {
   type CSSProperties,
   type MouseEvent,
@@ -13,10 +13,10 @@ import { useMobileDockScroll } from "../hooks/useMobileDockScroll";
 import { computeScrubTabIndex } from "../lib/mobileDockScroll";
 import { MobileMiniPlayer } from "./MobileMiniPlayer";
 
-export type MobileDockTab = "home" | "library" | "account" | "search";
+export type MobileDockTab = "home" | "explore" | "library" | "search";
 
 interface MobileBottomDockProps {
-  activeTab: MobileDockTab;
+  activeTab: MobileDockTab | "account";
   onSelectTab: (tab: MobileDockTab) => void;
 }
 
@@ -26,8 +26,8 @@ const MOBILE_TABS: readonly {
   icon: typeof Home;
 }[] = [
   { id: "home", label: "Trang chủ", icon: Home },
+  { id: "explore", label: "Khám phá", icon: Compass },
   { id: "library", label: "Thư viện", icon: Library },
-  { id: "account", label: "Tài khoản", icon: UserIcon },
   { id: "search", label: "Tìm kiếm", icon: Search },
 ];
 
@@ -51,7 +51,7 @@ export function MobileBottomDock({ activeTab, onSelectTab }: MobileBottomDockPro
   const suppressClickRef = useRef(false);
 
   useEffect(() => {
-    if (activeTab !== "search") {
+    if (activeTab !== "search" && activeTab !== "account") {
       setLastPrimaryTab(activeTab);
     }
   }, [activeTab]);
@@ -64,16 +64,16 @@ export function MobileBottomDock({ activeTab, onSelectTab }: MobileBottomDockPro
     }
   }, [isCollapsed]);
 
-  const isPillHidden = isCollapsed && activeTab === "search";
-  const activeIndex = Math.max(
-    0,
-    MOBILE_TABS.findIndex((tab) => tab.id === activeTab)
-  );
+  const isAccountView = activeTab === "account";
+  const isPillHidden = isAccountView || (isCollapsed && activeTab === "search");
+  const foundIndex = MOBILE_TABS.findIndex((tab) => tab.id === activeTab);
+  const activeIndex = foundIndex >= 0 ? foundIndex : Math.max(0, MOBILE_TABS.findIndex((tab) => tab.id === lastPrimaryTab));
   const pillIndex = scrubIndex ?? activeIndex;
   const effectivePillIndex = isCollapsed ? Math.min(2, pillIndex) : pillIndex;
   const isScrubbing = scrubIndex !== null;
 
-  const leftOrbTabId = activeTab === "search" ? lastPrimaryTab : activeTab;
+  const leftOrbTabId =
+    activeTab === "search" || activeTab === "account" ? lastPrimaryTab : activeTab;
   const leftOrbEntry =
     MOBILE_TABS.find((tab) => tab.id === leftOrbTabId) ?? MOBILE_TABS[0];
   const LeftOrbIcon = leftOrbEntry.icon;
@@ -243,7 +243,10 @@ export function MobileBottomDock({ activeTab, onSelectTab }: MobileBottomDockPro
               onClick={expandDock}
               className="apple-dock-orb-icon absolute left-0 top-0 flex h-full w-[var(--dock-orb)] items-center justify-center rounded-full focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--accent)]"
               style={{
-                color: activeTab !== "search" ? "var(--accent-text)" : "var(--label)",
+                color:
+                  activeTab !== "search" && activeTab !== "account"
+                    ? "var(--accent-text)"
+                    : "var(--label)",
               }}
             >
               <LeftOrbIcon className="h-[22px] w-[22px]" aria-hidden="true" />

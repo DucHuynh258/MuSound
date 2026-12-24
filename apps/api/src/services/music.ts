@@ -9,16 +9,28 @@ import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import {
+  type ExploreMoodResponse,
+  type ExploreOverviewResponse,
+  type ExploreRegion,
+  type ExternalCollectionDetail,
+  type ExternalCollectionKind,
   MAX_IMPORT_PLAYLIST_TRACKS,
   STREAM_UNAVAILABLE,
   type SearchCandidate,
+  type SearchCollectionCandidate,
   extractYouTubePlaylistId,
   extractYouTubeVideoId,
 } from "@musound/shared";
 import { LRUCache } from "lru-cache";
 import type { Env } from "../lib/env.js";
 import { parseByteRange } from "./storage.js";
-import { type MetadataProvider, YouTubeMusicInnerTubeClient } from "./ytMusicMetadata.js";
+import {
+  type DiscoveryPool,
+  type MetadataProvider,
+  type SearchCatalogOptions,
+  type SearchCatalogResult,
+  YouTubeMusicInnerTubeClient,
+} from "./ytMusicMetadata.js";
 
 const DIRECT_STREAM_CACHE_MAX_ITEMS = 200;
 const DIRECT_STREAM_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -111,9 +123,22 @@ export interface StreamProbeInfo {
 
 export interface MusicProvider {
   search(query: string): Promise<SearchCandidate[]>;
+  searchCatalog?(query: string, options?: SearchCatalogOptions): Promise<SearchCatalogResult>;
+  getSearchSuggestions?(query: string, source?: "ytmusic" | "youtube"): Promise<string[]>;
   resolveUrl(url: string): Promise<SearchCandidate>;
   resolvePlaylist(url: string, maxItems?: number): Promise<ResolvedPlaylist>;
   getRelated(sourceId: string, limit?: number): Promise<SearchCandidate[]>;
+  getDiscoveryPool?(sourceId: string): Promise<DiscoveryPool>;
+  getExploreOverview?(region?: ExploreRegion): Promise<ExploreOverviewResponse>;
+  getMoodCategory?(params: string, region?: ExploreRegion): Promise<ExploreMoodResponse>;
+  getCollectionDetail?(
+    kind: ExternalCollectionKind,
+    id: string
+  ): Promise<ExternalCollectionDetail>;
+  getAlbumsForArtists?(
+    seedSourceIds: readonly string[],
+    artistNames: readonly string[]
+  ): Promise<SearchCollectionCandidate[]>;
   getLyrics?(sourceId: string): Promise<string | null>;
   getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo>;
   probeStream?(sourceId: string): Promise<StreamProbeInfo>;
@@ -1165,6 +1190,124 @@ export class HybridMusicProvider implements MusicProvider {
       // Fail-open to yt-dlp fallback
     }
     return this.fallbackProvider.search(query);
+  }
+
+  async searchCatalog(
+    query: string,
+    options: SearchCatalogOptions = {}
+  ): Promise<SearchCatalogResult> {
+    const source = options.source ?? "ytmusic";
+    const type = options.type ?? (source === "youtube" ? "video" : "song");
+    if (this.metadataProvider.searchCatalog) {
+      try {
+        const result = await this.metadataProvider.searchCatalog(query, { source, type });
+        if (result.candidates.length > 0 || result.collections.length > 0) {
+          return result;
+        }
+      } catch {
+        // Fail-open to yt-dlp for track/video searches
+      }
+    } else if (source === "ytmusic" && (type === "song" || type === "video")) {
+      try {
+        const results = await this.metadataProvider.search(query);
+        if (results.length > 0) {
+          return { candidates: results, collections: [] };
+        }
+      } catch {
+        // Fail-open below
+      }
+    }
+
+    if (source === "youtube" || type === "song" || type === "video") {
+      const fallback = await this.fallbackProvider.search(query);
+      return { candidates: fallback, collections: [] };
+    }
+    return { candidates: [], collections: [] };
+  }
+
+  async getSearchSuggestions(query: string, source: "ytmusic" | "youtube" = "ytmusic"): Promise<string[]> {
+    if (this.metadataProvider.getSearchSuggestions) {
+      return this.metadataProvider.getSearchSuggestions(query, source).catch(() => []);
+    }
+    return [];
+  }
+
+  async getDiscoveryPool(sourceId: string): Promise<DiscoveryPool> {
+    if (this.metadataProvider.getDiscoveryPool) {
+      try {
+        const pool = await this.metadataProvider.getDiscoveryPool(sourceId);
+        if (
+          pool.relatedSongs.length > 0 ||
+          pool.upNextSongs.length > 0 ||
+          pool.similarArtistTracks.length > 0
+        ) {
+          return pool;
+        }
+      } catch {
+        // Fail-open to fallbackProvider.getRelated
+      }
+    }
+    const fallback = await this.fallbackProvider.getRelated(sourceId);
+    return {
+      relatedSongs: [],
+      upNextSongs: fallback,
+      similarArtists: [],
+      similarArtistTracks: [],
+      relatedAlbums: [],
+    };
+  }
+
+  async getExploreOverview(region: ExploreRegion = "VN"): Promise<ExploreOverviewResponse> {
+    if (this.metadataProvider.getExploreOverview) {
+      return this.metadataProvider.getExploreOverview(region);
+    }
+    return { region, moods: [], shelves: [] };
+  }
+
+  async getMoodCategory(
+    params: string,
+    region: ExploreRegion = "VN"
+  ): Promise<ExploreMoodResponse> {
+    if (this.metadataProvider.getMoodCategory) {
+      return this.metadataProvider.getMoodCategory(params, region);
+    }
+    return { region, params, title: "", shelves: [] };
+  }
+
+  async getCollectionDetail(
+    kind: ExternalCollectionKind,
+    id: string
+  ): Promise<ExternalCollectionDetail> {
+    if (this.metadataProvider.getCollectionDetail) {
+      return this.metadataProvider.getCollectionDetail(kind, id);
+    }
+    if (kind === "playlist") {
+      const resolved = await this.fallbackProvider.resolvePlaylist(
+        `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`
+      );
+      return {
+        kind: "playlist",
+        id: resolved.playlistId,
+        title: resolved.title,
+        subtitle: null,
+        description: resolved.description,
+        thumbnailUrl: resolved.entries[0]?.thumbnailUrl ?? null,
+        year: null,
+        trackCount: resolved.entries.length,
+        tracks: resolved.entries,
+      };
+    }
+    throw new StreamUnavailableError("Không thể tải chi tiết album lúc này");
+  }
+
+  async getAlbumsForArtists(
+    seedSourceIds: readonly string[],
+    artistNames: readonly string[]
+  ): Promise<SearchCollectionCandidate[]> {
+    if (this.metadataProvider.getAlbumsForArtists) {
+      return this.metadataProvider.getAlbumsForArtists(seedSourceIds, artistNames).catch(() => []);
+    }
+    return [];
   }
 
   async resolveUrl(url: string): Promise<SearchCandidate> {

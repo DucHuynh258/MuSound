@@ -10,6 +10,7 @@ import {
   ListPlus,
   MoreHorizontal,
   Quote,
+  Radio,
   Share2,
   ThumbsDown,
 } from "lucide-react";
@@ -58,6 +59,7 @@ export function PlayerMoreMenu({
   const deleteOfflineTrack = useOfflineStore((state) => state.deleteOfflineTrack);
 
   const markNotInterested = usePlayerStore((state) => state.markNotInterested);
+  const startRadio = usePlayerStore((state) => state.startRadio);
   const nextTrack = usePlayerStore((state) => state.nextTrack);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const queue = usePlayerStore((state) => state.queue);
@@ -202,6 +204,15 @@ export function PlayerMoreMenu({
     });
   };
 
+  const handleStartRadio = () => {
+    if (!track || currentIsLocal) {
+      return;
+    }
+    setOpen(false);
+    startRadio(track);
+    useToastStore.getState().showToast(`Đã tạo Radio theo ${track.title}`, { tone: "success" });
+  };
+
   const handleSuggestLess = () => {
     if (!track || currentIsLocal) {
       return;
@@ -310,6 +321,18 @@ export function PlayerMoreMenu({
                 >
                   <span>Thêm vào playlist</span>
                   <ListPlus className="h-4 w-4 shrink-0 text-white/80" aria-hidden="true" />
+                </button>
+              ) : null}
+
+              {!currentIsLocal ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={handleStartRadio}
+                  className="apple-press-subtle flex min-h-[42px] w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[14px] font-medium text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/80"
+                >
+                  <span>Tạo Radio từ bài này</span>
+                  <Radio className="h-4 w-4 shrink-0 text-white/80" aria-hidden="true" />
                 </button>
               ) : null}
 

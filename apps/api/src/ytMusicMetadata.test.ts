@@ -9,6 +9,8 @@ import {
   type InnertubeLike,
   type MetadataProvider,
   YouTubeMusicInnerTubeClient,
+  isNoisyExploreTrack,
+  parsePlayCountText,
 } from "./services/ytMusicMetadata.js";
 
 function createFakeFallbackProvider(): MusicProvider {
@@ -350,7 +352,7 @@ describe("YouTubeMusicInnerTubeClient", () => {
     const merged = await client.getRelated("seed-mix", 10);
     expect(getUpNext).toHaveBeenCalledWith("seed-mix", true);
     expect(getRelated).toHaveBeenCalledWith("seed-mix");
-    expect(merged.map((r) => r.sourceId)).toEqual(["up-1", "up-2", "rel-1", "up-3", "rel-2"]);
+    expect(merged.map((r) => r.sourceId)).toEqual(["rel-1", "up-1", "rel-2", "up-2", "up-3"]);
 
     const degraded = await client.getRelated("seed-fallback-rel", 10);
     expect(degraded.map((r) => r.sourceId)).toEqual(["rel-only"]);
@@ -484,5 +486,306 @@ describe("HybridMusicProvider", () => {
     // getLyrics delegates to metadataProvider and swallows errors
     expect(await hybrid.getLyrics("ytm-url-1")).toBe("Plain YTMusic Lyrics");
     expect(await hybrid.getLyrics("err-id")).toBeNull();
+  });
+});
+
+describe("YouTubeMusicInnerTubeClient Explore charts & VN mood localization", () => {
+  it("replaces noisy Thịnh hành shelf with FEmusic_charts Top 100 playlist tracks and filters non_music_track", async () => {
+    const execute = vi.fn(async (_endpoint: string, args?: Record<string, unknown>) => {
+      if (args?.browseId === "FEmusic_charts") {
+        return {
+          data: {
+            contents: {
+              singleColumnBrowseResultsRenderer: {
+                tabs: [
+                  {
+                    tabRenderer: {
+                      content: {
+                        sectionListRenderer: {
+                          contents: [
+                            {
+                              musicCarouselShelfRenderer: {
+                                contents: [
+                                  {
+                                    musicTwoRowItemRenderer: {
+                                      title: { runs: [{ text: "20 video thịnh hành tại Việt Nam" }] },
+                                      subtitle: { runs: [{ text: "YouTube" }] },
+                                      navigationEndpoint: {
+                                        browseEndpoint: {
+                                          browseId: "VLOLAK5uy_trending_vn",
+                                        },
+                                      },
+                                    },
+                                  },
+                                  {
+                                    musicTwoRowItemRenderer: {
+                                      title: { runs: [{ text: "100 video nhạc hàng đầu tại Việt Nam" }] },
+                                      subtitle: { runs: [{ text: "YouTube Music" }] },
+                                      navigationEndpoint: {
+                                        browseEndpoint: {
+                                          browseId: "VLPL4fGSI1pDJn4FPCRZtojwqQro5GPY6cuV",
+                                        },
+                                      },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        };
+      }
+      if (args?.browseId === "FEmusic_moods_and_genres") {
+        return { data: { sections: [] } };
+      }
+      return { data: {} };
+    });
+
+    const getPlaylist = vi.fn(async () => ({
+      items: [
+        { id: "chart-1", item_type: "video", title: "SUPERCAR", artists: [{ name: "Sơn Tùng M-TP" }], duration: { seconds: 200 } },
+        { id: "skip-1", item_type: "non_music_track", title: "TV Show Clip", artists: [{ name: "TV" }], duration: { seconds: 300 } },
+        { id: "skip-bolero", item_type: "song", title: "ĐA TẠ | Ca Nhạc BOLERO", artists: [{ name: "Bolero Phòng Trà VIP" }], duration: { seconds: 240 } },
+        { id: "skip-ai", item_type: "video", title: "NỖI ĐAU - MỸ NHUNG AI", artists: [{ name: "Mỹ Nhung" }], duration: { seconds: 220 } },
+        { id: "skip-beat", item_type: "video", title: "Tình Xa Ngàn Lối (Disco Beat Tone Nữ)", artists: [{ name: "Ánh Như" }], duration: { seconds: 230 } },
+        { id: "chart-2", item_type: "song", title: "NGƯỜI DƯNG", artists: [{ name: "Jack - J97" }], duration: { seconds: 210 } },
+      ],
+    }));
+
+    const getExplore = vi.fn(async () => ({
+      sections: [
+        {
+          header: { title: "Thịnh hành" },
+          contents: [
+            { id: "noisy-1", item_type: "video", title: "Noisy Viral Clip", authors: [{ name: "X" }] },
+          ],
+        },
+        {
+          header: { title: "Video nhạc mới" },
+          contents: [
+            { id: "mv-1", item_type: "video", title: "New MV", authors: [{ name: "Artist MV" }] },
+          ],
+        },
+      ],
+    }));
+
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search: vi.fn(), getUpNext: vi.fn(), getPlaylist, getExplore },
+        getPlaylist: vi.fn(),
+        actions: { execute },
+      }),
+    });
+
+    const overview = await client.getExploreOverview("VN");
+    expect(getPlaylist).toHaveBeenCalledWith("PL4fGSI1pDJn4FPCRZtojwqQro5GPY6cuV");
+    expect(overview.shelves[0]?.title).toBe("Bảng xếp hạng");
+    expect(overview.shelves[0]?.subtitle).toBe("100 video nhạc hàng đầu tại Việt Nam");
+    expect(overview.shelves[0]?.items.map((item) => (item.kind === "track" ? item.track.sourceId : ""))).toEqual([
+      "chart-1",
+      "chart-2",
+    ]);
+    expect(overview.shelves.some((s) => s.title === "Thịnh hành")).toBe(false);
+    expect(overview.shelves.some((s) => s.title === "Video nhạc mới")).toBe(true);
+    expect(overview.shelves.some((s) => s.title === "Bảng xếp hạng nổi bật")).toBe(true);
+  });
+
+  it("localizes VN mood categories, drops Bollywood editorial shelves, and skips localization for foreign genres like K-Pop", async () => {
+    const search = vi.fn(async (query: string, filters?: { type?: "song" | "video" | "album" | "playlist" }) => {
+      if (filters?.type === "playlist") {
+        return {
+          playlists: {
+            contents: [
+              { id: "VLPL_vn_sad", item_type: "playlist", title: `PL ${query}`, subtitle: "YouTube Music" },
+              { id: "VLPL_bolero", item_type: "playlist", title: "Liên Khúc Bolero Buồn", subtitle: "Phòng trà" },
+            ],
+          },
+        };
+      }
+      return {
+        songs: {
+          contents: [
+            { id: "vn-s1", item_type: "song", title: `Song ${query}`, artists: [{ name: "Ca sĩ Việt" }], duration: { seconds: 220 } },
+            { id: "vn-lk", item_type: "song", title: "LK Nỗi Buồn Hoa Phượng", artists: [{ name: "Như Quỳnh" }], duration: { seconds: 300 } },
+          ],
+        },
+      };
+    });
+
+    const execute = vi.fn(async (_endpoint: string, args?: Record<string, unknown>) => {
+      const catTitle = args?.params === "params-kpop" ? "K-Pop" : "Buồn";
+      return {
+        data: {
+          header: { musicHeaderRenderer: { title: { runs: [{ text: catTitle }] } } },
+          contents: {
+            singleColumnBrowseResultsRenderer: {
+              tabs: [
+                {
+                  tabRenderer: {
+                    content: {
+                      sectionListRenderer: {
+                        contents: [
+                          {
+                            musicCarouselShelfRenderer: {
+                              header: { musicCarouselShelfBasicHeaderRenderer: { title: { runs: [{ text: "Nhạc buồn Bollywood" }] } } },
+                              contents: [
+                                {
+                                  musicTwoRowItemRenderer: {
+                                    title: { runs: [{ text: "Bollywood Sad" }] },
+                                    subtitle: { runs: [{ text: "YT Music" }] },
+                                    navigationEndpoint: { browseEndpoint: { browseId: "VLPL_bolly" } },
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                          {
+                            musicCarouselShelfRenderer: {
+                              header: { musicCarouselShelfBasicHeaderRenderer: { title: { runs: [{ text: "Buồn thương" }] } } },
+                              contents: [
+                                {
+                                  musicTwoRowItemRenderer: {
+                                    title: { runs: [{ text: "Sad Bangers" }] },
+                                    subtitle: { runs: [{ text: "YT Music" }] },
+                                    navigationEndpoint: { browseEndpoint: { browseId: "VLPL_sad" } },
+                                  },
+                                },
+                              ],
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      };
+    });
+
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search, getUpNext: vi.fn(), getPlaylist: vi.fn() },
+        getPlaylist: vi.fn(),
+        actions: { execute },
+      }),
+    });
+
+    const sad = await client.getMoodCategory("params-sad", "VN");
+    expect(search).toHaveBeenCalledWith("V-Pop Buồn", { type: "song" });
+    expect(search).toHaveBeenCalledWith("V-Pop Buồn", { type: "playlist" });
+    expect(sad.shelves[0]?.title).toBe("Bài hát nổi bật · Buồn");
+    expect(sad.shelves[0]?.items.map((item) => (item.kind === "track" ? item.track.sourceId : ""))).toEqual([
+      "vn-s1",
+    ]);
+    expect(sad.shelves[1]?.title).toBe("Playlist Việt Nam · Buồn");
+    expect(sad.shelves[1]?.items.map((item) => (item.kind === "collection" ? item.collection.id : ""))).toEqual([
+      "PL_vn_sad",
+    ]);
+    expect(sad.shelves.some((s) => s.title.includes("Bollywood"))).toBe(false);
+    expect(sad.shelves.some((s) => s.title === "Buồn thương")).toBe(true);
+
+    search.mockClear();
+    const kpop = await client.getMoodCategory("params-kpop", "VN");
+    expect(search).not.toHaveBeenCalled();
+    expect(kpop.shelves.some((s) => s.title.startsWith("Bài hát nổi bật"))).toBe(false);
+  });
+
+  it("filters Bolero, Cải lương, Liên khúc, AI, beat/tone, and >10min tracks without false-matching lowercase 'ai'", () => {
+    expect(isNoisyExploreTrack({ title: "ĐA TẠ | Ca Nhạc BOLERO", artist: "Tuyết Mai" })).toBe(true);
+    expect(isNoisyExploreTrack({ title: "Cải Lương Hồ Quảng", artist: "NSND" })).toBe(true);
+    expect(isNoisyExploreTrack({ title: "LK Nỗi Buồn Hoa Phượng", artist: "Như Quỳnh" })).toBe(true);
+    expect(isNoisyExploreTrack({ title: "NỖI ĐAU - MỸ NHUNG AI", artist: "Mỹ Nhung" })).toBe(true);
+    expect(isNoisyExploreTrack({ title: "Tình Xa Ngàn Lối (Disco Beat Tone Nữ)", artist: "Ánh Như" })).toBe(true);
+    expect(isNoisyExploreTrack({ title: "Nhạc trẻ hay", artist: "Artist", durationSec: 601 })).toBe(true);
+    expect(isNoisyExploreTrack({ title: "Có Ai Đợi Anh Không", artist: "Wren Evans", durationSec: 210 })).toBe(false);
+    expect(isNoisyExploreTrack({ title: "Sai Người Sai Thời Điểm", artist: "Thanh Hưng", durationSec: 240 })).toBe(false);
+  });
+
+  it("parses EN/VI play counts and extracts sameArtistTracks and metaBySourceId in getDiscoveryPool", async () => {
+    expect(parsePlayCountText("1.2B plays")).toBe(1_200_000_000);
+    expect(parsePlayCountText("12M views")).toBe(12_000_000);
+    expect(parsePlayCountText("450K plays")).toBe(450_000);
+    expect(parsePlayCountText("12,345 plays")).toBe(12_345);
+    expect(parsePlayCountText("1,5 tỷ lượt xem")).toBe(1_500_000_000);
+    expect(parsePlayCountText("5,2 Tr lượt nghe")).toBe(5_200_000);
+    expect(parsePlayCountText("450 N lượt nghe")).toBe(450_000);
+    expect(parsePlayCountText("450 nghìn lượt xem")).toBe(450_000);
+    expect(parsePlayCountText("12.345 lượt nghe")).toBe(12_345);
+    expect(parsePlayCountText("Album 2024")).toBeUndefined();
+
+    const getUpNext = vi.fn(async () => ({
+      contents: [
+        {
+          id: "seed-1",
+          title: "Seed Song",
+          artists: [{ name: "Sơn Tùng M-TP", channel_id: "UCseedArtist" }],
+          duration: { seconds: 210 },
+        },
+        {
+          id: "up-1",
+          title: "Up Next Song",
+          artists: [{ name: "Other Artist" }],
+          duration: { seconds: 200 },
+          views: "5,2 Tr lượt nghe",
+          year: "2025",
+        },
+      ],
+    }));
+
+    const getRelated = vi.fn(async () => ({
+      contents: [
+        {
+          contents: [
+            {
+              id: "rel-1",
+              title: "Related Song",
+              artists: [{ name: "Rel Artist" }],
+              duration: { seconds: 215 },
+              subtitle: "Rel Artist • 12M plays • 2024",
+            },
+          ],
+        },
+      ],
+    }));
+
+    const getArtist = vi.fn(async (id: string) => {
+      if (id === "UCseedArtist") {
+        return {
+          header: { title: "Sơn Tùng M-TP" },
+          sections: [
+            {
+              contents: [
+                { id: "seed-1", item_type: "song", title: "Seed Song", duration: { seconds: 210 } },
+                { id: "same-1", item_type: "song", title: "Latest Hit", duration: { seconds: 225 } },
+              ],
+            },
+          ],
+        };
+      }
+      return { header: { title: "Unknown" }, sections: [] };
+    });
+
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search: vi.fn(), getUpNext, getPlaylist: vi.fn(), getRelated, getArtist },
+        getPlaylist: vi.fn(),
+      }),
+    });
+
+    const pool = await client.getDiscoveryPool("seed-1");
+    expect(getArtist).toHaveBeenCalledWith("UCseedArtist");
+    expect(pool.sameArtistTracks?.map((t) => t.sourceId)).toEqual(["same-1"]);
+    expect(pool.metaBySourceId?.["up-1"]).toEqual({ playCount: 5_200_000, releaseYear: 2025 });
+    expect(pool.metaBySourceId?.["rel-1"]).toEqual({ playCount: 12_000_000, releaseYear: 2024 });
   });
 });

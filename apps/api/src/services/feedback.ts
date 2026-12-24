@@ -7,6 +7,56 @@ export const SUPPRESSION_THRESHOLD = -3;
 export const SUPPRESSION_DAYS = 90;
 export const MIN_FEEDBACK_SCORE = -6;
 export const MAX_FEEDBACK_SCORE = 3;
+export const DISCOVERY_COOLDOWN_DAYS = 14;
+export const FAMILIAR_PENALTY_DAYS = 3;
+export const RECENT_SESSION_ARTIST_LIMIT = 20;
+export const PLAY_HISTORY_SIGNAL_LIMIT = 300;
+
+const COOLDOWN_MS = DISCOVERY_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+const FAMILIAR_PENALTY_MS = FAMILIAR_PENALTY_DAYS * 24 * 60 * 60 * 1000;
+
+const STRIP_SUFFIX_PATTERN =
+  /\b(official\s+music\s+video|official\s+video|official\s+mv|official\s+audio|official\s+lyric\s+video|lyric\s+video|lyrics?|audio|mv|live\s+performance|live|visualizer|hd|4k|hq)\b/g;
+
+const FEAT_SUFFIX_PATTERN = /\b(ft\.?|feat\.?|featuring)\b.*$/g;
+
+export function normalizeText(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase();
+}
+
+export function songKey(title: string, artist: string): string {
+  const artistNorm = normalizeText(artist)
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(FEAT_SUFFIX_PATTERN, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  let titleNorm = normalizeText(title)
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(FEAT_SUFFIX_PATTERN, " ");
+
+  if (artistNorm) {
+    const artistTokenPattern = artistNorm
+      .split(" ")
+      .map((tok) => tok.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+      .join("[^a-z0-9]+");
+    titleNorm = titleNorm.replace(new RegExp(`^\\s*${artistTokenPattern}\\s*[-–—:|]\\s*`), "");
+  }
+
+  titleNorm = titleNorm
+    .replace(/[-–—|•·/]+/g, " ")
+    .replace(STRIP_SUFFIX_PATTERN, " ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return `${artistNorm}|${titleNorm}`;
+}
 
 const EVENT_DELTAS: Partial<Record<TrackFeedbackEvent, number>> = {
   suggestion_removed: -2,
@@ -200,6 +250,12 @@ export interface UserTasteSignals {
   artistFeedbackScore: Map<string, number>;
   likedArtistCounts: Map<string, number>;
   recentArtistCounts: Map<string, number>;
+  heardTrackIds: Set<string>;
+  heardSongKeys: Set<string>;
+  recentCooldownTrackIds: Set<string>;
+  recentCooldownSongKeys: Set<string>;
+  recent3DayTrackIds: Set<string>;
+  recentSessionArtistKeys: Set<string>;
 }
 
 export async function getUserTasteSignals(userId: string): Promise<UserTasteSignals> {
@@ -208,6 +264,12 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
   const artistFeedbackScore = new Map<string, number>();
   const likedArtistCounts = new Map<string, number>();
   const recentArtistCounts = new Map<string, number>();
+  const heardTrackIds = new Set<string>();
+  const heardSongKeys = new Set<string>();
+  const recentCooldownTrackIds = new Set<string>();
+  const recentCooldownSongKeys = new Set<string>();
+  const recent3DayTrackIds = new Set<string>();
+  const recentSessionArtistKeys = new Set<string>();
 
   if (!db) {
     return {
@@ -216,12 +278,22 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
       artistFeedbackScore,
       likedArtistCounts,
       recentArtistCounts,
+      heardTrackIds,
+      heardSongKeys,
+      recentCooldownTrackIds,
+      recentCooldownSongKeys,
+      recent3DayTrackIds,
+      recentSessionArtistKeys,
     };
   }
 
   const [likedRows, feedbackRows, historyRows] = await Promise.all([
     db
-      .select({ trackId: likes.trackId, artist: tracks.artist })
+      .select({
+        trackId: likes.trackId,
+        title: tracks.title,
+        artist: tracks.artist,
+      })
       .from(likes)
       .innerJoin(tracks, eq(likes.trackId, tracks.id))
       .where(eq(likes.userId, userId))
@@ -238,17 +310,27 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
       .innerJoin(tracks, eq(trackFeedback.trackId, tracks.id))
       .where(eq(trackFeedback.userId, userId)),
     db
-      .select({ artist: tracks.artist })
+      .select({
+        trackId: playHistory.trackId,
+        title: tracks.title,
+        artist: tracks.artist,
+        playedAt: playHistory.playedAt,
+      })
       .from(playHistory)
       .innerJoin(tracks, eq(playHistory.trackId, tracks.id))
       .where(eq(playHistory.userId, userId))
       .orderBy(desc(playHistory.playedAt))
-      .limit(50),
+      .limit(PLAY_HISTORY_SIGNAL_LIMIT),
   ]);
 
   const likedTrackIds = new Set<string>();
   for (const row of likedRows) {
     likedTrackIds.add(row.trackId);
+    heardTrackIds.add(row.trackId);
+    const sKey = songKey(row.title, row.artist);
+    if (sKey !== "|") {
+      heardSongKeys.add(sKey);
+    }
     const key = normalizeArtistKey(row.artist);
     if (key) {
       likedArtistCounts.set(key, (likedArtistCounts.get(key) ?? 0) + 1);
@@ -256,6 +338,9 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
   }
 
   const nowMs = Date.now();
+  const cooldownCutoffMs = nowMs - COOLDOWN_MS;
+  const penaltyCutoffMs = nowMs - FAMILIAR_PENALTY_MS;
+
   const artistScoreTotals = new Map<string, { sum: number; count: number }>();
   for (const row of feedbackRows) {
     trackScoreByTrackId.set(row.trackId, row.score);
@@ -278,10 +363,31 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
     artistFeedbackScore.set(key, entry.sum / entry.count);
   }
 
-  for (const row of historyRows) {
+  for (let i = 0; i < historyRows.length; i += 1) {
+    const row = historyRows[i]!;
+    heardTrackIds.add(row.trackId);
+    const sKey = songKey(row.title, row.artist);
+    if (sKey !== "|") {
+      heardSongKeys.add(sKey);
+    }
+    const playedMs = row.playedAt.getTime();
+    if (playedMs >= cooldownCutoffMs) {
+      recentCooldownTrackIds.add(row.trackId);
+      if (sKey !== "|") {
+        recentCooldownSongKeys.add(sKey);
+      }
+    }
+    if (playedMs >= penaltyCutoffMs) {
+      recent3DayTrackIds.add(row.trackId);
+    }
     const key = normalizeArtistKey(row.artist);
     if (key) {
-      recentArtistCounts.set(key, (recentArtistCounts.get(key) ?? 0) + 1);
+      if (i < 50) {
+        recentArtistCounts.set(key, (recentArtistCounts.get(key) ?? 0) + 1);
+      }
+      if (i < RECENT_SESSION_ARTIST_LIMIT) {
+        recentSessionArtistKeys.add(key);
+      }
     }
   }
 
@@ -291,6 +397,12 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
     artistFeedbackScore,
     likedArtistCounts,
     recentArtistCounts,
+    heardTrackIds,
+    heardSongKeys,
+    recentCooldownTrackIds,
+    recentCooldownSongKeys,
+    recent3DayTrackIds,
+    recentSessionArtistKeys,
   };
 }
 

@@ -1,5 +1,7 @@
 import type {
   CacheStatus,
+  DiscoveryMode,
+  ExploreRegion,
   LyricsSource,
   LyricsStatus,
   NonMusicSegment,
@@ -156,3 +158,16 @@ export const trackFeedback = pgTable(
 
 export type TrackFeedbackRow = typeof trackFeedback.$inferSelect;
 export type NewTrackFeedbackRow = typeof trackFeedback.$inferInsert;
+
+export const userPreferences = pgTable("user_preferences", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  discoveryMode: text("discovery_mode").$type<DiscoveryMode>().default("balanced").notNull(),
+  exploreRegion: text("explore_region").$type<ExploreRegion>().default("VN").notNull(),
+  recentSearches: jsonb("recent_searches").$type<string[]>().default([]).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type UserPreferencesRow = typeof userPreferences.$inferSelect;
+export type NewUserPreferencesRow = typeof userPreferences.$inferInsert;

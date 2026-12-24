@@ -9,6 +9,7 @@ import {
   ListPlus,
   Pause,
   Play,
+  Radio,
   RefreshCw,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -35,6 +36,7 @@ export function TrackList() {
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const playNext = usePlayerStore((state) => state.playNext);
   const enqueue = usePlayerStore((state) => state.enqueue);
+  const startRadio = usePlayerStore((state) => state.startRadio);
   const paging = usePagination(tracks.length, TRACKS_PAGE_SIZE);
   const paged = useMemo(
     () => paginate(tracks, paging.page, TRACKS_PAGE_SIZE),
@@ -232,6 +234,22 @@ export function TrackList() {
                   <LikeButton track={track} variant="row" />
                   <PlaylistPickerButton trackTitle={track.title} trackId={track.id} />
                   <OfflineDownloadButton track={track} />
+
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      startRadio(track);
+                      useToastStore
+                        .getState()
+                        .showToast(`Đã tạo Radio theo ${track.title}`, { tone: "success" });
+                    }}
+                    title="Tạo Radio từ bài này"
+                    aria-label={`Tạo Radio từ bài ${track.title}`}
+                    className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+                  >
+                    <Radio className="h-4 w-4" aria-hidden="true" />
+                  </button>
 
                   <button
                     type="button"

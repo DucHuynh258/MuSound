@@ -80,6 +80,7 @@ describe("homeRecommendations", () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher).toHaveBeenCalledWith([trackA.id, trackB.id], {
       limit: HOME_RECOMMENDATIONS_LIMIT,
+      mode: "discover",
     });
     expect(HOME_RECOMMENDATIONS_LIMIT).toBe(20);
 
@@ -143,5 +144,8 @@ describe("homeRecommendations", () => {
 
     await loadHomeRecommendations(trackA.id, fetcher);
     expect(fetcher).toHaveBeenCalledTimes(2);
+
+    await loadHomeRecommendations(trackA.id, fetcher, { forceRefresh: true });
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 });

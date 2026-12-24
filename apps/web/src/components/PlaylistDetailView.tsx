@@ -16,6 +16,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Radio,
   Search,
   Shuffle,
   Trash2,
@@ -81,6 +82,7 @@ export function PlaylistDetailView({
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const playNext = usePlayerStore((state) => state.playNext);
   const enqueue = usePlayerStore((state) => state.enqueue);
+  const startRadio = usePlayerStore((state) => state.startRadio);
 
   const [isEditing, setIsEditing] = useState(false);
   const [editName, setEditName] = useState("");
@@ -772,6 +774,22 @@ export function PlaylistDetailView({
                     onClick={(event) => event.stopPropagation()}
                   >
                     <OfflineDownloadButton track={track} />
+
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        startRadio(track);
+                        useToastStore
+                          .getState()
+                          .showToast(`Đã tạo Radio theo ${track.title}`, { tone: "success" });
+                      }}
+                      aria-label={`Tạo Radio từ bài ${track.title}`}
+                      title="Tạo Radio từ bài này"
+                      className="apple-press hidden items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:flex min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+                    >
+                      <Radio className="h-4 w-4" aria-hidden="true" />
+                    </button>
 
                     <button
                       type="button"

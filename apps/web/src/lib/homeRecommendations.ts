@@ -1,4 +1,4 @@
-import type { RelatedTracksResponse, Track } from "@musound/shared";
+import type { DiscoveryMode, RelatedTracksResponse, Track } from "@musound/shared";
 import { fetchRecommendations } from "./api";
 import { type PlayableTrack, isLocalTrack } from "./localLibrary";
 
@@ -7,7 +7,7 @@ export const MAX_HOME_SEED_TRACKS = 3;
 
 export type RecommendationsFetcher = (
   seedIds: string[],
-  options?: { limit?: number }
+  options?: { limit?: number; mode?: DiscoveryMode }
 ) => Promise<RelatedTracksResponse>;
 
 const recommendationsCache = new Map<string, Track[]>();
@@ -71,11 +71,16 @@ export function getCachedHomeRecommendations(
 
 export function loadHomeRecommendations(
   seedInput: string | readonly string[],
-  fetcher: RecommendationsFetcher = fetchRecommendations
+  fetcher: RecommendationsFetcher = fetchRecommendations,
+  options?: { forceRefresh?: boolean }
 ): Promise<Track[]> {
   const { seedIds, cacheKey } = normalizeSeedKey(seedInput);
   if (!cacheKey) {
     return Promise.resolve([]);
+  }
+  if (options?.forceRefresh) {
+    recommendationsCache.delete(cacheKey);
+    inFlightRequests.delete(cacheKey);
   }
   if (recommendationsCache.has(cacheKey)) {
     return Promise.resolve(recommendationsCache.get(cacheKey) ?? []);
@@ -87,7 +92,7 @@ export function loadHomeRecommendations(
   }
 
   const generation = cacheGeneration;
-  const promise = fetcher(seedIds, { limit: HOME_RECOMMENDATIONS_LIMIT })
+  const promise = fetcher(seedIds, { limit: HOME_RECOMMENDATIONS_LIMIT, mode: "discover" })
     .then((response) => {
       const tracks = response?.tracks ?? [];
       if (generation === cacheGeneration) {

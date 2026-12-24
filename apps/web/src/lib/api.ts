@@ -6,7 +6,16 @@ import {
   DESKTOP_CLIENT_HEADER,
   DESKTOP_CLIENT_VALUE,
   type DeletePlaylistResponse,
+  type DiscoveryMode,
+  type ExploreMoodResponse,
+  type ExploreOverviewResponse,
+  type ExploreRegion,
+  type ExternalCollectionDetail,
+  type ExternalCollectionDetailResponse,
+  type ExternalCollectionKind,
   type HistoryListResponse,
+  type HomeAlbumsResponse,
+  type ImportCollectionInput,
   type ImportYouTubePlaylistInput,
   type ImportYouTubePlaylistResponse,
   type LikesListResponse,
@@ -24,7 +33,11 @@ import {
   type RecordTrackFeedbackResponse,
   type RegisterInput,
   type RelatedTracksResponse,
+  type SearchCollectionCandidate,
+  type SearchFilterType,
   type SearchResponse,
+  type SearchSource,
+  type SearchSuggestionsResponse,
   type SelectTrackLyricsInput,
   type ToggleLikeResponse,
   type Track,
@@ -35,8 +48,11 @@ import {
   type TrackResponse,
   type UpdatePlaylistInput,
   type UpdateTrackLyricsOffsetInput,
+  type UpdateUserPreferencesInput,
   type UploadTrackResponse,
   type User,
+  type UserPreferences,
+  type UserPreferencesResponse,
 } from "@musound/shared";
 import { desktopBridge } from "./desktopBridge";
 
@@ -260,7 +276,7 @@ export async function fetchRelatedTracks(
 
 export async function fetchRecommendations(
   seeds: string[],
-  options?: { exclude?: string[]; limit?: number }
+  options?: { exclude?: string[]; limit?: number; mode?: DiscoveryMode; radio?: boolean }
 ): Promise<RelatedTracksResponse> {
   const params = new URLSearchParams();
   if (seeds.length > 0) {
@@ -271,6 +287,12 @@ export async function fetchRecommendations(
   }
   if (typeof options?.limit === "number" && Number.isFinite(options.limit)) {
     params.set("limit", String(Math.max(1, Math.floor(options.limit))));
+  }
+  if (options?.mode) {
+    params.set("mode", options.mode);
+  }
+  if (options?.radio) {
+    params.set("radio", "1");
   }
   const query = params.toString();
   return apiFetch<RelatedTracksResponse>(`/api/recommendations${query ? `?${query}` : ""}`, {
@@ -286,6 +308,23 @@ export async function recordTrackFeedback(
     method: "POST",
     body: JSON.stringify({ trackId, event }),
   });
+}
+
+export async function fetchUserPreferences(): Promise<UserPreferences> {
+  const res = await apiFetch<UserPreferencesResponse>("/api/preferences", {
+    method: "GET",
+  });
+  return res.preferences;
+}
+
+export async function updateUserPreferences(
+  input: UpdateUserPreferencesInput
+): Promise<UserPreferences> {
+  const res = await apiFetch<UserPreferencesResponse>("/api/preferences", {
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+  return res.preferences;
 }
 
 export async function prefetchTrackStream(trackId: string): Promise<PrefetchTrackResponse> {
@@ -386,9 +425,84 @@ export function getTrackStreamUrl(trackId: string): string {
   return `${resolveApiBaseUrl()}/api/tracks/${encodeURIComponent(trackId)}/stream`;
 }
 
-export async function searchYouTube(query: string): Promise<SearchResponse> {
-  return apiFetch<SearchResponse>(`/api/search?q=${encodeURIComponent(query.trim())}`, {
+export async function searchYouTube(
+  query: string,
+  options?: { source?: SearchSource; type?: SearchFilterType }
+): Promise<SearchResponse> {
+  const params = new URLSearchParams({ q: query.trim() });
+  if (options?.source) {
+    params.set("source", options.source);
+  }
+  if (options?.type) {
+    params.set("type", options.type);
+  }
+  return apiFetch<SearchResponse>(`/api/search?${params.toString()}`, {
     method: "GET",
+  });
+}
+
+export async function fetchSearchSuggestions(
+  query: string,
+  source: SearchSource = "ytmusic"
+): Promise<string[]> {
+  const params = new URLSearchParams({ q: query.trim(), source });
+  const res = await apiFetch<SearchSuggestionsResponse>(
+    `/api/search/suggestions?${params.toString()}`,
+    { method: "GET" }
+  );
+  return res.suggestions;
+}
+
+export async function fetchExploreOverview(
+  region?: ExploreRegion
+): Promise<ExploreOverviewResponse> {
+  const params = new URLSearchParams();
+  if (region) {
+    params.set("region", region);
+  }
+  const suffix = params.toString();
+  return apiFetch<ExploreOverviewResponse>(`/api/explore${suffix ? `?${suffix}` : ""}`, {
+    method: "GET",
+  });
+}
+
+export async function fetchExploreMood(
+  moodParams: string,
+  region?: ExploreRegion
+): Promise<ExploreMoodResponse> {
+  const params = new URLSearchParams({ params: moodParams });
+  if (region) {
+    params.set("region", region);
+  }
+  return apiFetch<ExploreMoodResponse>(`/api/explore/mood?${params.toString()}`, {
+    method: "GET",
+  });
+}
+
+export async function fetchHomeAlbums(): Promise<SearchCollectionCandidate[]> {
+  const res = await apiFetch<HomeAlbumsResponse>("/api/explore/home-albums", {
+    method: "GET",
+  });
+  return res.albums;
+}
+
+export async function fetchExternalCollectionDetail(
+  kind: ExternalCollectionKind,
+  id: string
+): Promise<ExternalCollectionDetail> {
+  const res = await apiFetch<ExternalCollectionDetailResponse>(
+    `/api/explore/collections/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`,
+    { method: "GET" }
+  );
+  return res.collection;
+}
+
+export async function importExternalCollection(
+  input: ImportCollectionInput
+): Promise<ImportYouTubePlaylistResponse> {
+  return apiFetch<ImportYouTubePlaylistResponse>("/api/playlists/import-collection", {
+    method: "POST",
+    body: JSON.stringify(input),
   });
 }
 

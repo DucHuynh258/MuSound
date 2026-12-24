@@ -1,6 +1,9 @@
 "use client";
 
+import type { ExternalCollectionKind } from "@musound/shared";
 import {
+  ArrowLeft,
+  Compass,
   Disc3,
   Download,
   HardDrive,
@@ -22,16 +25,20 @@ import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { desktopBridge } from "../lib/desktopBridge";
 import { clearHomeRecommendationsCache } from "../lib/homeRecommendations";
 import { useAuthStore } from "../store/authStore";
+import { useExploreStore } from "../store/exploreStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { useLocalLibraryStore } from "../store/localLibraryStore";
 import { useLyricsStore } from "../store/lyricsStore";
 import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
+import { usePreferencesStore } from "../store/preferencesStore";
 import { useSearchStore } from "../store/searchStore";
 import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
+import { ExploreView } from "./ExploreView";
+import { ExternalCollectionDetailView } from "./ExternalCollectionDetailView";
 import { HomeView } from "./HomeView";
 import { type LibrarySectionFilter, LibraryView } from "./LibraryView";
 import { LyricsDrawer } from "./LyricsDrawer";
@@ -45,10 +52,17 @@ import { QueueDrawer } from "./QueueDrawer";
 import { ToastViewport } from "./ToastViewport";
 import { YouTubeSearchView } from "./YouTubeSearchView";
 
-type ActiveTab = "home" | "search" | "library" | "account";
+type ActiveTab = "home" | "explore" | "search" | "library" | "account";
+
+interface SelectedCollection {
+  kind: ExternalCollectionKind;
+  id: string;
+  title?: string;
+}
 
 const primaryNav = [
   { id: "home" as const, label: "Trang chủ", icon: Home },
+  { id: "explore" as const, label: "Khám phá", icon: Compass },
   { id: "search" as const, label: "Tìm kiếm", icon: Search },
 ];
 
@@ -96,9 +110,15 @@ export function AppShell() {
   const resetPlayer = usePlayerStore((state) => state.reset);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
+  const loadPreferences = usePreferencesStore((state) => state.loadPreferences);
+  const resetPreferences = usePreferencesStore((state) => state.reset);
+  const resetExplore = useExploreStore((state) => state.reset);
   const resetSearch = useSearchStore((state) => state.reset);
   const [isDesktop, setIsDesktop] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
+  const [previousTabBeforeAccount, setPreviousTabBeforeAccount] =
+    useState<Exclude<ActiveTab, "account">>("home");
+  const [selectedCollection, setSelectedCollection] = useState<SelectedCollection | null>(null);
   const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
   const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
   const sidebarCreatePresence = useAnimatedPresence(showSidebarCreatePlaylist, { durationMs: 260 });
@@ -175,12 +195,13 @@ export function AppShell() {
 
   useEffect(() => {
     if (hydrated && status === "authenticated" && user) {
+      void loadPreferences();
       void loadTracks();
       void loadPlaylists();
       void loadLikes();
       void loadHistory();
     }
-  }, [hydrated, status, user, loadTracks, loadPlaylists, loadLikes, loadHistory]);
+  }, [hydrated, status, user, loadPreferences, loadTracks, loadPlaylists, loadLikes, loadHistory]);
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -191,12 +212,31 @@ export function AppShell() {
       resetTracks();
       resetPlaylists();
       resetLibrary();
+      resetExplore();
+      resetPreferences();
       clearHomeRecommendationsCache();
+      setSelectedCollection(null);
       await logout();
       router.replace("/login");
     } finally {
       setLoggingOut(false);
     }
+  }
+
+  function handleOpenAccount() {
+    if (activeTab !== "account") {
+      setPreviousTabBeforeAccount(activeTab);
+    }
+    setSelectedCollection(null);
+    setActiveTab("account");
+  }
+
+  function handleNavigateTab(nextTab: Exclude<ActiveTab, "account">) {
+    setSelectedCollection(null);
+    if (nextTab === "library") {
+      setSelectedPlaylistId(null);
+    }
+    setActiveTab(nextTab);
   }
 
   if (!hydrated || status === "idle" || status === "loading") {
@@ -259,12 +299,12 @@ export function AppShell() {
           <nav aria-label="Điều hướng chính" className="space-y-1">
             {primaryNav.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive = activeTab === item.id && !selectedCollection;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => handleNavigateTab(item.id)}
                   aria-current={isActive ? "page" : undefined}
                   className="apple-press flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] hover:bg-[var(--fill-subtle)]"
                   style={{
@@ -293,6 +333,7 @@ export function AppShell() {
                   key={item.label}
                   type="button"
                   onClick={() => {
+                    setSelectedCollection(null);
                     setSelectedPlaylistId(null);
                     setActiveTab("library");
                     setLibrarySection(item.section);
@@ -585,12 +626,34 @@ export function AppShell() {
             section={librarySection === "local" ? "local" : "offline"}
             onSectionChange={setLibrarySection}
             onSelectPlaylist={(id) => setSelectedPlaylistId(id)}
-            onExploreSearch={() => setActiveTab("search")}
+            onExploreSearch={() => handleNavigateTab("search")}
             isDesktop={isDesktop}
             isOfflineMode
           />
+        ) : selectedCollection ? (
+          <ExternalCollectionDetailView
+            kind={selectedCollection.kind}
+            id={selectedCollection.id}
+            initialTitle={selectedCollection.title}
+            onBack={() => setSelectedCollection(null)}
+            onOpenPlaylist={(playlistId) => {
+              setSelectedCollection(null);
+              setSelectedPlaylistId(playlistId);
+              setActiveTab("library");
+            }}
+          />
         ) : activeTab === "account" && user ? (
           <section aria-label="Tài khoản cá nhân" className="mx-auto max-w-xl space-y-5">
+            <div className="min-[900px]:hidden">
+              <button
+                type="button"
+                onClick={() => setActiveTab(previousTabBeforeAccount)}
+                className="apple-press inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 text-[14px] font-semibold text-[var(--accent-text)] hover:bg-[var(--fill-subtle)]"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Quay lại</span>
+              </button>
+            </div>
             <header>
               <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">
                 Tài khoản
@@ -629,9 +692,20 @@ export function AppShell() {
               </div>
             </div>
           </section>
+        ) : activeTab === "explore" ? (
+          <ExploreView
+            initial={initial}
+            isOfflineMode={offlineActive}
+            onOpenAccount={handleOpenAccount}
+            onOpenCollection={(collection) => setSelectedCollection(collection)}
+          />
         ) : activeTab === "search" ? (
           <YouTubeSearchView
+            initial={initial}
+            onOpenAccount={handleOpenAccount}
+            onOpenCollection={(collection) => setSelectedCollection(collection)}
             onOpenPlaylist={(playlistId) => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(playlistId);
               setActiveTab("library");
             }}
@@ -642,15 +716,17 @@ export function AppShell() {
               playlistId={selectedPlaylistId}
               onBack={() => setSelectedPlaylistId(null)}
               onDeleted={() => setSelectedPlaylistId(null)}
-              onGoToSearch={() => setActiveTab("search")}
+              onGoToSearch={() => handleNavigateTab("search")}
             />
           ) : (
             <LibraryView
               displayName={displayName}
+              initial={initial}
+              onOpenAccount={handleOpenAccount}
               section={librarySection}
               onSectionChange={setLibrarySection}
               onSelectPlaylist={(id) => setSelectedPlaylistId(id)}
-              onExploreSearch={() => setActiveTab("search")}
+              onExploreSearch={() => handleNavigateTab("search")}
               isDesktop={isDesktop}
             />
           )
@@ -658,32 +734,39 @@ export function AppShell() {
           <HomeView
             displayName={displayName}
             initial={initial}
-            onOpenAccount={() => setActiveTab("account")}
-            onExploreSearch={() => setActiveTab("search")}
+            onOpenAccount={handleOpenAccount}
+            onOpenExplore={() => handleNavigateTab("explore")}
+            onExploreSearch={() => handleNavigateTab("search")}
             onOpenLibrary={() => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(null);
               setLibrarySection("all");
               setActiveTab("library");
             }}
             onOpenPlaylists={() => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(null);
               setLibrarySection("playlists");
               setActiveTab("library");
             }}
             onOpenLikes={() => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(null);
               setLibrarySection("likes");
               setActiveTab("library");
             }}
             onOpenHistory={() => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(null);
               setLibrarySection("history");
               setActiveTab("library");
             }}
             onSelectPlaylist={(playlistId) => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(playlistId);
               setActiveTab("library");
             }}
+            onOpenCollection={(collection) => setSelectedCollection(collection)}
           />
         )}
       </main>
@@ -699,6 +782,7 @@ export function AppShell() {
       <MobileBottomDock
         activeTab={activeTab}
         onSelectTab={(tab: MobileDockTab) => {
+          setSelectedCollection(null);
           if (tab === "library") {
             setSelectedPlaylistId(null);
             setLibrarySection("all");

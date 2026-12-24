@@ -1,4 +1,4 @@
-import { relatedTracksResponseSchema } from "@musound/shared";
+import { discoveryModeSchema, relatedTracksResponseSchema } from "@musound/shared";
 import { inArray } from "drizzle-orm";
 import { Router } from "express";
 import { z } from "zod";
@@ -7,6 +7,7 @@ import { type TrackRow, tracks } from "../db/schema.js";
 import { toPublicTrack } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
 import type { MusicProvider } from "../services/music.js";
+import { getUserPreferences } from "../services/preferences.js";
 import {
   DEFAULT_RECOMMENDATION_LIMIT,
   MAX_RECOMMENDATION_LIMIT,
@@ -80,22 +81,34 @@ export function createRecommendationsRouter(musicProvider: MusicProvider): Route
 
     const excludeIds = parseUuidList(req.query.exclude);
     const limit = parseLimit(req.query.limit);
+    const radio = req.query.radio === "1" || req.query.radio === "true";
+
+    const rawMode = typeof req.query.mode === "string" ? req.query.mode.trim() : "";
+    const parsedMode = rawMode ? discoveryModeSchema.safeParse(rawMode) : null;
+    const mode =
+      parsedMode && parsedMode.success
+        ? parsedMode.data
+        : (await getUserPreferences(userId)).discoveryMode;
 
     const result = await getRecommendations({
       database: db,
       musicProvider,
       userId,
-      seedTracks: orderedSeeds,
+      seedTracks: radio ? orderedSeeds.slice(0, 1) : orderedSeeds,
       excludeIds,
       limit,
+      mode,
+      radio,
     });
 
     res.status(200).json(
       relatedTracksResponseSchema.parse({
         seedTrackId: result.seedTrackId,
         source: result.source,
+        mode: result.mode,
         tracks: result.tracks.map(toPublicTrack),
         reasonSeedByTrackId: result.reasonSeedByTrackId,
+        reasonByTrackId: result.reasonByTrackId,
       })
     );
   });

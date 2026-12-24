@@ -50,6 +50,13 @@
       "when": 1797845000000,
       "tag": "0006_track_feedback",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798140000000,
+      "tag": "0007_user_preferences",
+      "breakpoints": true
     }
   ]
 }

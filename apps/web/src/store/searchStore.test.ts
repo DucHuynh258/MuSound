@@ -243,4 +243,41 @@ describe("searchStore", () => {
     await useSearchStore.getState().resolveCandidate(candidateA, freshResolver);
     expect(freshResolver).toHaveBeenCalledTimes(1);
   });
+
+  it("supports source/filterType switching with auto re-search, collections, and suggestions", async () => {
+    const fetcher = vi.fn(async (q: string, options?: { source?: string; type?: string }) => ({
+      query: q,
+      source: (options?.source ?? "ytmusic") as "ytmusic" | "youtube",
+      type: (options?.type ?? "song") as "song" | "video" | "album" | "playlist",
+      candidates: options?.type === "album" ? [] : [candidateA],
+      collections:
+        options?.type === "album"
+          ? [{ kind: "album" as const, id: "MPREb_1", title: "Album 1", subtitle: "Artist", thumbnailUrl: null }]
+          : [],
+    }));
+
+    await useSearchStore.getState().search("Sơn Tùng", fetcher);
+    expect(fetcher).toHaveBeenCalledWith("Sơn Tùng", { source: "ytmusic", type: "song" });
+    expect(useSearchStore.getState().candidates).toHaveLength(1);
+
+    useSearchStore.getState().setFilterType("album", fetcher);
+    await Promise.resolve();
+    expect(fetcher).toHaveBeenLastCalledWith("Sơn Tùng", { source: "ytmusic", type: "album" });
+    expect(useSearchStore.getState().collections).toHaveLength(1);
+
+    useSearchStore.getState().setSource("youtube", fetcher);
+    await Promise.resolve();
+    expect(useSearchStore.getState().filterType).toBe("video");
+    expect(fetcher).toHaveBeenLastCalledWith("Sơn Tùng", { source: "youtube", type: "video" });
+
+    const suggestFetcher = vi.fn(async () => [
+      "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9",
+    ]);
+    await useSearchStore.getState().loadSuggestions("Sơ", suggestFetcher);
+    expect(useSearchStore.getState().suggestions).toHaveLength(8);
+    expect(suggestFetcher).toHaveBeenCalledWith("Sơ", "youtube");
+
+    await useSearchStore.getState().loadSuggestions("   ", suggestFetcher);
+    expect(useSearchStore.getState().suggestions).toEqual([]);
+  });
 });

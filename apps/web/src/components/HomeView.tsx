@@ -1,20 +1,17 @@
 "use client";
 
-import type { Playlist, Track } from "@musound/shared";
+import type { ExternalCollectionKind, Playlist, Track } from "@musound/shared";
 import {
-  ChevronLeft,
-  ChevronRight,
+  Compass,
   Disc3,
   Heart,
   Loader2,
-  MoreHorizontal,
   Pause,
   Play,
+  RefreshCw,
   Search,
-  ThumbsDown,
 } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useLongPress } from "../hooks/useLongPress";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { recordTrackFeedback } from "../lib/api";
 import { getHomeGreeting } from "../lib/homeGreeting";
 import {
@@ -26,10 +23,14 @@ import {
   clearRecommendationImpression,
   recordRecommendationImpressions,
 } from "../lib/recommendationImpressions";
+import { useExploreStore } from "../store/exploreStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
+import { useSearchStore } from "../store/searchStore";
 import { useToastStore } from "../store/toastStore";
+import { HorizontalShelf, ShelfCard, ShelfSkeletonRow } from "./HorizontalShelf";
+import { MobileAccountButton } from "./MobileAccountButton";
 import { PlayingEqualizer } from "./PlayingEqualizer";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
@@ -38,12 +39,14 @@ export interface HomeViewProps {
   displayName: string;
   initial: string;
   onOpenAccount: () => void;
+  onOpenExplore: () => void;
   onExploreSearch: () => void;
   onOpenLibrary: () => void;
   onOpenPlaylists: () => void;
   onOpenLikes: () => void;
   onOpenHistory: () => void;
   onSelectPlaylist: (playlistId: string) => void;
+  onOpenCollection: (collection: { kind: ExternalCollectionKind; id: string; title?: string }) => void;
 }
 
 const MAX_QUICK_PICKS = 8;
@@ -123,290 +126,6 @@ function buildQuickPicks(
   return items;
 }
 
-interface HorizontalShelfProps {
-  id: string;
-  title: string;
-  subtitle?: string;
-  actionLabel?: string;
-  onAction?: () => void;
-  ariaBusy?: boolean;
-  children: ReactNode;
-}
-
-function HorizontalShelf({
-  id,
-  title,
-  subtitle,
-  actionLabel,
-  onAction,
-  ariaBusy,
-  children,
-}: HorizontalShelfProps) {
-  const scrollerRef = useRef<HTMLDivElement | null>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-
-  const updateScrollState = useCallback(() => {
-    const el = scrollerRef.current;
-    if (!el) {
-      setCanScrollLeft(false);
-      setCanScrollRight(false);
-      return;
-    }
-    const maxScroll = el.scrollWidth - el.clientWidth;
-    setCanScrollLeft(el.scrollLeft > 2);
-    setCanScrollRight(maxScroll - el.scrollLeft > 2);
-  }, []);
-
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) {
-      return;
-    }
-    updateScrollState();
-    el.addEventListener("scroll", updateScrollState, { passive: true });
-    let resizeObserver: ResizeObserver | null = null;
-    if (typeof ResizeObserver !== "undefined") {
-      resizeObserver = new ResizeObserver(updateScrollState);
-      resizeObserver.observe(el);
-    }
-    return () => {
-      el.removeEventListener("scroll", updateScrollState);
-      resizeObserver?.disconnect();
-    };
-  }, [updateScrollState, children]);
-
-  function scrollByDirection(direction: -1 | 1) {
-    const el = scrollerRef.current;
-    if (!el) {
-      return;
-    }
-    const prefersReducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const step = Math.max(240, el.clientWidth);
-    el.scrollBy({
-      left: direction * step,
-      behavior: prefersReducedMotion ? "auto" : "smooth",
-    });
-  }
-
-  return (
-    <section aria-labelledby={id} aria-busy={ariaBusy || undefined} className="min-w-0 space-y-3">
-      <div className="flex items-end justify-between gap-3">
-        <div className="min-w-0">
-          <h2 id={id} className="text-[20px] font-bold tracking-tight text-[var(--label)]">
-            {title}
-          </h2>
-          {subtitle ? (
-            <p className="mt-0.5 truncate text-[13px] text-[var(--label-2)]">{subtitle}</p>
-          ) : null}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2">
-          {actionLabel && onAction ? (
-            <button
-              type="button"
-              onClick={onAction}
-              className="apple-press inline-flex min-h-[44px] items-center gap-0.5 rounded-lg px-2 text-[13px] font-semibold text-[var(--accent-text)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[28px]"
-            >
-              <span>{actionLabel}</span>
-              <ChevronRight className="h-4 w-4 shrink-0" aria-hidden="true" />
-            </button>
-          ) : null}
-
-          <div className="hidden items-center gap-1.5 min-[900px]:flex">
-            <button
-              type="button"
-              onClick={() => scrollByDirection(-1)}
-              disabled={!canScrollLeft}
-              aria-label={`Cuộn sang trái — ${title}`}
-              className="apple-press flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full border border-[var(--separator)] bg-[var(--bg-cell)] text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:opacity-35"
-            >
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollByDirection(1)}
-              disabled={!canScrollRight}
-              aria-label={`Cuộn sang phải — ${title}`}
-              className="apple-press flex h-8 w-8 min-h-[28px] min-w-[28px] items-center justify-center rounded-full border border-[var(--separator)] bg-[var(--bg-cell)] text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:opacity-35"
-            >
-              <ChevronRight className="h-4 w-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </div>
-
-      <div
-        ref={scrollerRef}
-        className="flex min-w-0 snap-x snap-mandatory gap-4 overflow-x-auto overscroll-x-contain pb-2 pt-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        {children}
-      </div>
-    </section>
-  );
-}
-
-interface ShelfCardProps {
-  artwork: ReactNode;
-  title: string;
-  subtitle: string;
-  cardAriaLabel: string;
-  playAriaLabel?: string;
-  isCurrent?: boolean;
-  isPlaying?: boolean;
-  isLoadingPlay?: boolean;
-  onCardClick: () => void;
-  onPlayClick?: () => void;
-  onNotInterested?: () => void;
-}
-
-function ShelfCard({
-  artwork,
-  title,
-  subtitle,
-  cardAriaLabel,
-  playAriaLabel,
-  isCurrent = false,
-  isPlaying = false,
-  isLoadingPlay = false,
-  onCardClick,
-  onPlayClick,
-  onNotInterested,
-}: ShelfCardProps) {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const longPressHandlers = useLongPress({
-    enabled: Boolean(onNotInterested),
-    onLongPress: () => setMenuOpen(true),
-  });
-
-  useEffect(() => {
-    if (!menuOpen) {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setMenuOpen(false);
-      }
-    };
-    const handlePointerDown = (event: PointerEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (!target?.closest("[data-shelf-card-menu]")) {
-        setMenuOpen(false);
-      }
-    };
-    document.addEventListener("keydown", handleKeyDown);
-    document.addEventListener("pointerdown", handlePointerDown);
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("pointerdown", handlePointerDown);
-    };
-  }, [menuOpen]);
-  const playBadgeClass = `apple-press absolute bottom-2 right-2 z-10 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white shadow-md min-[900px]:h-10 min-[900px]:w-10 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
-    isCurrent || isLoadingPlay
-      ? "opacity-100 min-[900px]:translate-y-0"
-      : "opacity-100 min-[900px]:translate-y-1 min-[900px]:opacity-0 min-[900px]:group-hover:translate-y-0 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:translate-y-0 min-[900px]:group-focus-within:opacity-100"
-  }`;
-
-  const playIcon = isLoadingPlay ? (
-    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-  ) : isCurrent && isPlaying ? (
-    <Pause className="h-4 w-4 fill-current" aria-hidden="true" />
-  ) : (
-    <Play className="h-4 w-4 translate-x-[1px] fill-current" aria-hidden="true" />
-  );
-
-  return (
-    <article
-      {...longPressHandlers}
-      className="apple-card-interactive group relative flex w-[156px] shrink-0 snap-start flex-col rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-3 sm:w-[172px] min-[900px]:w-[184px]"
-    >
-      {onNotInterested ? (
-        <div className="absolute right-5 top-5 z-20" data-shelf-card-menu>
-          <button
-            type="button"
-            aria-label={`Tùy chọn cho ${title}`}
-            aria-haspopup="menu"
-            aria-expanded={menuOpen}
-            onClick={(event) => {
-              event.stopPropagation();
-              setMenuOpen((prev) => !prev);
-            }}
-            className="apple-press flex h-9 w-9 min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-opacity hover:bg-black/75 min-[900px]:opacity-0 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:opacity-100 max-[899px]:h-11 max-[899px]:w-11 max-[899px]:min-h-[44px] max-[899px]:min-w-[44px]"
-            style={menuOpen ? { opacity: 1 } : undefined}
-          >
-            <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
-          </button>
-          {menuOpen ? (
-            <div
-              role="menu"
-              className="apple-glass absolute right-0 top-full z-30 mt-1 min-w-[168px] overflow-hidden rounded-xl border border-[var(--separator)] p-1 shadow-lg"
-            >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setMenuOpen(false);
-                  onNotInterested();
-                }}
-                className="flex min-h-[44px] w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 text-left text-[13px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[34px]"
-              >
-                <ThumbsDown className="h-4 w-4 shrink-0 text-[var(--label-2)]" aria-hidden="true" />
-                <span>Đề xuất ít hơn</span>
-              </button>
-            </div>
-          ) : null}
-        </div>
-      ) : null}
-
-      <div className="relative aspect-square w-full overflow-hidden rounded-xl bg-[var(--fill-subtle)]">
-        {artwork}
-
-        {onPlayClick && playAriaLabel ? (
-          <button
-            type="button"
-            onClick={onPlayClick}
-            disabled={isLoadingPlay}
-            aria-label={playAriaLabel}
-            className={playBadgeClass}
-            style={{ backgroundColor: "var(--accent-fill)" }}
-          >
-            {playIcon}
-          </button>
-        ) : (
-          <span
-            aria-hidden="true"
-            className={`pointer-events-none ${playBadgeClass}`}
-            style={{ backgroundColor: "var(--accent-fill)" }}
-          >
-            {playIcon}
-          </span>
-        )}
-      </div>
-
-      <button
-        type="button"
-        onClick={onCardClick}
-        aria-label={cardAriaLabel}
-        className="mt-2.5 flex min-w-0 flex-1 flex-col text-left focus-visible:outline-none after:absolute after:inset-0 after:rounded-2xl after:content-[''] focus-visible:after:outline focus-visible:after:outline-2 focus-visible:after:outline-offset-2 focus-visible:after:outline-[var(--accent)]"
-      >
-        <span className="flex w-full items-center gap-1.5">
-          {isCurrent ? <PlayingEqualizer isPlaying={isPlaying} className="shrink-0" /> : null}
-          <span
-            className="min-w-0 flex-1 truncate text-[14px] font-semibold"
-            style={{ color: isCurrent ? "var(--accent-text)" : "var(--label)" }}
-          >
-            {title}
-          </span>
-        </span>
-        <span className="mt-0.5 w-full truncate text-[12px] text-[var(--label-2)]">{subtitle}</span>
-      </button>
-    </article>
-  );
-}
-
 function LikedArtworkTile({ iconClassName = "h-10 w-10" }: { iconClassName?: string }) {
   return (
     <div
@@ -434,18 +153,7 @@ function HomeSkeleton() {
 
       <div className="space-y-3">
         <div className="h-6 w-40 rounded-lg bg-[var(--fill-subtle)] animate-pulse motion-reduce:animate-none" />
-        <div className="flex gap-4 overflow-hidden pb-2 pt-1">
-          {SKELETON_CARD_KEYS.map((key) => (
-            <div
-              key={key}
-              className="flex w-[156px] shrink-0 flex-col rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-3 sm:w-[172px] min-[900px]:w-[184px]"
-            >
-              <div className="aspect-square w-full rounded-xl bg-[var(--fill-subtle)] animate-pulse motion-reduce:animate-none" />
-              <div className="mt-2.5 h-4 w-3/4 rounded bg-[var(--fill-subtle)] animate-pulse motion-reduce:animate-none" />
-              <div className="mt-1.5 h-3 w-1/2 rounded bg-[var(--fill-subtle)] animate-pulse motion-reduce:animate-none" />
-            </div>
-          ))}
-        </div>
+        <ShelfSkeletonRow count={6} />
       </div>
     </div>
   );
@@ -455,15 +163,19 @@ export function HomeView({
   displayName,
   initial,
   onOpenAccount,
+  onOpenExplore,
   onExploreSearch,
   onOpenLibrary,
   onOpenPlaylists,
   onOpenLikes,
   onOpenHistory,
   onSelectPlaylist,
+  onOpenCollection,
 }: HomeViewProps) {
   const [greeting] = useState(() => getHomeGreeting());
   const [loadingPlaylistId, setLoadingPlaylistId] = useState<string | null>(null);
+  const [refreshingRecs, setRefreshingRecs] = useState(false);
+  const [loadingAlbumId, setLoadingAlbumId] = useState<string | null>(null);
   const [fetchedRecommendations, setFetchedRecommendations] = useState<{
     seedKey: string;
     tracks: Track[];
@@ -482,10 +194,17 @@ export function HomeView({
   const playlistsLoaded = usePlaylistsStore((state) => state.loaded);
   const loadPlaylistDetail = usePlaylistsStore((state) => state.loadPlaylistDetail);
 
+  const homeAlbums = useExploreStore((state) => state.homeAlbums);
+  const loadHomeAlbums = useExploreStore((state) => state.loadHomeAlbums);
+  const loadCollectionDetail = useExploreStore((state) => state.loadCollectionDetail);
+  const resolveCandidate = useSearchStore((state) => state.resolveCandidate);
+
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const playNow = usePlayerStore((state) => state.playNow);
+  const enqueue = usePlayerStore((state) => state.enqueue);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
+  const startRadio = usePlayerStore((state) => state.startRadio);
   const markNotInterested = usePlayerStore((state) => state.markNotInterested);
 
   const showToast = useToastStore((state) => state.showToast);
@@ -578,6 +297,58 @@ export function HomeView({
     playlists.length > 0 ||
     likedTracks.length > 0;
   const allLoaded = historyLoaded && likesLoaded && playlistsLoaded;
+
+  useEffect(() => {
+    if (!hasAnyContent) {
+      return;
+    }
+    void loadHomeAlbums();
+  }, [hasAnyContent, loadHomeAlbums]);
+
+  async function handleRefreshRecommendations() {
+    if (!seedKey || refreshingRecs) {
+      return;
+    }
+    setRefreshingRecs(true);
+    setDismissedRecIds(new Set());
+    try {
+      const tracks = await loadHomeRecommendations(seedIds, undefined, { forceRefresh: true });
+      setFetchedRecommendations({ seedKey, tracks });
+      setFailedSeedKey(null);
+    } catch {
+      showToast("Không thể làm mới gợi ý lúc này", { tone: "error" });
+    } finally {
+      setRefreshingRecs(false);
+    }
+  }
+
+  async function handlePlayHomeAlbum(albumId: string) {
+    if (loadingAlbumId === albumId) {
+      return;
+    }
+    setLoadingAlbumId(albumId);
+    try {
+      const detail = await loadCollectionDetail("album", albumId);
+      if (!detail || detail.tracks.length === 0) {
+        showToast("Album này chưa có bài hát nào để phát");
+        return;
+      }
+      const firstTrack = await resolveCandidate(detail.tracks[0]!);
+      playNow(firstTrack);
+      for (const candidate of detail.tracks.slice(1, 10)) {
+        try {
+          const next = await resolveCandidate(candidate);
+          enqueue(next);
+        } catch {
+          // Skip unavailable tracks
+        }
+      }
+    } catch {
+      showToast("Không thể phát album này lúc này", { tone: "error" });
+    } finally {
+      setLoadingAlbumId((prev) => (prev === albumId ? null : prev));
+    }
+  }
 
   const likedTrackIds = useMemo(
     () => new Set(likedTracks.map((track) => track.id)),
@@ -691,21 +462,7 @@ export function HomeView({
           </p>
         </div>
 
-        {/* Mobile quick account access (< 900px) */}
-        <button
-          type="button"
-          onClick={onOpenAccount}
-          aria-label={`Tài khoản ${displayName}`}
-          className="apple-press flex min-h-[44px] shrink-0 items-center gap-2 rounded-full border border-[var(--separator)] bg-[var(--bg-cell)] px-3 text-[13px] font-medium text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:hidden"
-        >
-          <span
-            aria-hidden="true"
-            className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--fill-subtle)] text-[12px] font-semibold"
-          >
-            {initial}
-          </span>
-          <span className="max-w-[110px] truncate">{displayName}</span>
-        </button>
+        <MobileAccountButton initial={initial} onClick={onOpenAccount} />
       </header>
 
       {!hasAnyContent && !allLoaded ? (
@@ -728,17 +485,25 @@ export function HomeView({
           <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
             <button
               type="button"
-              onClick={onExploreSearch}
+              onClick={onOpenExplore}
               className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold text-white hover:opacity-95 min-[900px]:min-h-[40px]"
               style={{ backgroundColor: "var(--accent-fill)" }}
             >
+              <Compass className="h-4 w-4" aria-hidden="true" />
+              <span>Khám phá ngay</span>
+            </button>
+            <button
+              type="button"
+              onClick={onExploreSearch}
+              className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--fill-subtle)] px-5 text-[15px] font-semibold text-[var(--label)] hover:opacity-90 min-[900px]:min-h-[40px]"
+            >
               <Search className="h-4 w-4" aria-hidden="true" />
-              <span>Tìm nhạc trên YouTube</span>
+              <span>Tìm kiếm</span>
             </button>
             <button
               type="button"
               onClick={onOpenLibrary}
-              className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--fill-subtle)] px-5 text-[15px] font-semibold text-[var(--label)] hover:opacity-90 min-[900px]:min-h-[40px]"
+              className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-5 text-[15px] font-semibold text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[40px]"
             >
               <span>Mở Thư viện</span>
             </button>
@@ -922,9 +687,26 @@ export function HomeView({
           {showRelatedShelf ? (
             <HorizontalShelf
               id="home-shelf-recommended"
-              title="Gợi ý cho bạn"
-              subtitle={seedTrack ? `Dựa trên "${seedTrack.title}"` : undefined}
-              ariaBusy={relatedLoading}
+              title="Khám phá mới cho bạn"
+              subtitle={seedTrack ? `Bài chưa nghe hợp gu với "${seedTrack.title}"` : undefined}
+              ariaBusy={relatedLoading || refreshingRecs}
+              headerExtra={
+                seedKey ? (
+                  <button
+                    type="button"
+                    disabled={refreshingRecs || relatedLoading}
+                    onClick={() => void handleRefreshRecommendations()}
+                    aria-label="Làm mới Khám phá mới cho bạn"
+                    className="apple-press inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-lg px-2 text-[13px] font-semibold text-[var(--accent-text)] hover:bg-[var(--fill-subtle)] disabled:opacity-50 min-[900px]:min-h-[28px]"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${refreshingRecs ? "animate-spin" : ""}`}
+                      aria-hidden="true"
+                    />
+                    <span>Làm mới</span>
+                  </button>
+                ) : null
+              }
             >
               {relatedLoading
                 ? SKELETON_CARD_KEYS.map((key) => (
@@ -967,10 +749,53 @@ export function HomeView({
                             reasonTitle: seedTrack?.title,
                           });
                         }}
+                        onStartRadio={() => {
+                          startRadio(track);
+                          showToast(`Đã tạo Radio theo ${track.title}`, { tone: "success" });
+                        }}
                         onNotInterested={() => handleRecommendationNotInterested(track)}
                       />
                     );
                   })}
+            </HorizontalShelf>
+          ) : null}
+
+          {homeAlbums.length > 0 ? (
+            <HorizontalShelf
+              id="home-shelf-artist-albums"
+              title="Album từ nghệ sĩ bạn thích"
+              actionLabel="Khám phá"
+              onAction={onOpenExplore}
+            >
+              {homeAlbums.map((album) => (
+                <ShelfCard
+                  key={`home-alb-${album.id}`}
+                  artwork={
+                    album.thumbnailUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={album.thumbnailUrl}
+                        alt={`Ảnh bìa ${album.title}`}
+                        loading="lazy"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center text-[var(--label-2)]">
+                        <Disc3 className="h-10 w-10" aria-hidden="true" />
+                      </div>
+                    )
+                  }
+                  title={album.title}
+                  subtitle={album.subtitle}
+                  isLoadingPlay={loadingAlbumId === album.id}
+                  cardAriaLabel={`Mở album ${album.title}`}
+                  playAriaLabel={`Phát album ${album.title}`}
+                  onCardClick={() =>
+                    onOpenCollection({ kind: "album", id: album.id, title: album.title })
+                  }
+                  onPlayClick={() => void handlePlayHomeAlbum(album.id)}
+                />
+              ))}
             </HorizontalShelf>
           ) : null}
 

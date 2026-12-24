@@ -1,14 +1,30 @@
 "use client";
 
-import type { SearchCandidate, SearchResponse, Track } from "@musound/shared";
+import type {
+  SearchCandidate,
+  SearchCollectionCandidate,
+  SearchFilterType,
+  SearchResponse,
+  SearchSource,
+  Track,
+} from "@musound/shared";
 import { create } from "zustand";
-import { ApiError, resolveYouTubeUrl, searchYouTube } from "../lib/api";
+import {
+  ApiError,
+  fetchSearchSuggestions,
+  resolveYouTubeUrl,
+  searchYouTube,
+} from "../lib/api";
 import type { PlayableTrack } from "../lib/localLibrary";
 import { useLibraryStore } from "./libraryStore";
 import { usePlayerStore } from "./playerStore";
 import { useTracksStore } from "./tracksStore";
 
-export type SearchFetcher = (query: string) => Promise<SearchResponse>;
+export type SearchFetcher = (
+  query: string,
+  options?: { source?: SearchSource; type?: SearchFilterType }
+) => Promise<SearchResponse>;
+export type SuggestionsFetcher = (query: string, source?: SearchSource) => Promise<string[]>;
 export type YouTubeResolver = (url: string) => Promise<Track>;
 
 export interface YouTubeTrackLookupSources {
@@ -74,7 +90,12 @@ function findExistingCandidateTrack(
 
 interface SearchState {
   query: string;
+  source: SearchSource;
+  filterType: SearchFilterType;
   candidates: SearchCandidate[];
+  collections: SearchCollectionCandidate[];
+  suggestions: string[];
+  loadingSuggestions: boolean;
   cached: boolean;
   hasSearched: boolean;
   searching: boolean;
@@ -84,6 +105,10 @@ interface SearchState {
   resolvedTracksBySourceId: Record<string, Track>;
   error: string | null;
   setQuery: (query: string) => void;
+  setSource: (source: SearchSource, fetcher?: SearchFetcher) => void;
+  setFilterType: (type: SearchFilterType, fetcher?: SearchFetcher) => void;
+  loadSuggestions: (query: string, fetcher?: SuggestionsFetcher) => Promise<void>;
+  clearSuggestions: () => void;
   search: (query: string, fetcher?: SearchFetcher) => Promise<void>;
   resolveCandidate: (
     candidate: SearchCandidate,
@@ -110,6 +135,8 @@ function toErrorMessage(error: unknown, fallback: string): string {
 
 const inFlightResolutions = new Map<string, Promise<Track>>();
 let resolutionGeneration = 0;
+let suggestionRequestSeq = 0;
+let searchRequestSeq = 0;
 
 function buildSettledQueueState(
   state: SearchState,
@@ -132,7 +159,12 @@ function buildSettledQueueState(
 
 const initialState = {
   query: "",
+  source: "ytmusic" as SearchSource,
+  filterType: "song" as SearchFilterType,
   candidates: [] as SearchCandidate[],
+  collections: [] as SearchCollectionCandidate[],
+  suggestions: [] as string[],
+  loadingSuggestions: false,
   cached: false,
   hasSearched: false,
   searching: false,
@@ -148,6 +180,62 @@ export const useSearchStore = create<SearchState>((set, get) => ({
 
   setQuery: (query) => set({ query }),
 
+  setSource: (source, fetcher = searchYouTube) => {
+    const state = get();
+    if (state.source === source) {
+      return;
+    }
+    const nextType: SearchFilterType =
+      source === "youtube" ? "video" : state.filterType === "video" ? "song" : state.filterType;
+    set({ source, filterType: nextType, suggestions: [] });
+    if (state.hasSearched && state.query.trim()) {
+      void get().search(state.query, fetcher);
+    }
+  },
+
+  setFilterType: (type, fetcher = searchYouTube) => {
+    const state = get();
+    if (state.filterType === type && state.source === "ytmusic") {
+      return;
+    }
+    set({ source: "ytmusic", filterType: type });
+    if (state.hasSearched && state.query.trim()) {
+      void get().search(state.query, fetcher);
+    }
+  },
+
+  loadSuggestions: async (rawQuery, fetcher = fetchSearchSuggestions) => {
+    const trimmed = rawQuery.trim();
+    if (!trimmed) {
+      suggestionRequestSeq += 1;
+      set({ suggestions: [], loadingSuggestions: false });
+      return;
+    }
+    const reqId = ++suggestionRequestSeq;
+    const source = get().source;
+    set({ loadingSuggestions: true });
+    try {
+      const items = await fetcher(trimmed, source);
+      if (reqId !== suggestionRequestSeq) {
+        return;
+      }
+      set({
+        suggestions: items.slice(0, 8),
+        loadingSuggestions: false,
+      });
+    } catch {
+      if (reqId !== suggestionRequestSeq) {
+        return;
+      }
+      set({ suggestions: [], loadingSuggestions: false });
+    }
+  },
+
+  clearSuggestions: () => {
+    suggestionRequestSeq += 1;
+    set({ suggestions: [], loadingSuggestions: false });
+  },
+
   search: async (rawQuery, fetcher = searchYouTube) => {
     const trimmed = rawQuery.trim();
     if (!trimmed) {
@@ -155,17 +243,31 @@ export const useSearchStore = create<SearchState>((set, get) => ({
       return;
     }
 
+    const reqId = ++searchRequestSeq;
+    const { source, filterType } = get();
+    const effectiveType: SearchFilterType = source === "youtube" ? "video" : filterType;
+
     set({ query: rawQuery, searching: true, error: null });
     try {
-      const result = await fetcher(trimmed);
+      const result =
+        fetcher === searchYouTube
+          ? await fetcher(trimmed, { source, type: effectiveType })
+          : await fetcher(trimmed, { source, type: effectiveType });
+      if (reqId !== searchRequestSeq) {
+        return;
+      }
       set({
         candidates: result.candidates,
+        collections: result.collections ?? [],
         cached: Boolean(result.cached),
         hasSearched: true,
         searching: false,
         error: null,
       });
     } catch (error) {
+      if (reqId !== searchRequestSeq) {
+        return;
+      }
       set({
         searching: false,
         hasSearched: true,
@@ -304,9 +406,14 @@ export const useSearchStore = create<SearchState>((set, get) => ({
 
   reset: () => {
     resolutionGeneration += 1;
+    suggestionRequestSeq += 1;
+    searchRequestSeq += 1;
     inFlightResolutions.clear();
     set({
       ...initialState,
+      candidates: [],
+      collections: [],
+      suggestions: [],
       resolvingSourceIds: [],
       resolvedTracksBySourceId: {},
     });
