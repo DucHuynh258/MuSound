@@ -31,7 +31,10 @@ import {
   computeArtworkMorphMetrics,
   measureLayoutBoxRelativeTo,
 } from "../lib/mobilePlayerMorph";
-import { scaleRectAroundCenter, unionRects } from "../lib/playerDockAnimation";
+import {
+  parseClipPathRoundRadius,
+  scaleRectAroundCenter,
+} from "../lib/playerDockAnimation";
 import { usePlayerStore } from "../store/playerStore";
 import { ArtworkHalo } from "./ArtworkHalo";
 import { LyricsContent } from "./LyricsContent";
@@ -125,31 +128,39 @@ export function MobilePlayerSheet() {
         ? heroTitleRef.current?.getBoundingClientRect() ?? null
         : null,
     getTitleText: () => (currentTrack ? currentTrack.title : "Chưa phát bài hát"),
-    getOpenControlsRect: () => {
-      const dialog = dialogRef.current;
-      const playEl = heroPlayBtnRef.current;
-      const nextEl = heroNextBtnRef.current;
-      if (!dialog || !playEl || !nextEl) {
-        return null;
+    getOpenPlayRect: () =>
+      dialogRef.current && heroPlayBtnRef.current
+        ? measureLayoutBoxRelativeTo(heroPlayBtnRef.current, dialogRef.current)
+        : null,
+    getLivePlayRect: () => heroPlayBtnRef.current?.getBoundingClientRect() ?? null,
+    getPlayAccentColor: () => {
+      if (typeof window === "undefined" || !heroPlayBtnRef.current) {
+        return "rgb(214, 26, 64)";
       }
-      const playBox = measureLayoutBoxRelativeTo(playEl, dialog);
-      const nextBox = measureLayoutBoxRelativeTo(nextEl, dialog);
-      return playBox && nextBox ? unionRects(playBox, nextBox) : null;
-    },
-    getLiveControlsRect: () => {
-      const playEl = heroPlayBtnRef.current;
-      const nextEl = heroNextBtnRef.current;
-      if (!playEl || !nextEl) {
-        return null;
-      }
-      return unionRects(
-        playEl.getBoundingClientRect(),
-        nextEl.getBoundingClientRect()
+      return (
+        window.getComputedStyle(heroPlayBtnRef.current).backgroundColor ||
+        "rgb(214, 26, 64)"
       );
     },
+    getOpenNextRect: () =>
+      dialogRef.current && heroNextBtnRef.current
+        ? measureLayoutBoxRelativeTo(heroNextBtnRef.current, dialogRef.current)
+        : null,
+    getLiveNextRect: () => heroNextBtnRef.current?.getBoundingClientRect() ?? null,
     getShowSkipInMini: () => {
       const bar = document.querySelector<HTMLElement>('[data-player-dock-target="mobile"]');
       return bar ? bar.getAttribute("data-collapsed") !== "true" : true;
+    },
+    getSubdued: () => activeTab !== "now-playing",
+    getLiveShellRect: () => {
+      const dialog = dialogRef.current;
+      if (!dialog) {
+        return null;
+      }
+      return {
+        rect: dialog.getBoundingClientRect(),
+        borderRadius: parseClipPathRoundRadius(dialog.style.clipPath || ""),
+      };
     },
   });
 
@@ -286,6 +297,8 @@ export function MobilePlayerSheet() {
       aria-label="Trình phát toàn màn hình"
       aria-hidden={!sheetPresence.isVisible || undefined}
       data-state={sheetPresence.isVisible ? "open" : "closed"}
+      data-motion={sheetPresence.motionPhase}
+      data-shell-flight={sheetPresence.isShellFlightActive ? "true" : undefined}
       className="np-immersive apple-transition-dock apple-dock-glass fixed inset-0 z-40 flex flex-col overflow-hidden overscroll-y-contain text-white min-[900px]:hidden"
       style={
         {

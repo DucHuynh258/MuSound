@@ -6,12 +6,15 @@ import { createPortal } from "react-dom";
 import type { PlayableTrack } from "../lib/localLibrary";
 import {
   type ArtworkFlightGeometry,
-  type ControlsFlightGeometry,
+  type ButtonFlightGeometry,
   PLAYER_DOCK_ENTER_MS,
   PLAYER_DOCK_EXIT_MS,
+  type PlayerDockTarget,
+  type ShellFlightGeometry,
   type TitleFlightGeometry,
   resolveDockEasing,
 } from "../lib/playerDockAnimation";
+import { NowPlayingBackdrop } from "./NowPlayingBackdrop";
 import { TrackArtwork } from "./TrackArtwork";
 
 const useIsomorphicLayoutEffect =
@@ -20,11 +23,14 @@ const useIsomorphicLayoutEffect =
 export interface ActiveArtworkFlight {
   id: number;
   direction: "enter" | "exit";
-  geometry: ArtworkFlightGeometry;
+  target?: PlayerDockTarget;
+  shell?: ShellFlightGeometry | null;
+  geometry?: ArtworkFlightGeometry | null;
   title?: TitleFlightGeometry | null;
-  controls?: ControlsFlightGeometry | null;
+  playButton?: ButtonFlightGeometry | null;
+  nextButton?: ButtonFlightGeometry | null;
   titleText?: string;
-  showSkipInMini?: boolean;
+  subdued?: boolean;
 }
 
 interface PlayerArtworkFlightProps {
@@ -47,14 +53,17 @@ function ArtworkFlightSurface({
   isPlaying,
   onComplete,
 }: ArtworkFlightSurfaceProps) {
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const shellGlassRef = useRef<HTMLDivElement | null>(null);
   const artworkRef = useRef<HTMLDivElement | null>(null);
   const titleRef = useRef<HTMLDivElement | null>(null);
-  const controlsRef = useRef<HTMLDivElement | null>(null);
+  const playRef = useRef<HTMLDivElement | null>(null);
+  const nextRef = useRef<HTMLDivElement | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
   useIsomorphicLayoutEffect(() => {
-    const { geometry, title, controls, direction, id } = flight;
+    const { shell, geometry, title, playButton, nextButton, direction, id } = flight;
     const duration =
       direction === "enter" ? PLAYER_DOCK_ENTER_MS : PLAYER_DOCK_EXIT_MS;
     const easing = resolveDockEasing(direction);
@@ -75,31 +84,91 @@ function ArtworkFlightSurface({
       onCompleteRef.current(id);
     };
 
-    const startAnimation = (el: HTMLElement | null, keyframes: Keyframe[]) => {
+    const isEnter = direction === "enter";
+    const startAnimation = (
+      el: HTMLElement | null,
+      keyframes: Keyframe[],
+      overrideDuration = duration,
+      overrideEasing = easing
+    ) => {
       if (!el || typeof el.animate !== "function") {
         return null;
       }
       const animation = el.animate(keyframes, {
-        duration,
-        easing,
+        duration: overrideDuration,
+        easing: overrideEasing,
         fill: "forwards",
       });
       animations.push(animation);
       return animation;
     };
 
-    const primaryAnimation = startAnimation(artworkRef.current, [
-      {
-        transform: geometry.startTransform,
-        borderRadius: `${geometry.startRadiusPx}px`,
-        boxShadow: geometry.startShadow,
-      },
-      {
-        transform: geometry.endTransform,
-        borderRadius: `${geometry.endRadiusPx}px`,
-        boxShadow: geometry.endShadow,
-      },
-    ]);
+    const shellAnimation = shell
+      ? startAnimation(shellRef.current, [
+          {
+            left: `${shell.startLeft}px`,
+            top: `${shell.startTop}px`,
+            width: `${shell.startWidth}px`,
+            height: `${shell.startHeight}px`,
+            borderRadius: `${shell.startRadiusPx}px`,
+            boxShadow: isEnter
+              ? "0 14px 36px rgba(0, 0, 0, 0.42)"
+              : "0 0 0 rgba(0, 0, 0, 0)",
+          },
+          {
+            left: `${shell.endLeft}px`,
+            top: `${shell.endTop}px`,
+            width: `${shell.endWidth}px`,
+            height: `${shell.endHeight}px`,
+            borderRadius: `${shell.endRadiusPx}px`,
+            boxShadow: isEnter
+              ? "0 0 0 rgba(0, 0, 0, 0)"
+              : "0 14px 36px rgba(0, 0, 0, 0.42)",
+          },
+        ])
+      : null;
+
+    if (shell && !isEnter) {
+      startAnimation(
+        shellRef.current,
+        [{ opacity: 1 }, { opacity: 1, offset: 0.76 }, { opacity: 0 }],
+        duration,
+        "ease-out"
+      );
+    }
+
+    if (shell && shellGlassRef.current) {
+      if (isEnter) {
+        startAnimation(
+          shellGlassRef.current,
+          [{ opacity: 0.78 }, { opacity: 0 }],
+          200
+        );
+      } else {
+        startAnimation(
+          shellGlassRef.current,
+          [{ opacity: 0 }, { opacity: 0.25, offset: 0.45 }, { opacity: 0.85 }],
+          duration
+        );
+      }
+    }
+
+    const artworkAnimation = geometry
+      ? startAnimation(artworkRef.current, [
+          {
+            transform: geometry.startTransform,
+            borderRadius: `${geometry.startRadiusPx}px`,
+            boxShadow: geometry.startShadow,
+          },
+          {
+            transform: geometry.endTransform,
+            borderRadius: `${geometry.endRadiusPx}px`,
+            boxShadow: geometry.endShadow,
+          },
+        ])
+      : null;
+
+    const primaryAnimation = shellAnimation ?? artworkAnimation;
 
     if (title) {
       startAnimation(titleRef.current, [
@@ -108,10 +177,31 @@ function ArtworkFlightSurface({
       ]);
     }
 
-    if (controls) {
-      startAnimation(controlsRef.current, [
-        { transform: controls.startTransform, opacity: controls.startOpacity },
-        { transform: controls.endTransform, opacity: controls.endOpacity },
+    if (playButton) {
+      startAnimation(playRef.current, [
+        {
+          transform: playButton.startTransform,
+          backgroundColor: playButton.startBg,
+          opacity: playButton.startOpacity,
+        },
+        {
+          transform: playButton.endTransform,
+          backgroundColor: playButton.endBg,
+          opacity: playButton.endOpacity,
+        },
+      ]);
+    }
+
+    if (nextButton) {
+      startAnimation(nextRef.current, [
+        {
+          transform: nextButton.startTransform,
+          opacity: nextButton.startOpacity,
+        },
+        {
+          transform: nextButton.endTransform,
+          opacity: nextButton.endOpacity,
+        },
       ]);
     }
 
@@ -143,34 +233,80 @@ function ArtworkFlightSurface({
     };
   }, [flight.id]);
 
-  const { geometry, title, controls, titleText, showSkipInMini } = flight;
+  const { shell, geometry, title, playButton, nextButton, titleText, direction } =
+    flight;
+  const isEnter = direction === "enter";
+  const isDesktop = flight.target === "desktop";
+  const glassBg = isDesktop ? "var(--glass-bg)" : "var(--dock-glass-bg)";
+  const glassBorder = isDesktop ? "var(--glass-border)" : "var(--dock-glass-border)";
 
   return (
     <>
-      <div
-        ref={artworkRef}
-        aria-hidden="true"
-        className="pointer-events-none fixed left-0 top-0 z-50 overflow-hidden"
-        style={{
-          width: `${geometry.baseSize}px`,
-          height: `${geometry.baseSize}px`,
-          transformOrigin: "center center",
-          transform: geometry.startTransform,
-          borderRadius: `${geometry.startRadiusPx}px`,
-          boxShadow: geometry.startShadow,
-          willChange: "transform, border-radius",
-        }}
-      >
-        <TrackArtwork
-          track={track}
-          isPlaying={isPlaying}
-          sizeClass="h-full w-full"
-          iconSizeClass="h-16 w-16"
-          roundedClass="rounded-[inherit]"
-          quality="high"
-          priority
-        />
-      </div>
+      {shell ? (
+        <div
+          ref={shellRef}
+          aria-hidden="true"
+          className="pointer-events-none fixed z-[39] overflow-hidden"
+          style={{
+            left: `${shell.startLeft}px`,
+            top: `${shell.startTop}px`,
+            width: `${shell.startWidth}px`,
+            height: `${shell.startHeight}px`,
+            borderRadius: `${shell.startRadiusPx}px`,
+            boxShadow: isEnter
+              ? "0 14px 36px rgba(0, 0, 0, 0.42)"
+              : "0 0 0 rgba(0, 0, 0, 0)",
+            opacity: 1,
+            backgroundColor: "#141416",
+            contain: "layout paint style",
+            willChange: "left, top, width, height, border-radius, opacity",
+          }}
+        >
+          <NowPlayingBackdrop
+            track={track}
+            active={false}
+            subdued={flight.subdued}
+          />
+          <div
+            ref={shellGlassRef}
+            className="pointer-events-none absolute inset-0 rounded-[inherit]"
+            style={{
+              background: glassBg,
+              border: `1px solid ${glassBorder}`,
+              boxShadow: "inset 0 1px 0 rgba(255, 255, 255, 0.24)",
+              opacity: isEnter ? 0.78 : 0,
+              willChange: "opacity",
+            }}
+          />
+        </div>
+      ) : null}
+
+      {geometry ? (
+        <div
+          ref={artworkRef}
+          aria-hidden="true"
+          className="pointer-events-none fixed left-0 top-0 z-50 overflow-hidden"
+          style={{
+            width: `${geometry.baseSize}px`,
+            height: `${geometry.baseSize}px`,
+            transformOrigin: "center center",
+            transform: geometry.startTransform,
+            borderRadius: `${geometry.startRadiusPx}px`,
+            boxShadow: geometry.startShadow,
+            willChange: "transform, border-radius",
+          }}
+        >
+          <TrackArtwork
+            track={track}
+            isPlaying={isPlaying}
+            sizeClass="h-full w-full"
+            iconSizeClass="h-16 w-16"
+            roundedClass="rounded-[inherit]"
+            quality="high"
+            priority
+          />
+        </div>
+      ) : null}
 
       {title && titleText ? (
         <div
@@ -191,35 +327,47 @@ function ArtworkFlightSurface({
         </div>
       ) : null}
 
-      {controls ? (
+      {playButton ? (
         <div
-          ref={controlsRef}
+          ref={playRef}
           aria-hidden="true"
-          className="pointer-events-none fixed left-0 top-0 z-50 flex items-center justify-end text-[var(--label)]"
+          className="pointer-events-none fixed left-0 top-0 z-50 flex items-center justify-center rounded-full text-white"
           style={{
-            width: `${controls.width}px`,
-            height: `${controls.height}px`,
+            width: `${playButton.width}px`,
+            height: `${playButton.height}px`,
             transformOrigin: "center center",
-            transform: controls.startTransform,
-            opacity: controls.startOpacity,
-            willChange: "transform, opacity",
+            transform: playButton.startTransform,
+            backgroundColor: playButton.startBg,
+            opacity: playButton.startOpacity,
+            willChange: "transform, background-color",
           }}
         >
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center">
-            {isPlaying ? (
-              <Pause className="h-[19px] w-[19px] fill-current" aria-hidden="true" />
-            ) : (
-              <Play
-                className="h-[19px] w-[19px] translate-x-[0.5px] fill-current"
-                aria-hidden="true"
-              />
-            )}
-          </span>
-          {showSkipInMini !== false ? (
-            <span className="flex h-11 w-10 shrink-0 items-center justify-center">
-              <SkipForward className="h-[18px] w-[18px] fill-current" aria-hidden="true" />
-            </span>
-          ) : null}
+          {isPlaying ? (
+            <Pause className="h-8 w-8 fill-current" aria-hidden="true" />
+          ) : (
+            <Play
+              className="h-8 w-8 translate-x-[1px] fill-current"
+              aria-hidden="true"
+            />
+          )}
+        </div>
+      ) : null}
+
+      {nextButton ? (
+        <div
+          ref={nextRef}
+          aria-hidden="true"
+          className="pointer-events-none fixed left-0 top-0 z-50 flex items-center justify-center text-white"
+          style={{
+            width: `${nextButton.width}px`,
+            height: `${nextButton.height}px`,
+            transformOrigin: "center center",
+            transform: nextButton.startTransform,
+            opacity: nextButton.startOpacity,
+            willChange: "transform",
+          }}
+        >
+          <SkipForward className="h-8 w-8 fill-current" aria-hidden="true" />
         </div>
       ) : null}
     </>

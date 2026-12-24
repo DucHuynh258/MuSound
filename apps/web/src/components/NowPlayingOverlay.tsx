@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useDialogA11y, useIsDesktopViewport } from "../hooks/useDialogA11y";
 import { usePlayerDockTransition } from "../hooks/usePlayerDockTransition";
@@ -29,7 +30,6 @@ import {
 } from "./PlayerControlPrimitives";
 import { PlayerArtworkFlight } from "./PlayerArtworkFlight";
 import { PlayerMoreMenu } from "./PlayerMoreMenu";
-import { Portal } from "./Portal";
 import { QueueListContent } from "./QueueListContent";
 import { TrackArtwork } from "./TrackArtwork";
 import { VolumeSlider } from "./VolumeSlider";
@@ -91,6 +91,16 @@ export function NowPlayingOverlay() {
     },
     getLiveArtworkRect: () => heroArtworkRef.current?.getBoundingClientRect() ?? null,
     getArtworkRadius: () => 16,
+    getLiveShellRect: () => {
+      const dialog = dialogRef.current;
+      if (!dialog) {
+        return null;
+      }
+      return {
+        rect: dialog.getBoundingClientRect(),
+        borderRadius: 0,
+      };
+    },
   });
 
   const currentIsLocal = isLocalTrack(currentTrack);
@@ -152,9 +162,7 @@ export function NowPlayingOverlay() {
     setActivePanel(panel);
   };
 
-  return (
-    <>
-      <Portal>
+  const dialogContent = (
       <div
         ref={dialogRef}
         role="dialog"
@@ -163,6 +171,8 @@ export function NowPlayingOverlay() {
         aria-label="Trình phát toàn màn hình"
         aria-hidden={!dialogPresence.isVisible || undefined}
         data-state={dialogPresence.isVisible ? "open" : "closed"}
+        data-motion={dialogPresence.motionPhase}
+        data-shell-flight={dialogPresence.isShellFlightActive ? "true" : undefined}
         className="np-immersive apple-transition-dock apple-glass fixed inset-0 z-40 hidden flex-col overflow-hidden text-white min-[900px]:flex"
         style={dialogPresence.dockStyle}
       >
@@ -487,7 +497,11 @@ export function NowPlayingOverlay() {
           </div>
         </div>
       </div>
-    </Portal>
+  );
+
+  return (
+    <>
+      {typeof document !== "undefined" ? createPortal(dialogContent, document.body) : null}
       <PlayerArtworkFlight
         flight={dialogPresence.artworkFlight}
         track={currentTrack}

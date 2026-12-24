@@ -5,10 +5,12 @@ import {
   PLAYER_DOCK_PULSE_DELAY_MS,
   buildPlayerDockCssVars,
   computeArtworkFlightGeometry,
-  computeControlsFlightGeometry,
+  computeButtonFlightGeometry,
   computePlayerDockMetrics,
+  computeShellFlightGeometry,
   computeTitleFlightGeometry,
-  invertDockTransformRect,
+  parseClipPathRoundRadius,
+  resolveDockEasing,
   scaleRectAroundCenter,
   setPlayerDockTargetHidden,
   translateRect,
@@ -16,31 +18,25 @@ import {
 } from "./playerDockAnimation";
 
 describe("computePlayerDockMetrics", () => {
-  it("computes exact uniform dock metrics for desktop NowPlayingBar", () => {
+  it("computes exact 4-edge insets for desktop NowPlayingBar", () => {
     const metrics = computePlayerDockMetrics(
       { left: 336, top: 804, width: 1024, height: 80 },
       { width: 1440, height: 900 },
       16
     );
 
-    expect(metrics).not.toBeNull();
-    expect(metrics?.originX).toBe(848);
-    expect(metrics?.originY).toBe(844);
-    expect(metrics?.translateX).toBe(128);
-    expect(metrics?.translateY).toBe(394);
-    expect(metrics?.scale).toBeCloseTo(1024 / 1440, 4);
-    expect(metrics?.insetX).toBe(0);
-    expect(metrics?.insetY).toBeCloseTo((900 - 80 / (1024 / 1440)) / 2, 1);
-    expect(metrics?.borderRadius).toBeCloseTo(16 / (1024 / 1440), 1);
-
-    if (metrics) {
-      expect((1440 - 2 * metrics.insetX) * metrics.scale).toBeCloseTo(1024, 1);
-      expect((900 - 2 * metrics.insetY) * metrics.scale).toBeCloseTo(80, 1);
-      expect(metrics.borderRadius * metrics.scale).toBeCloseTo(16, 1);
-    }
+    expect(metrics).toEqual({
+      originX: 848,
+      originY: 844,
+      insetTop: 804,
+      insetRight: 80,
+      insetBottom: 16,
+      insetLeft: 336,
+      borderRadius: 16,
+    });
   });
 
-  it("computes smooth pill silhouette metrics for mobile expanded mini player with Infinity or large radius", () => {
+  it("computes smooth pill 4-edge insets for mobile expanded mini player with Infinity or large radius", () => {
     for (const radius of [Number.POSITIVE_INFINITY, 9999]) {
       const metrics = computePlayerDockMetrics(
         { left: 16, top: 712, width: 358, height: 52 },
@@ -48,22 +44,19 @@ describe("computePlayerDockMetrics", () => {
         radius
       );
 
-      expect(metrics).not.toBeNull();
-      expect(metrics?.originX).toBe(195);
-      expect(metrics?.originY).toBe(738);
-      expect(metrics?.scale).toBeCloseTo(358 / 390, 4);
-      expect(metrics?.insetX).toBe(0);
-      expect(metrics?.borderRadius).toBe(44);
-
-      if (metrics) {
-        expect((390 - 2 * metrics.insetX) * metrics.scale).toBeCloseTo(358, 1);
-        expect((844 - 2 * metrics.insetY) * metrics.scale).toBeCloseTo(52, 1);
-        expect(Math.min(metrics.borderRadius * metrics.scale, 26)).toBeCloseTo(26, 1);
-      }
+      expect(metrics).toEqual({
+        originX: 195,
+        originY: 738,
+        insetTop: 712,
+        insetRight: 16,
+        insetBottom: 80,
+        insetLeft: 16,
+        borderRadius: 36,
+      });
     }
   });
 
-  it("computes smooth pill silhouette metrics for mobile collapsed mini player with Infinity or large radius", () => {
+  it("computes smooth pill 4-edge insets for mobile collapsed mini player with Infinity or large radius", () => {
     for (const radius of [Number.POSITIVE_INFINITY, 9999]) {
       const metrics = computePlayerDockMetrics(
         { left: 78, top: 780, width: 234, height: 52 },
@@ -71,31 +64,26 @@ describe("computePlayerDockMetrics", () => {
         radius
       );
 
-      expect(metrics).not.toBeNull();
-      expect(metrics?.originX).toBe(195);
-      expect(metrics?.originY).toBe(806);
-      expect(metrics?.scale).toBeCloseTo(234 / 390, 4);
-      expect(metrics?.insetX).toBe(0);
-      expect(metrics?.borderRadius).toBe(44);
-
-      if (metrics) {
-        expect((390 - 2 * metrics.insetX) * metrics.scale).toBeCloseTo(234, 1);
-        expect((844 - 2 * metrics.insetY) * metrics.scale).toBeCloseTo(52, 1);
-        expect(Math.min(metrics.borderRadius * metrics.scale, 26)).toBeCloseTo(26, 1);
-      }
+      expect(metrics).toEqual({
+        originX: 195,
+        originY: 806,
+        insetTop: 780,
+        insetRight: 78,
+        insetBottom: 12,
+        insetLeft: 78,
+        borderRadius: 36,
+      });
     }
   });
 
-  it("clamps overly large border radius to half of the unscaled target dimension", () => {
+  it("clamps overly large border radius cleanly for small pill targets", () => {
     const metrics = computePlayerDockMetrics(
       { left: 100, top: 700, width: 40, height: 40 },
       { width: 1000, height: 800 },
       999
     );
 
-    expect(metrics).not.toBeNull();
-    // scale = 40/800 = 0.05 -> unscaled box = 800x800 -> max radius = 400
-    expect(metrics?.borderRadius).toBe(400);
+    expect(metrics?.borderRadius).toBe(20);
   });
 
   it("returns null for zero, negative, or non-finite rect or viewport values", () => {
@@ -133,131 +121,70 @@ describe("computePlayerDockMetrics", () => {
 });
 
 describe("buildPlayerDockCssVars", () => {
-  it("builds center-to-center transform and square rounded clip-path for desktop", () => {
+  it("builds pure 4-edge clip-path CSS var without transform for desktop", () => {
     const vars = buildPlayerDockCssVars(
       {
-        originX: 332,
-        originY: 846,
-        translateX: -388,
-        translateY: 396,
-        scale: 0.0444,
-        insetX: 270,
-        insetY: 0,
-        borderRadius: 180,
+        originX: 848,
+        originY: 844,
+        insetTop: 804,
+        insetRight: 80,
+        insetBottom: 16,
+        insetLeft: 336,
+        borderRadius: 16,
       },
       "desktop"
     );
 
     expect(vars).toEqual({
-      "--np-dock-transform": "translate3d(-388px, 396px, 0) scale(0.0444)",
-      "--np-dock-clip": "inset(0px 270px round 180px)",
+      "--np-dock-clip": "inset(804px 80px 16px 336px round 16px)",
     });
-    expect(vars).not.toHaveProperty("--np-dock-origin");
+    expect(vars).not.toHaveProperty("--np-dock-transform");
   });
 
-  it("builds center-to-center transform and square rounded clip-path for mobile", () => {
+  it("builds pure 4-edge clip-path CSS var without transform for mobile", () => {
     const vars = buildPlayerDockCssVars(
       {
-        originX: 44,
-        originY: 744,
-        translateX: -151,
-        translateY: 322,
-        scale: 0.1026,
-        insetX: 0,
-        insetY: 227,
-        borderRadius: 78,
+        originX: 195,
+        originY: 738,
+        insetTop: 712,
+        insetRight: 16,
+        insetBottom: 80,
+        insetLeft: 16,
+        borderRadius: 36,
       },
       "mobile"
     );
 
     expect(vars).toEqual({
-      "--np-dock-transform": "translate3d(-151px, 322px, 0) scale(0.1026)",
-      "--np-dock-clip": "inset(227px 0px round 78px)",
+      "--np-dock-clip": "inset(712px 16px 80px 16px round 36px)",
     });
-    expect(vars).not.toHaveProperty("--np-dock-origin");
+    expect(vars).not.toHaveProperty("--np-dock-transform");
   });
 
-  it("returns desktop and mobile bar clip-path fallbacks when metrics are null", () => {
+  it("returns desktop and mobile 4-edge fallbacks when metrics are null", () => {
     expect(buildPlayerDockCssVars(null, "desktop")).toEqual({
-      "--np-dock-transform": "translate3d(8vw, 42vh, 0) scale(0.72)",
-      "--np-dock-clip": "inset(43% 0px round 22px)",
+      "--np-dock-clip": "inset(804px 80px 16px 336px round 16px)",
     });
     expect(buildPlayerDockCssVars(null, "mobile")).toEqual({
-      "--np-dock-transform": "translate3d(0px, 38vh, 0) scale(0.92)",
-      "--np-dock-clip": "inset(44% 0px round 44px)",
+      "--np-dock-clip": "inset(712px 16px 80px 16px round 36px)",
     });
   });
 });
 
+describe("resolveDockEasing", () => {
+  it("uses the unified Apple sheet curve for both enter and exit", () => {
+    expect(resolveDockEasing("enter")).toBe("cubic-bezier(0.32, 0.72, 0, 1)");
+    expect(resolveDockEasing("exit")).toBe("cubic-bezier(0.32, 0.72, 0, 1)");
+  });
+});
+
 describe("setPlayerDockTargetHidden", () => {
-  it("handles missing document safely in SSR/node environments and exports tuned timing", () => {
+  it("handles missing document safely in SSR/node environments and exports video-matched timing", () => {
     expect(() => setPlayerDockTargetHidden("desktop", true)).not.toThrow();
     expect(() => setPlayerDockTargetHidden("mobile", false)).not.toThrow();
     expect(PLAYER_DOCK_ENTER_MS).toBe(400);
     expect(PLAYER_DOCK_EXIT_MS).toBe(380);
     expect(PLAYER_DOCK_PULSE_DELAY_MS).toBe(280);
-  });
-});
-
-describe("invertDockTransformRect", () => {
-  it("recovers the open-state rect for a mobile portrait transformed sheet", () => {
-    const viewport = { width: 390, height: 844 };
-    const metrics = computePlayerDockMetrics(
-      { left: 16, top: 712, width: 358, height: 52 },
-      viewport,
-      Number.POSITIVE_INFINITY
-    );
-    expect(metrics).not.toBeNull();
-    if (!metrics) {
-      return;
-    }
-
-    const openRect = { left: 37, top: 120, width: 316, height: 316 };
-    const cx = viewport.width / 2;
-    const cy = viewport.height / 2;
-    const closedRect = {
-      left: cx + (openRect.left - cx) * metrics.scale + metrics.translateX,
-      top: cy + (openRect.top - cy) * metrics.scale + metrics.translateY,
-      width: openRect.width * metrics.scale,
-      height: openRect.height * metrics.scale,
-    };
-
-    const inverted = invertDockTransformRect(closedRect, metrics, viewport);
-    expect(inverted).not.toBeNull();
-    expect(inverted?.left).toBeCloseTo(openRect.left, 1);
-    expect(inverted?.top).toBeCloseTo(openRect.top, 1);
-    expect(inverted?.width).toBeCloseTo(openRect.width, 1);
-    expect(inverted?.height).toBeCloseTo(openRect.height, 1);
-  });
-
-  it("recovers the open-state rect for a desktop shifted panel", () => {
-    const viewport = { width: 1440, height: 900 };
-    const metrics = computePlayerDockMetrics(
-      { left: 336, top: 804, width: 1024, height: 80 },
-      viewport,
-      16
-    );
-    expect(metrics).not.toBeNull();
-    if (!metrics) {
-      return;
-    }
-
-    const openRect = { left: 295, top: 210, width: 380, height: 380 };
-    const cx = viewport.width / 2;
-    const cy = viewport.height / 2;
-    const closedRect = {
-      left: cx + (openRect.left - cx) * metrics.scale + metrics.translateX,
-      top: cy + (openRect.top - cy) * metrics.scale + metrics.translateY,
-      width: openRect.width * metrics.scale,
-      height: openRect.height * metrics.scale,
-    };
-
-    const inverted = invertDockTransformRect(closedRect, metrics, viewport);
-    expect(inverted).not.toBeNull();
-    expect(inverted?.left).toBeCloseTo(openRect.left, 1);
-    expect(inverted?.top).toBeCloseTo(openRect.top, 1);
-    expect(inverted?.width).toBeCloseTo(openRect.width, 1);
-    expect(inverted?.height).toBeCloseTo(openRect.height, 1);
   });
 });
 
@@ -363,18 +290,179 @@ describe("computeTitleFlightGeometry", () => {
   });
 });
 
-describe("computeControlsFlightGeometry", () => {
-  it("glides controls from sheet transport row down into mini player slot on exit", () => {
-    const geometry = computeControlsFlightGeometry(
-      { left: 163, top: 600, width: 148, height: 64 },
-      { left: 284, top: 716, width: 84, height: 44 },
+describe("computeButtonFlightGeometry", () => {
+  it("blooms the Play red circle center-to-center from mini button to hero button on enter", () => {
+    const geometry = computeButtonFlightGeometry(
+      { left: 284, top: 716, width: 44, height: 44 },
+      { left: 163, top: 641, width: 64, height: 64 },
+      { direction: "enter", accentBg: "rgb(214, 26, 64)" }
+    );
+
+    expect(geometry).toEqual({
+      width: 64,
+      height: 64,
+      startTransform: "translate3d(274px, 706px, 0) scale(0.6875)",
+      endTransform: "translate3d(163px, 641px, 0) scale(1)",
+      startBg: "rgba(214, 26, 64, 0)",
+      endBg: "rgb(214, 26, 64)",
+      startOpacity: 1,
+      endOpacity: 1,
+    });
+  });
+
+  it("moves Next button center-to-center from hero slot down to mini slot on exit", () => {
+    const geometry = computeButtonFlightGeometry(
+      { left: 263, top: 649, width: 48, height: 48 },
+      { left: 328, top: 716, width: 40, height: 44 },
       { direction: "exit" }
     );
 
-    expect(geometry).not.toBeNull();
-    expect(geometry?.width).toBe(84);
-    expect(geometry?.height).toBe(44);
-    expect(geometry?.startTransform).toBe("translate3d(195px, 610px, 0) scale(1.24)");
-    expect(geometry?.endTransform).toBe("translate3d(284px, 716px, 0) scale(1)");
+    expect(geometry).toEqual({
+      width: 48,
+      height: 48,
+      startTransform: "translate3d(263px, 649px, 0) scale(1)",
+      endTransform: "translate3d(324px, 714px, 0) scale(0.8333)",
+      startBg: "transparent",
+      endBg: "transparent",
+      startOpacity: 1,
+      endOpacity: 1,
+    });
+  });
+});
+
+describe("computeShellFlightGeometry", () => {
+  it("expands mobile expanded pill with clamped radius to full viewport on enter", () => {
+    expect(
+      computeShellFlightGeometry(
+        { left: 16, top: 712, width: 358, height: 52 },
+        { width: 390, height: 844 },
+        { dockRadiusPx: 9999, direction: "enter" }
+      )
+    ).toEqual({
+      startLeft: 16,
+      startTop: 712,
+      startWidth: 358,
+      startHeight: 52,
+      startRadiusPx: 26,
+      endLeft: 0,
+      endTop: 0,
+      endWidth: 390,
+      endHeight: 844,
+      endRadiusPx: 0,
+    });
+  });
+
+  it("expands mobile collapsed pill to full viewport on enter", () => {
+    expect(
+      computeShellFlightGeometry(
+        { left: 78, top: 780, width: 234, height: 52 },
+        { width: 390, height: 844 },
+        { dockRadiusPx: 26, direction: "enter" }
+      )
+    ).toEqual({
+      startLeft: 78,
+      startTop: 780,
+      startWidth: 234,
+      startHeight: 52,
+      startRadiusPx: 26,
+      endLeft: 0,
+      endTop: 0,
+      endWidth: 390,
+      endHeight: 844,
+      endRadiusPx: 0,
+    });
+  });
+
+  it("expands desktop NowPlayingBar to full viewport on enter", () => {
+    expect(
+      computeShellFlightGeometry(
+        { left: 336, top: 804, width: 1024, height: 80 },
+        { width: 1440, height: 900 },
+        { dockRadiusPx: 16, direction: "enter" }
+      )
+    ).toEqual({
+      startLeft: 336,
+      startTop: 804,
+      startWidth: 1024,
+      startHeight: 80,
+      startRadiusPx: 16,
+      endLeft: 0,
+      endTop: 0,
+      endWidth: 1440,
+      endHeight: 900,
+      endRadiusPx: 0,
+    });
+  });
+
+  it("reverses start and end geometry for exit", () => {
+    expect(
+      computeShellFlightGeometry(
+        { left: 16, top: 712, width: 358, height: 52 },
+        { width: 390, height: 844 },
+        { dockRadiusPx: 26, direction: "exit" }
+      )
+    ).toEqual({
+      startLeft: 0,
+      startTop: 0,
+      startWidth: 390,
+      startHeight: 844,
+      startRadiusPx: 0,
+      endLeft: 16,
+      endTop: 712,
+      endWidth: 358,
+      endHeight: 52,
+      endRadiusPx: 26,
+    });
+  });
+
+  it("starts exit from a custom dragged rect and radius for swipe-down handoff", () => {
+    expect(
+      computeShellFlightGeometry(
+        { left: 16, top: 712, width: 358, height: 52 },
+        { width: 390, height: 844 },
+        {
+          dockRadiusPx: 26,
+          direction: "exit",
+          fromRect: { left: 8, top: 180, width: 374, height: 810 },
+          fromRadiusPx: 18.5,
+        }
+      )
+    ).toEqual({
+      startLeft: 8,
+      startTop: 180,
+      startWidth: 374,
+      startHeight: 810,
+      startRadiusPx: 18.5,
+      endLeft: 16,
+      endTop: 712,
+      endWidth: 358,
+      endHeight: 52,
+      endRadiusPx: 26,
+    });
+  });
+
+  it("returns null for invalid rect or viewport", () => {
+    expect(
+      computeShellFlightGeometry(
+        { left: 0, top: 0, width: 0, height: 52 },
+        { width: 390, height: 844 },
+        { dockRadiusPx: 26, direction: "enter" }
+      )
+    ).toBeNull();
+    expect(
+      computeShellFlightGeometry(
+        { left: 16, top: 712, width: 358, height: 52 },
+        { width: Number.NaN, height: 844 },
+        { dockRadiusPx: 26, direction: "enter" }
+      )
+    ).toBeNull();
+  });
+});
+
+describe("parseClipPathRoundRadius", () => {
+  it("extracts rounded pixel radius from clip-path inset syntax", () => {
+    expect(parseClipPathRoundRadius("inset(0px 0px 0px 0px round 18.5px)")).toBe(18.5);
+    expect(parseClipPathRoundRadius("none")).toBe(0);
+    expect(parseClipPathRoundRadius("")).toBe(0);
   });
 });

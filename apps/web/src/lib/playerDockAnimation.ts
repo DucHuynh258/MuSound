@@ -19,11 +19,10 @@ export interface ViewportLike {
 export interface PlayerDockMetrics {
   originX: number;
   originY: number;
-  translateX: number;
-  translateY: number;
-  scale: number;
-  insetX: number;
-  insetY: number;
+  insetTop: number;
+  insetRight: number;
+  insetBottom: number;
+  insetLeft: number;
   borderRadius: number;
 }
 
@@ -47,13 +46,28 @@ export interface TitleFlightGeometry {
   endColor: string;
 }
 
-export interface ControlsFlightGeometry {
+export interface ButtonFlightGeometry {
   width: number;
   height: number;
   startTransform: string;
   endTransform: string;
+  startBg: string;
+  endBg: string;
   startOpacity: number;
   endOpacity: number;
+}
+
+export interface ShellFlightGeometry {
+  startLeft: number;
+  startTop: number;
+  startWidth: number;
+  startHeight: number;
+  startRadiusPx: number;
+  endLeft: number;
+  endTop: number;
+  endWidth: number;
+  endHeight: number;
+  endRadiusPx: number;
 }
 
 function roundTo(value: number, decimals: number): number {
@@ -93,24 +107,17 @@ export function computePlayerDockMetrics(
 
   const targetCenterX = targetRect.left + targetRect.width / 2;
   const targetCenterY = targetRect.top + targetRect.height / 2;
-  const viewportCenterX = viewport.width / 2;
-  const viewportCenterY = viewport.height / 2;
 
-  const scale = Math.min(
-    1,
-    Math.max(targetRect.width / viewport.width, targetRect.height / viewport.height)
+  const insetTop = Math.max(0, roundTo(targetRect.top, 2));
+  const insetLeft = Math.max(0, roundTo(targetRect.left, 2));
+  const insetRight = Math.max(
+    0,
+    roundTo(viewport.width - (targetRect.left + targetRect.width), 2)
   );
-  if (scale <= 0 || !Number.isFinite(scale)) {
-    return null;
-  }
-
-  const translateX = targetCenterX - viewportCenterX;
-  const translateY = targetCenterY - viewportCenterY;
-
-  const unscaledTargetW = targetRect.width / scale;
-  const unscaledTargetH = targetRect.height / scale;
-  const insetX = Math.max(0, (viewport.width - unscaledTargetW) / 2);
-  const insetY = Math.max(0, (viewport.height - unscaledTargetH) / 2);
+  const insetBottom = Math.max(
+    0,
+    roundTo(viewport.height - (targetRect.top + targetRect.height), 2)
+  );
 
   const maxPhysicalRadius = Math.min(targetRect.width, targetRect.height) / 2;
   const isPillTarget =
@@ -122,21 +129,21 @@ export function computePlayerDockMetrics(
     : Number.isFinite(targetBorderRadius) && targetBorderRadius >= 0
       ? targetBorderRadius
       : 16;
-  const maxUnscaledRadius = Math.min(unscaledTargetW, unscaledTargetH) / 2;
-  const exactUnscaledRadius = Math.min(safeRadius / scale, maxUnscaledRadius);
-  const borderRadius = isPillTarget
-    ? Math.max(exactUnscaledRadius, Math.min(44, unscaledTargetW / 2))
-    : exactUnscaledRadius;
+  const borderRadius = roundTo(
+    isPillTarget
+      ? Math.max(safeRadius, Math.min(36, targetRect.width / 2))
+      : safeRadius,
+    2
+  );
 
   return {
     originX: roundTo(targetCenterX, 2),
     originY: roundTo(targetCenterY, 2),
-    translateX: roundTo(translateX, 2),
-    translateY: roundTo(translateY, 2),
-    scale: roundTo(scale, 4),
-    insetX: roundTo(insetX, 2),
-    insetY: roundTo(insetY, 2),
-    borderRadius: roundTo(borderRadius, 2),
+    insetTop,
+    insetRight,
+    insetBottom,
+    insetLeft,
+    borderRadius,
   };
 }
 
@@ -146,21 +153,18 @@ export function buildPlayerDockCssVars(
 ): Record<string, string> {
   if (metrics) {
     return {
-      "--np-dock-transform": `translate3d(${metrics.translateX}px, ${metrics.translateY}px, 0) scale(${metrics.scale})`,
-      "--np-dock-clip": `inset(${metrics.insetY}px ${metrics.insetX}px round ${metrics.borderRadius}px)`,
+      "--np-dock-clip": `inset(${metrics.insetTop}px ${metrics.insetRight}px ${metrics.insetBottom}px ${metrics.insetLeft}px round ${metrics.borderRadius}px)`,
     };
   }
 
   if (fallback === "mobile") {
     return {
-      "--np-dock-transform": "translate3d(0px, 38vh, 0) scale(0.92)",
-      "--np-dock-clip": "inset(44% 0px round 44px)",
+      "--np-dock-clip": "inset(712px 16px 80px 16px round 36px)",
     };
   }
 
   return {
-    "--np-dock-transform": "translate3d(8vw, 42vh, 0) scale(0.72)",
-    "--np-dock-clip": "inset(43% 0px round 22px)",
+    "--np-dock-clip": "inset(804px 80px 16px 336px round 16px)",
   };
 }
 
@@ -205,30 +209,110 @@ export function measurePlayerDockTarget(
   );
 }
 
-export function invertDockTransformRect(
-  rect: RectLike,
-  metrics: PlayerDockMetrics | null,
-  viewport: ViewportLike
-): RectLike | null {
+export function measurePlayerDockTargetRect(
+  target: PlayerDockTarget
+): { rect: RectLike; borderRadius: number } | null {
+  if (typeof window === "undefined" || typeof document === "undefined") {
+    return null;
+  }
+
+  const el = document.querySelector<HTMLElement>(
+    `[data-player-dock-target="${target}"]`
+  );
+  if (!el) {
+    return null;
+  }
+
+  const rect = el.getBoundingClientRect();
   if (!isFiniteRect(rect)) {
     return null;
   }
-  if (!metrics || !isFiniteViewport(viewport) || metrics.scale <= 0 || !Number.isFinite(metrics.scale)) {
-    return {
-      left: roundTo(rect.left, 2),
-      top: roundTo(rect.top, 2),
-      width: roundTo(rect.width, 2),
-      height: roundTo(rect.height, 2),
-    };
+
+  return {
+    rect,
+    borderRadius: readElementBorderRadius(el, rect, 16),
+  };
+}
+
+export function parseClipPathRoundRadius(clipPath: string): number {
+  const match = /round\s+([\d.]+)px/i.exec(clipPath);
+  if (!match) {
+    return 0;
+  }
+  const parsed = Number.parseFloat(match[1] ?? "0");
+  return Number.isFinite(parsed) && parsed >= 0 ? roundTo(parsed, 2) : 0;
+}
+
+export function computeShellFlightGeometry(
+  dockRect: RectLike,
+  viewport: ViewportLike,
+  options: {
+    dockRadiusPx: number;
+    direction: "enter" | "exit";
+    fromRect?: RectLike | null;
+    fromRadiusPx?: number;
+  }
+): ShellFlightGeometry | null {
+  if (!isFiniteRect(dockRect) || !isFiniteViewport(viewport)) {
+    return null;
   }
 
-  const cx = viewport.width / 2;
-  const cy = viewport.height / 2;
+  const maxRadius = Math.min(dockRect.width, dockRect.height) / 2;
+  const safeRadius =
+    Number.isFinite(options.dockRadiusPx) && options.dockRadiusPx >= 0
+      ? Math.min(options.dockRadiusPx, maxRadius)
+      : Math.min(16, maxRadius);
+
+  const dock = {
+    left: roundTo(dockRect.left, 2),
+    top: roundTo(dockRect.top, 2),
+    width: roundTo(dockRect.width, 2),
+    height: roundTo(dockRect.height, 2),
+    radius: roundTo(safeRadius, 2),
+  };
+
+  const hasCustomFrom =
+    options.direction === "exit" &&
+    options.fromRect != null &&
+    isFiniteRect(options.fromRect);
+  const full = hasCustomFrom && options.fromRect
+    ? {
+        left: roundTo(options.fromRect.left, 2),
+        top: roundTo(options.fromRect.top, 2),
+        width: roundTo(options.fromRect.width, 2),
+        height: roundTo(options.fromRect.height, 2),
+        radius: roundTo(
+          Number.isFinite(options.fromRadiusPx) && (options.fromRadiusPx ?? -1) >= 0
+            ? Math.min(
+                options.fromRadiusPx ?? 0,
+                Math.min(options.fromRect.width, options.fromRect.height) / 2
+              )
+            : 0,
+          2
+        ),
+      }
+    : {
+        left: 0,
+        top: 0,
+        width: roundTo(viewport.width, 2),
+        height: roundTo(viewport.height, 2),
+        radius: 0,
+      };
+
+  const start = options.direction === "enter" ? dock : full;
+  const end = options.direction === "enter" ? full : dock;
+
   return {
-    left: roundTo(cx + (rect.left - cx - metrics.translateX) / metrics.scale, 2),
-    top: roundTo(cy + (rect.top - cy - metrics.translateY) / metrics.scale, 2),
-    width: roundTo(rect.width / metrics.scale, 2),
-    height: roundTo(rect.height / metrics.scale, 2),
+    startLeft: start.left,
+    startTop: start.top,
+    startWidth: start.width,
+    startHeight: start.height,
+    startRadiusPx: start.radius,
+    endLeft: end.left,
+    endTop: end.top,
+    endWidth: end.width,
+    endHeight: end.height,
+    endRadiusPx: end.radius,
   };
 }
 
@@ -428,11 +512,14 @@ export function computeTitleFlightGeometry(
   };
 }
 
-export function computeControlsFlightGeometry(
+export function computeButtonFlightGeometry(
   fromRect: RectLike,
   toRect: RectLike,
-  options: { direction: "enter" | "exit" }
-): ControlsFlightGeometry | null {
+  options: {
+    direction: "enter" | "exit";
+    accentBg?: string;
+  }
+): ButtonFlightGeometry | null {
   if (!isFiniteRect(fromRect) || !isFiniteRect(toRect)) {
     return null;
   }
@@ -440,29 +527,38 @@ export function computeControlsFlightGeometry(
   const isEnter = options.direction === "enter";
   const heroRect = isEnter ? toRect : fromRect;
   const miniRect = isEnter ? fromRect : toRect;
-  const baseW = roundTo(miniRect.width, 2);
-  const baseH = roundTo(miniRect.height, 2);
+  const baseW = roundTo(heroRect.width, 2);
+  const baseH = roundTo(heroRect.height, 2);
+  const miniScale = roundTo(miniRect.width / baseW, 4);
 
-  const heroTx = roundTo(heroRect.left + heroRect.width / 2 - baseW / 2, 2);
-  const heroTy = roundTo(heroRect.top + heroRect.height / 2 - baseH / 2, 2);
-  const miniTx = roundTo(miniRect.left, 2);
-  const miniTy = roundTo(miniRect.top, 2);
+  const heroTx = roundTo(heroRect.left, 2);
+  const heroTy = roundTo(heroRect.top, 2);
+  const miniTx = roundTo(miniRect.left + miniRect.width / 2 - baseW / 2, 2);
+  const miniTy = roundTo(miniRect.top + miniRect.height / 2 - baseH / 2, 2);
 
-  const heroTransform = `translate3d(${heroTx}px, ${heroTy}px, 0) scale(1.24)`;
-  const miniTransform = `translate3d(${miniTx}px, ${miniTy}px, 0) scale(1)`;
+  const heroTransform = `translate3d(${heroTx}px, ${heroTy}px, 0) scale(1)`;
+  const miniTransform = `translate3d(${miniTx}px, ${miniTy}px, 0) scale(${miniScale})`;
+  const transparentBg = "rgba(214, 26, 64, 0)";
+  const hasAccent = Boolean(options.accentBg);
+  const activeBg = options.accentBg ?? "transparent";
 
   return {
     width: baseW,
     height: baseH,
     startTransform: isEnter ? miniTransform : heroTransform,
     endTransform: isEnter ? heroTransform : miniTransform,
-    startOpacity: isEnter ? 1 : 0.96,
-    endOpacity: isEnter ? 0.96 : 1,
+    startBg: hasAccent ? (isEnter ? transparentBg : activeBg) : "transparent",
+    endBg: hasAccent ? (isEnter ? activeBg : transparentBg) : "transparent",
+    startOpacity: 1,
+    endOpacity: 1,
   };
 }
 
 export function measurePlayerSharedTarget(
-  attr: "data-player-title-target" | "data-player-controls-target",
+  attr:
+    | "data-player-title-target"
+    | "data-player-play-target"
+    | "data-player-next-target",
   target: PlayerDockTarget
 ): { rect: RectLike; color: string } | null {
   if (typeof window === "undefined" || typeof document === "undefined") {
@@ -492,7 +588,8 @@ export function setPlayerSharedTargetsHidden(
   const attrs = [
     "data-player-artwork-target",
     "data-player-title-target",
-    "data-player-controls-target",
+    "data-player-play-target",
+    "data-player-next-target",
   ];
   for (const attr of attrs) {
     const el = document.querySelector<HTMLElement>(`[${attr}="${target}"]`);
@@ -509,9 +606,8 @@ export function setPlayerSharedTargetsHidden(
 }
 
 export function resolveDockEasing(direction: "enter" | "exit"): string {
-  return direction === "enter"
-    ? "cubic-bezier(0.2, 0.9, 0.28, 1)"
-    : "cubic-bezier(0.32, 0.72, 0, 1)";
+  void direction;
+  return "cubic-bezier(0.32, 0.72, 0, 1)";
 }
 
 const activeLandingPulses = new Map<PlayerDockTarget, Animation>();

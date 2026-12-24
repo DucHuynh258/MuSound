@@ -74,7 +74,7 @@ export function computeSheetSwipeFrame(
       scale: 1,
       borderRadiusPx: 0,
       transform: `translate3d(0px, ${clampedY}px, 0)`,
-      clipPath: "inset(0px 0px round 0px)",
+      clipPath: "inset(0px 0px 0px 0px round 0px)",
     };
   }
 
@@ -91,7 +91,7 @@ export function computeSheetSwipeFrame(
     scale,
     borderRadiusPx,
     transform: `translate3d(0px, ${clampedY}px, 0) scale(${scale})`,
-    clipPath: `inset(0px 0px round ${borderRadiusPx}px)`,
+    clipPath: `inset(0px 0px 0px 0px round ${borderRadiusPx}px)`,
   };
 }
 

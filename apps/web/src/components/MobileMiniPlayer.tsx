@@ -86,9 +86,10 @@ export function MobileMiniPlayer({ isCollapsed = false }: MobileMiniPlayerProps)
             </div>
           </button>
 
-          <div data-player-controls-target="mobile" className="flex shrink-0 items-center">
+          <div className="flex shrink-0 items-center">
             <button
               type="button"
+              data-player-play-target="mobile"
               onClick={togglePlayPause}
               disabled={!currentTrack}
               aria-label={isPlaying ? "Tạm dừng" : "Phát nhạc"}
@@ -107,6 +108,7 @@ export function MobileMiniPlayer({ isCollapsed = false }: MobileMiniPlayerProps)
             <div className="apple-dock-skip-btn" aria-hidden={isCollapsed || undefined}>
               <button
                 type="button"
+                data-player-next-target="mobile"
                 onClick={() => nextTrack()}
                 tabIndex={isCollapsed ? -1 : 0}
                 disabled={isCollapsed || (queue.length === 0 && !currentTrack)}

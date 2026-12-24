@@ -19,10 +19,12 @@ import {
   type RectLike,
   buildPlayerDockCssVars,
   computeArtworkFlightGeometry,
-  computeControlsFlightGeometry,
+  computeButtonFlightGeometry,
+  computeShellFlightGeometry,
   computeTitleFlightGeometry,
   measurePlayerArtworkTarget,
   measurePlayerDockTarget,
+  measurePlayerDockTargetRect,
   measurePlayerSharedTarget,
   setPlayerDockTargetHidden,
   setPlayerSharedTargetsHidden,
@@ -40,17 +42,24 @@ interface PlayerDockTransitionOptions {
   getOpenTitleRect?: () => RectLike | null;
   getLiveTitleRect?: () => RectLike | null;
   getTitleText?: () => string;
-  getOpenControlsRect?: () => RectLike | null;
-  getLiveControlsRect?: () => RectLike | null;
+  getOpenPlayRect?: () => RectLike | null;
+  getLivePlayRect?: () => RectLike | null;
+  getPlayAccentColor?: () => string;
+  getOpenNextRect?: () => RectLike | null;
+  getLiveNextRect?: () => RectLike | null;
   getShowSkipInMini?: () => boolean;
+  getSubdued?: () => boolean;
+  getLiveShellRect?: () => { rect: RectLike; borderRadius: number } | null;
 }
 
 interface PlayerDockTransitionState {
   shouldRender: boolean;
   isVisible: boolean;
   isSettled: boolean;
+  motionPhase: "enter" | "exit";
   dockStyle: CSSProperties;
   isArtworkFlying: boolean;
+  isShellFlightActive: boolean;
   artworkFlight: ActiveArtworkFlight | null;
   handleArtworkFlightComplete: (flightId: number) => void;
 }
@@ -71,6 +80,7 @@ export function usePlayerDockTransition(
   const [metrics, setMetrics] = useState<PlayerDockMetrics | null>(null);
   const [isSettled, setIsSettled] = useState(false);
   const [isArtworkFlying, setIsArtworkFlying] = useState(false);
+  const [exitShellActive, setExitShellActive] = useState(false);
   const [artworkFlight, setArtworkFlight] = useState<ActiveArtworkFlight | null>(null);
 
   const optionsRef = useRef(options);
@@ -105,13 +115,16 @@ export function usePlayerDockTransition(
       metricsRef.current = nextMetrics;
       setMetrics(nextMetrics);
       flightIdRef.current += 1;
+      setExitShellActive(false);
       setArtworkFlight(null);
-      setPlayerDockTargetHidden(target, true);
+      // Keep the real bar visible during the initial 2-rAF closed mount frames
+      // so there is zero blank gap before expansion begins.
+      setPlayerDockTargetHidden(target, false);
       setPlayerSharedTargetsHidden(target, false);
 
-      if (!prefersReducedMotion() && optionsRef.current?.getOpenArtworkRect) {
+      if (!prefersReducedMotion()) {
         pendingEnterFlightRef.current = true;
-        setIsArtworkFlying(true);
+        setIsArtworkFlying(Boolean(optionsRef.current?.getOpenArtworkRect));
       } else {
         pendingEnterFlightRef.current = false;
         setIsArtworkFlying(false);
@@ -126,6 +139,7 @@ export function usePlayerDockTransition(
 
       if (wasPendingEnter || prefersReducedMotion()) {
         flightIdRef.current += 1;
+        setExitShellActive(false);
         setArtworkFlight(null);
         setPlayerDockTargetHidden(target, false);
         setPlayerSharedTargetsHidden(target, false);
@@ -133,6 +147,21 @@ export function usePlayerDockTransition(
       } else {
         setPlayerDockTargetHidden(target, true);
         const opts = optionsRef.current;
+        const dockTarget = measurePlayerDockTargetRect(target);
+        const liveShell = opts?.getLiveShellRect?.() ?? null;
+        const shell = dockTarget
+          ? computeShellFlightGeometry(
+              dockTarget.rect,
+              { width: window.innerWidth, height: window.innerHeight },
+              {
+                dockRadiusPx: dockTarget.borderRadius,
+                direction: "exit",
+                fromRect: liveShell?.rect ?? null,
+                fromRadiusPx: liveShell?.borderRadius,
+              }
+            )
+          : null;
+
         const heroRect = opts?.getLiveArtworkRect?.() ?? null;
         const mini = measurePlayerArtworkTarget(target);
         const geometry =
@@ -144,11 +173,11 @@ export function usePlayerDockTransition(
               })
             : null;
 
-        if (geometry) {
+        if (shell || geometry) {
           const heroTitleRect = opts?.getLiveTitleRect?.() ?? null;
           const miniTitle = measurePlayerSharedTarget("data-player-title-target", target);
           const title =
-            heroTitleRect && miniTitle
+            geometry && heroTitleRect && miniTitle
               ? computeTitleFlightGeometry(heroTitleRect, miniTitle.rect, {
                   fromFontPx: 20,
                   toFontPx: 13.5,
@@ -157,32 +186,48 @@ export function usePlayerDockTransition(
                 })
               : null;
 
-          const heroControlsRect = opts?.getLiveControlsRect?.() ?? null;
-          const miniControls = measurePlayerSharedTarget(
-            "data-player-controls-target",
-            target
-          );
-          const controls =
-            heroControlsRect && miniControls
-              ? computeControlsFlightGeometry(heroControlsRect, miniControls.rect, {
+          const showSkipInMini = opts?.getShowSkipInMini?.() ?? true;
+
+          const heroPlayRect = opts?.getLivePlayRect?.() ?? null;
+          const miniPlay = measurePlayerSharedTarget("data-player-play-target", target);
+          const playButton =
+            geometry && heroPlayRect && miniPlay
+              ? computeButtonFlightGeometry(heroPlayRect, miniPlay.rect, {
+                  direction: "exit",
+                  accentBg: opts?.getPlayAccentColor?.() ?? "rgb(214, 26, 64)",
+                })
+              : null;
+
+          const heroNextRect = showSkipInMini ? opts?.getLiveNextRect?.() ?? null : null;
+          const miniNext = showSkipInMini
+            ? measurePlayerSharedTarget("data-player-next-target", target)
+            : null;
+          const nextButton =
+            geometry && heroNextRect && miniNext
+              ? computeButtonFlightGeometry(heroNextRect, miniNext.rect, {
                   direction: "exit",
                 })
               : null;
 
           const id = ++flightIdRef.current;
-          setPlayerSharedTargetsHidden(target, true);
-          setIsArtworkFlying(true);
+          setExitShellActive(Boolean(shell));
+          setPlayerSharedTargetsHidden(target, Boolean(geometry));
+          setIsArtworkFlying(Boolean(geometry));
           setArtworkFlight({
             id,
             direction: "exit",
+            target,
+            shell,
             geometry,
             title,
-            controls,
+            playButton,
+            nextButton,
             titleText: title ? opts?.getTitleText?.() : undefined,
-            showSkipInMini: opts?.getShowSkipInMini?.() ?? true,
+            subdued: opts?.getSubdued?.() ?? false,
           });
         } else {
           flightIdRef.current += 1;
+          setExitShellActive(false);
           setArtworkFlight(null);
           setPlayerSharedTargetsHidden(target, false);
           setIsArtworkFlying(false);
@@ -207,13 +252,27 @@ export function usePlayerDockTransition(
   }, [open, target]);
 
   useIsomorphicLayoutEffect(() => {
-    if (!presence.isVisible || !pendingEnterFlightRef.current) {
+    if (!presence.isVisible || !open) {
+      return;
+    }
+
+    if (!pendingEnterFlightRef.current) {
+      setPlayerDockTargetHidden(target, true);
       return;
     }
 
     pendingEnterFlightRef.current = false;
 
     const opts = optionsRef.current;
+    const dockTarget = measurePlayerDockTargetRect(target);
+    const shell = dockTarget
+      ? computeShellFlightGeometry(
+          dockTarget.rect,
+          { width: window.innerWidth, height: window.innerHeight },
+          { dockRadiusPx: dockTarget.borderRadius, direction: "enter" }
+        )
+      : null;
+
     const mini = measurePlayerArtworkTarget(target);
     const heroOpenRect = opts?.getOpenArtworkRect?.() ?? null;
     const geometry =
@@ -225,11 +284,11 @@ export function usePlayerDockTransition(
           })
         : null;
 
-    if (geometry) {
+    if (shell || geometry) {
       const miniTitle = measurePlayerSharedTarget("data-player-title-target", target);
       const heroOpenTitleRect = opts?.getOpenTitleRect?.() ?? null;
       const title =
-        miniTitle && heroOpenTitleRect
+        geometry && miniTitle && heroOpenTitleRect
           ? computeTitleFlightGeometry(miniTitle.rect, heroOpenTitleRect, {
               fromFontPx: 13.5,
               toFontPx: 20,
@@ -238,35 +297,57 @@ export function usePlayerDockTransition(
             })
           : null;
 
-      const miniControls = measurePlayerSharedTarget(
-        "data-player-controls-target",
-        target
-      );
-      const heroOpenControlsRect = opts?.getOpenControlsRect?.() ?? null;
-      const controls =
-        miniControls && heroOpenControlsRect
-          ? computeControlsFlightGeometry(miniControls.rect, heroOpenControlsRect, {
+      const showSkipInMini = opts?.getShowSkipInMini?.() ?? true;
+
+      const miniPlay = measurePlayerSharedTarget("data-player-play-target", target);
+      const heroOpenPlayRect = opts?.getOpenPlayRect?.() ?? null;
+      const playButton =
+        geometry && miniPlay && heroOpenPlayRect
+          ? computeButtonFlightGeometry(miniPlay.rect, heroOpenPlayRect, {
+              direction: "enter",
+              accentBg: opts?.getPlayAccentColor?.() ?? "rgb(214, 26, 64)",
+            })
+          : null;
+
+      const miniNext = showSkipInMini
+        ? measurePlayerSharedTarget("data-player-next-target", target)
+        : null;
+      const heroOpenNextRect = showSkipInMini ? opts?.getOpenNextRect?.() ?? null : null;
+      const nextButton =
+        geometry && miniNext && heroOpenNextRect
+          ? computeButtonFlightGeometry(miniNext.rect, heroOpenNextRect, {
               direction: "enter",
             })
           : null;
 
+      setPlayerDockTargetHidden(target, true);
       const id = ++flightIdRef.current;
-      setPlayerSharedTargetsHidden(target, true);
-      setIsArtworkFlying(true);
+      setPlayerSharedTargetsHidden(target, Boolean(geometry));
+      setIsArtworkFlying(Boolean(geometry));
       setArtworkFlight({
         id,
         direction: "enter",
+        target,
+        shell,
         geometry,
         title,
-        controls,
+        playButton,
+        nextButton,
         titleText: title ? opts?.getTitleText?.() : undefined,
-        showSkipInMini: opts?.getShowSkipInMini?.() ?? true,
+        subdued: opts?.getSubdued?.() ?? false,
       });
     } else {
+      setPlayerDockTargetHidden(target, true);
       setPlayerSharedTargetsHidden(target, false);
       setIsArtworkFlying(false);
     }
-  }, [presence.isVisible, target]);
+  }, [presence.isVisible, open, target]);
+
+  useEffect(() => {
+    if (!presence.shouldRender) {
+      setExitShellActive(false);
+    }
+  }, [presence.shouldRender]);
 
   useEffect(() => {
     return () => {
@@ -304,8 +385,12 @@ export function usePlayerDockTransition(
     shouldRender: presence.shouldRender,
     isVisible: presence.isVisible,
     isSettled,
+    motionPhase: open ? "enter" : "exit",
     dockStyle,
     isArtworkFlying,
+    isShellFlightActive:
+      (artworkFlight?.direction === "enter" && Boolean(artworkFlight.shell)) ||
+      (!open && exitShellActive),
     artworkFlight,
     handleArtworkFlightComplete,
   };

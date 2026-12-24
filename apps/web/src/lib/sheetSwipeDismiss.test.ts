@@ -31,7 +31,7 @@ describe("computeSheetSwipeFrame", () => {
       scale: 1,
       borderRadiusPx: 0,
       transform: "translate3d(0px, 0px, 0) scale(1)",
-      clipPath: "inset(0px 0px round 0px)",
+      clipPath: "inset(0px 0px 0px 0px round 0px)",
     });
 
     const mid = computeSheetSwipeFrame(220, 800);
@@ -39,7 +39,7 @@ describe("computeSheetSwipeFrame", () => {
     expect(mid.scale).toBe(0.98);
     expect(mid.borderRadiusPx).toBe(17);
     expect(mid.transform).toBe("translate3d(0px, 220px, 0) scale(0.98)");
-    expect(mid.clipPath).toBe("inset(0px 0px round 17px)");
+    expect(mid.clipPath).toBe("inset(0px 0px 0px 0px round 17px)");
   });
 
   it("omits scale and corner radius distortion under reduced motion", () => {
@@ -48,7 +48,7 @@ describe("computeSheetSwipeFrame", () => {
       scale: 1,
       borderRadiusPx: 0,
       transform: "translate3d(0px, 100px, 0)",
-      clipPath: "inset(0px 0px round 0px)",
+      clipPath: "inset(0px 0px 0px 0px round 0px)",
     });
   });
 });

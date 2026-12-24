@@ -37,7 +37,7 @@
   --duration-sheet-exit: 210ms;
   --duration-dock-enter: 400ms;
   --duration-dock-exit: 380ms;
-  --ease-dock-enter: cubic-bezier(0.2, 0.9, 0.28, 1);
+  --ease-dock-enter: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-dock-exit: cubic-bezier(0.32, 0.72, 0, 1);
 
   --ease-fluid-enter: cubic-bezier(0.22, 1, 0.36, 1);
@@ -379,30 +379,55 @@
 .apple-transition-dock {
   transform-origin: center center;
   transform: translate3d(0px, 0px, 0) scale(1);
-  clip-path: inset(0px 0px round 0px);
+  clip-path: inset(0px 0px 0px 0px round 0px);
   opacity: 1;
   contain: layout paint style;
-  transition-property: transform, clip-path, opacity;
-  transition-duration: var(--duration-dock-enter), var(--duration-dock-enter), 70ms;
-  transition-delay: 0ms, 0ms, 0ms;
-  transition-timing-function: var(--ease-dock-enter), var(--ease-dock-enter), ease-out;
-  will-change: transform, clip-path, opacity;
+  transition-property: clip-path, transform;
+  transition-duration: var(--duration-dock-enter), var(--duration-dock-enter);
+  transition-delay: 0ms, 0ms;
+  transition-timing-function: var(--ease-dock-enter), var(--ease-dock-enter);
+  will-change: clip-path, transform, opacity;
 }
 
 .apple-transition-dock[data-state="closed"] {
-  transform: var(--np-dock-transform, translate3d(0px, 38vh, 0) scale(0.92));
-  clip-path: var(--np-dock-clip, inset(44% 0px round 44px));
+  transform: translate3d(0px, 0px, 0) scale(1);
+  clip-path: var(--np-dock-clip, inset(712px 16px 80px 16px round 36px));
   opacity: 0;
   pointer-events: none;
+  transition-property: clip-path, transform, opacity;
   transition-duration: var(--duration-dock-exit), var(--duration-dock-exit), 80ms;
   transition-delay: 0ms, 0ms, 300ms;
   transition-timing-function: var(--ease-dock-exit), var(--ease-dock-exit), ease-out;
 }
 
+.apple-transition-dock[data-state="closed"][data-motion="enter"] {
+  transform: translate3d(0px, 0px, 0) scale(1);
+  clip-path: var(--np-dock-clip, inset(712px 16px 80px 16px round 36px));
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+
+.apple-transition-dock[data-shell-flight="true"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  clip-path: none !important;
+  opacity: 1 !important;
+  transition: none !important;
+}
+
+.apple-transition-dock[data-shell-flight="true"] .apple-dock-backdrop {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
 .apple-dock-backdrop {
   opacity: 1;
   will-change: opacity;
-  transition: opacity 320ms ease-out 30ms;
+  transition: none;
 }
 
 .apple-transition-dock[data-state="closed"] .apple-dock-backdrop {
@@ -415,16 +440,22 @@
   transform: translate3d(0, 0, 0) scale(1);
   will-change: transform, opacity;
   transition:
-    opacity 220ms ease-out 70ms,
-    transform 360ms var(--ease-dock-enter) 10ms;
+    opacity 220ms ease-out 130ms,
+    transform 380ms var(--ease-dock-enter) 0ms;
 }
 
 .apple-transition-dock[data-state="closed"] .apple-dock-content {
   opacity: 0;
-  transform: translate3d(0, 12px, 0) scale(0.96);
+  transform: translate3d(0, 16px, 0) scale(0.95);
   transition:
-    opacity 180ms ease-out 0ms,
-    transform 280ms var(--ease-dock-exit) 0ms;
+    opacity 140ms ease-out 0ms,
+    transform 240ms var(--ease-dock-exit) 0ms;
+}
+
+.apple-transition-dock[data-state="closed"][data-motion="enter"] .apple-dock-content {
+  opacity: 0;
+  transform: translate3d(0, 32px, 0) scale(0.94);
+  transition: none;
 }
 
 [data-player-dock-target][data-dock-hidden="true"] {
@@ -1018,12 +1049,14 @@
     scroll-behavior: auto !important;
   }
 
-  .apple-transition-dock[data-state="closed"] {
+  .apple-transition-dock[data-state="closed"],
+  .apple-transition-dock[data-state="closed"][data-motion="enter"] {
     transform: none;
     clip-path: none;
   }
 
-  .apple-transition-dock[data-state="closed"] .apple-dock-content {
+  .apple-transition-dock[data-state="closed"] .apple-dock-content,
+  .apple-transition-dock[data-state="closed"][data-motion="enter"] .apple-dock-content {
     transform: none;
   }
 

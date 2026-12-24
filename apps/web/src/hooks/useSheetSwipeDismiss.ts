@@ -208,7 +208,7 @@ export function useSheetSwipeDismiss({
         `transform ${SHEET_SNAP_BACK_MS}ms var(--ease-fluid-enter), ` +
         `clip-path ${SHEET_SNAP_BACK_MS}ms var(--ease-fluid-enter)`;
       sheet.style.transform = "translate3d(0px, 0px, 0) scale(1)";
-      sheet.style.clipPath = "inset(0px 0px round 0px)";
+      sheet.style.clipPath = "inset(0px 0px 0px 0px round 0px)";
 
       snapTimerRef.current = window.setTimeout(() => {
         snapTimerRef.current = null;
