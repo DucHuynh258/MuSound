@@ -286,7 +286,6 @@ export function TrackCollectionCard({
                       {track.artist}
                       {sizeLabel ? ` · ${sizeLabel}` : ""}
                       {track.sourceType === "upload" ? " · Tải lên" : " · YouTube"}
-                      {track.sourceType === "youtube" && track.isCached ? " · Đã lưu đệm" : ""}
                     </p>
                   </div>
                 </div>

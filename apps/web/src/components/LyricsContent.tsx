@@ -258,7 +258,7 @@ export function LyricsContent({
           Không hỗ trợ lời bài hát cho nhạc trên máy
         </p>
         <p className="text-[13px] text-[var(--label-2)]">
-          Bài hát cục bộ phát trực tiếp từ ổ cứng và không gửi truy vấn tới máy chủ tra cứu lời.
+          Lời bài hát hiện chưa hỗ trợ cho nhạc từ thiết bị.
         </p>
       </div>
     );
@@ -314,7 +314,7 @@ export function LyricsContent({
           {searching && (
             <div className="flex items-center justify-center gap-2 py-8 text-[13px] text-[var(--label-2)]">
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              <span>Đang tìm trên LRCLIB...</span>
+              <span>Đang tìm lời bài hát...</span>
             </div>
           )}
 
@@ -473,7 +473,7 @@ export function LyricsContent({
       <div className={`min-h-0 flex-1 overflow-y-auto ${paddingClass} ${rootThemeClass}`.trim()}>
         <div className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-[var(--fill-subtle)] px-3 py-2">
           <p className="text-[12px] text-[var(--label-2)]">
-            Lời bài hát chưa có mốc thời gian đồng bộ.
+            Bản lời này chưa hỗ trợ chạy theo nhạc.
           </p>
           {switchLyricsAction}
         </div>
@@ -489,25 +489,15 @@ export function LyricsContent({
   }
 
   const currentOffsetSec = lyrics.offsetSec ?? 0;
-  const hasNonMusicSegments = (lyrics.nonMusicSegments?.length ?? 0) > 0;
   const touchBtnHeight = variant === "mobile" ? "min-h-[44px]" : "min-h-[32px]";
 
   return (
     <div className={`relative flex min-h-0 flex-1 flex-col ${rootThemeClass}`.trim()}>
       <div
-        className={`flex flex-wrap items-center justify-between gap-2 ${
+        className={`flex flex-wrap items-center justify-end gap-2 ${
           variant === "mobile" ? "px-6 pt-3" : "px-4 pt-3"
         }`}
       >
-        <div className="flex flex-wrap items-center gap-1.5">
-          {hasNonMusicSegments && (
-            <span
-              className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${accentBadgeClass}`}
-            >
-              Đã trừ intro/outro
-            </span>
-          )}
-        </div>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
@@ -597,7 +587,7 @@ export function LyricsContent({
             </p>
           )}
           {savingOffset && (
-            <p className="text-[11px] text-[var(--label-2)]">Đang lưu độ lệch...</p>
+            <p className="text-[11px] text-[var(--label-2)]">Đang lưu...</p>
           )}
           {offsetError && (
             <p className="text-[11px] text-[var(--danger-text)]">{offsetError}</p>

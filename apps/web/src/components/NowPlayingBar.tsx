@@ -33,7 +33,6 @@ export function NowPlayingBar() {
   const currentTime = usePlayerStore((state) => state.currentTime);
   const duration = usePlayerStore((state) => state.duration);
   const playbackError = usePlayerStore((state) => state.playbackError);
-  const playbackMode = usePlayerStore((state) => state.playbackMode);
   const queue = usePlayerStore((state) => state.queue);
   const isShuffled = usePlayerStore((state) => state.isShuffled);
   const repeatMode = usePlayerStore((state) => state.repeatMode);
@@ -69,6 +68,7 @@ export function NowPlayingBar() {
     <div className="pointer-events-none fixed inset-x-0 bottom-4 left-64 z-20 hidden px-6 min-[900px]:block">
       <section
         aria-label="Trình phát hiện tại"
+        data-player-dock-target="desktop"
         className="apple-glass relative overflow-hidden pointer-events-auto mx-auto max-w-5xl rounded-2xl px-4 py-3"
       >
         <span className="sr-only" aria-live="polite" aria-atomic="true">
@@ -114,7 +114,7 @@ export function NowPlayingBar() {
               ) : null}
               <button
                 type="button"
-                data-player-dock-target="desktop"
+                data-player-artwork-target="desktop"
                 disabled={!currentTrack}
                 onClick={() => {
                   if (!currentTrack) {
@@ -154,7 +154,7 @@ export function NowPlayingBar() {
               </div>
               <p className="truncate text-[12px] text-[var(--label-2)]">
                 {currentTrack
-                  ? `${currentTrack.artist} · ${isPlaying ? "Đang phát" : "Tạm dừng"}${playbackMode === "youtube_iframe" ? " · Dự phòng YouTube" : ""}`
+                  ? `${currentTrack.artist} · ${isPlaying ? "Đang phát" : "Tạm dừng"}`
                   : "Chọn một bài hát để bắt đầu"}
               </p>
             </div>

@@ -129,7 +129,7 @@ export function LibraryView({
           refreshAriaLabel="Làm mới danh sách yêu thích"
           loadingText="Đang tải bài hát yêu thích..."
           emptyTitle="Chưa có bài hát yêu thích nào"
-          emptyDescription="Bấm biểu tượng trái tim ở bất kỳ bài hát nào để thêm vào danh sách yêu thích và lưu đệm nhanh hơn."
+          emptyDescription="Bấm biểu tượng trái tim ở bất kỳ bài hát nào để thêm vào danh sách yêu thích và nghe lại nhanh chóng."
           emptyActionLabel="Khám phá bài hát"
           onEmptyAction={onExploreSearch}
         />

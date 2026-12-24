@@ -76,18 +76,18 @@ export function TrackList() {
   return (
     <section
       ref={paging.containerRef}
-      aria-label="Kho nhạc đã tải lên và đã lưu đệm"
+      aria-label="Kho nhạc đã tải lên và đã lưu"
       className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
     >
       <div className="flex items-center justify-between border-b border-[var(--separator)] px-5 py-4">
         <div>
           <h2 className="text-[17px] font-semibold text-[var(--label)]">
-            Kho nhạc đã tải lên &amp; đã lưu đệm
+            Kho nhạc cá nhân
           </h2>
           <p className="mt-0.5 text-[13px] text-[var(--label-2)]">
             {tracks.length > 0
-              ? `${tracks.length} bài hát sẵn sàng phát trực tiếp`
-              : "Nhạc bạn đã tải lên và bài hát YouTube đã lưu đệm sẽ hiển thị tại đây"}
+              ? `${tracks.length} bài hát sẵn sàng phát`
+              : "Nhạc bạn đã tải lên và các bài hát đã lưu sẽ hiển thị tại đây"}
           </p>
         </div>
 
@@ -136,7 +136,7 @@ export function TrackList() {
           <p className="text-[15px] font-medium text-[var(--label)]">Chưa có bài hát nào trong kho lưu trữ</p>
           <p className="mt-1 text-[14px] text-[var(--label-2)]">
             Tải lên tệp .mp3, .m4a, .flac hoặc .wav ở phía trên, hoặc phát bài hát trên YouTube để
-            tự động lưu đệm.
+            lưu vào kho của bạn.
           </p>
         </div>
       ) : (

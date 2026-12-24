@@ -101,7 +101,6 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
   const {
     query,
     candidates,
-    cached,
     hasSearched,
     searching,
     resolvingUrl,
@@ -452,7 +451,7 @@ export function YouTubeSearchView({ onOpenPlaylist }: YouTubeSearchViewProps = {
               {searching
                 ? "Đang tìm kiếm trên YouTube..."
                 : hasSearched
-                  ? `${candidates.length} bài hát${cached ? " · Lấy từ bộ nhớ đệm" : ""}`
+                  ? `${candidates.length} bài hát`
                   : "Kết quả tìm kiếm sẽ hiển thị tại đây"}
             </p>
           </div>

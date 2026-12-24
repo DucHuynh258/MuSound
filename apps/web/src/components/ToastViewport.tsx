@@ -31,7 +31,7 @@ export function ToastViewport() {
       role="status"
       aria-live="polite"
       aria-atomic="true"
-      className={`pointer-events-none fixed inset-x-0 bottom-36 z-[60] flex justify-center px-4 min-[900px]:bottom-32 ${
+      className={`pointer-events-none fixed inset-x-0 bottom-[calc(9.5rem+env(safe-area-inset-bottom,0px))] z-[60] flex justify-center px-4 min-[900px]:bottom-32 ${
         isNowPlayingOpen ? "min-[900px]:left-0" : "min-[900px]:left-64"
       }`}
     >

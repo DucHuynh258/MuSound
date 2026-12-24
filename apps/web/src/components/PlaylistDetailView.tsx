@@ -562,7 +562,7 @@ export function PlaylistDetailView({
                 Thêm bài hát vào playlist
               </h2>
               <p className="mt-0.5 text-[13px] text-[var(--label-2)]">
-                Chọn từ nhạc cá nhân / đã lưu đệm hoặc tìm bài mới trên YouTube.
+                Chọn từ thư viện của bạn hoặc tìm bài mới trên YouTube.
               </p>
             </div>
 
@@ -653,8 +653,7 @@ export function PlaylistDetailView({
               Playlist này chưa có bài hát nào
             </p>
             <p className="mt-1 text-[14px] text-[var(--label-2)]">
-              Thêm nhạc từ thư viện cá nhân hoặc tìm bài hát mới trên YouTube để lưu và tự động
-              đệm phát nhanh.
+              Thêm nhạc từ thư viện cá nhân hoặc tìm bài hát mới trên YouTube để lưu vào playlist.
             </p>
             <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
               <button

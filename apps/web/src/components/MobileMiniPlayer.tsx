@@ -4,7 +4,11 @@ import { AlertCircle, Pause, Play, SkipForward } from "lucide-react";
 import { usePlayerStore } from "../store/playerStore";
 import { TrackArtwork } from "./TrackArtwork";
 
-export function MobileMiniPlayer() {
+interface MobileMiniPlayerProps {
+  isCollapsed?: boolean;
+}
+
+export function MobileMiniPlayer({ isCollapsed = false }: MobileMiniPlayerProps) {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const currentTime = usePlayerStore((state) => state.currentTime);
@@ -22,12 +26,32 @@ export function MobileMiniPlayer() {
       : 0;
 
   return (
-    <div className="pointer-events-none fixed inset-x-0 bottom-16 z-20 px-3 min-[900px]:hidden">
+    <>
+      {playbackError ? (
+        <div
+          role="alert"
+          className={`apple-dock-glass pointer-events-auto absolute inset-x-0 flex items-center justify-center gap-1.5 rounded-full px-3.5 py-1.5 text-[11px] font-medium text-[var(--danger-text)] transition-[bottom,opacity] duration-300 ease-out ${
+            isCollapsed
+              ? "bottom-[calc(var(--dock-mini-h)+8px)]"
+              : "bottom-[calc(var(--dock-mini-h)+var(--dock-tab-h)+var(--dock-gap)+8px)]"
+          }`}
+        >
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{playbackError}</span>
+        </div>
+      ) : null}
+
       <section
         aria-label="Trình phát thu gọn"
-        className="apple-glass pointer-events-auto relative overflow-hidden rounded-2xl px-3 py-1.5"
+        data-player-dock-target="mobile"
+        data-collapsed={isCollapsed ? "true" : "false"}
+        className="apple-dock-glass apple-dock-mini pointer-events-auto overflow-hidden rounded-full"
       >
-        <div className="flex items-center justify-between gap-2">
+        <div
+          className={`flex h-full items-center gap-1 transition-[padding] duration-300 ${
+            isCollapsed ? "pr-1" : "pr-1.5"
+          }`}
+        >
           <button
             type="button"
             onClick={openPlayerSheet}
@@ -36,16 +60,25 @@ export function MobileMiniPlayer() {
                 ? `Mở trình phát toàn màn hình: ${currentTrack.title}`
                 : "Mở trình phát toàn màn hình"
             }
-            className="apple-press-subtle flex min-h-[44px] min-w-0 flex-1 items-center gap-3 rounded-xl text-left"
+            className="apple-press-subtle flex h-full min-h-[44px] min-w-0 flex-1 items-center gap-2.5 rounded-full pl-[18px] text-left"
           >
-            <span data-player-dock-target="mobile" className="inline-flex shrink-0 rounded-lg">
-              <TrackArtwork track={currentTrack} isPlaying={isPlaying} />
+            <span data-player-artwork-target="mobile" className="inline-flex shrink-0 rounded-lg">
+              <TrackArtwork
+                track={currentTrack}
+                isPlaying={isPlaying}
+                sizeClass="h-9 w-9"
+                iconSizeClass="h-4 w-4"
+                roundedClass="rounded-lg"
+              />
             </span>
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[14px] font-semibold text-[var(--label)]">
-                {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
+              <p
+                data-player-title-target="mobile"
+                className="truncate text-[13.5px] font-semibold leading-tight text-[var(--label)]"
+              >
+                {currentTrack ? currentTrack.title : "Chưa phát bài hát"}
               </p>
-              <p className="truncate text-[12px] text-[var(--label-2)]">
+              <p className="apple-dock-mini-subtitle truncate text-[11.5px] leading-tight text-[var(--label-2)]">
                 {currentTrack
                   ? `${currentTrack.artist} · ${isPlaying ? "Đang phát" : "Tạm dừng"}`
                   : "Nhấn để mở trình phát"}
@@ -53,7 +86,7 @@ export function MobileMiniPlayer() {
             </div>
           </button>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div data-player-controls-target="mobile" className="flex shrink-0 items-center">
             <button
               type="button"
               onClick={togglePlayPause}
@@ -62,38 +95,34 @@ export function MobileMiniPlayer() {
               className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
             >
               {isPlaying ? (
-                <Pause className="h-5 w-5 fill-current" aria-hidden="true" />
+                <Pause className="h-[19px] w-[19px] fill-current" aria-hidden="true" />
               ) : (
-                <Play className="h-5 w-5 translate-x-[0.5px] fill-current" aria-hidden="true" />
+                <Play
+                  className="h-[19px] w-[19px] translate-x-[0.5px] fill-current"
+                  aria-hidden="true"
+                />
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={() => nextTrack()}
-              disabled={queue.length === 0 && !currentTrack}
-              aria-label="Bài tiếp theo"
-              className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <SkipForward className="h-5 w-5 fill-current" aria-hidden="true" />
-            </button>
+            <div className="apple-dock-skip-btn" aria-hidden={isCollapsed || undefined}>
+              <button
+                type="button"
+                onClick={() => nextTrack()}
+                tabIndex={isCollapsed ? -1 : 0}
+                disabled={isCollapsed || (queue.length === 0 && !currentTrack)}
+                aria-label="Bài tiếp theo"
+                className="apple-press flex h-11 w-10 min-h-[44px] items-center justify-center rounded-full text-[var(--label)] hover:bg-[var(--fill-subtle)] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <SkipForward className="h-[18px] w-[18px] fill-current" aria-hidden="true" />
+              </button>
+            </div>
           </div>
         </div>
-
-        {playbackError ? (
-          <div
-            role="alert"
-            className="mt-1 flex items-center gap-1.5 pb-1 text-[11px] text-[var(--danger-text)]"
-          >
-            <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{playbackError}</span>
-          </div>
-        ) : null}
 
         {currentTrack && effectiveDuration > 0 ? (
           <div
             aria-hidden="true"
-            className="absolute inset-x-0 bottom-0 h-0.5 bg-[var(--fill-subtle)]"
+            className="pointer-events-none absolute inset-x-[26px] bottom-0 h-[2px] overflow-hidden rounded-full bg-[var(--fill-subtle)]"
           >
             <div
               className="h-full bg-[var(--accent)] transition-[width] duration-200"
@@ -102,6 +131,6 @@ export function MobileMiniPlayer() {
           </div>
         ) : null}
       </section>
-    </div>
+    </>
   );
 }

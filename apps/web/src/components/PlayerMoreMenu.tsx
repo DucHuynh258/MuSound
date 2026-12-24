@@ -65,6 +65,7 @@ export function PlayerMoreMenu({
   const currentIsLocal = isLocalTrack(track);
   const isLiked = Boolean(track && !currentIsLocal && likedIds.has(track.id));
   const isLikePending = Boolean(track && !currentIsLocal && pendingLikeIds.has(track.id));
+  const hasActionRows = !currentIsLocal || Boolean(onOpenQueue) || Boolean(onOpenLyrics);
 
   useEffect(() => {
     setIsDesktop(desktopBridge.isDesktop());
@@ -262,7 +263,11 @@ export function PlayerMoreMenu({
             }}
           >
             {/* Top 2-column quick actions (Apple Music style) */}
-            <div className="grid grid-cols-2 gap-1.5 border-b border-white/12 pb-2">
+            <div
+              className={`grid grid-cols-2 gap-1.5 ${
+                hasActionRows ? "border-b border-white/12 pb-2" : ""
+              }`}
+            >
               <button
                 type="button"
                 role="menuitem"
@@ -291,7 +296,8 @@ export function PlayerMoreMenu({
             </div>
 
             {/* Action rows */}
-            <div className="mt-1.5 flex flex-col gap-0.5">
+            {hasActionRows ? (
+              <div className="mt-1.5 flex flex-col gap-0.5">
               {!currentIsLocal ? (
                 <button
                   type="button"
@@ -390,7 +396,8 @@ export function PlayerMoreMenu({
                   <Quote className="h-4 w-4 shrink-0 text-white/80" aria-hidden="true" />
                 </button>
               ) : null}
-            </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>

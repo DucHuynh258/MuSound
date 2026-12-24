@@ -201,11 +201,15 @@ export function NowPlayingBackdrop({
       isPlaying: false,
       subdued,
     });
+    const restingTarget = computeBackdropLightFrame(isPlaying ? 0.35 : 0, {
+      isPlaying,
+      subdued,
+    });
 
     if (!active || shouldDisableReactiveLight()) {
       energyRef.current = 0;
       smoother.reset();
-      applyLightFrame(orbsEl, veilEl, pausedTarget);
+      applyLightFrame(orbsEl, veilEl, restingTarget);
       return;
     }
 
@@ -315,8 +319,8 @@ export function NowPlayingBackdrop({
     };
   }, [active, isPlaying, subdued, trackId, trackDurationSec]);
 
-  const initialFrame = computeBackdropLightFrame(0, {
-    isPlaying: false,
+  const initialFrame = computeBackdropLightFrame(isPlaying ? 0.35 : 0, {
+    isPlaying,
     subdued,
   });
 

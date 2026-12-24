@@ -31,6 +31,7 @@ import {
   computeArtworkMorphMetrics,
   measureLayoutBoxRelativeTo,
 } from "../lib/mobilePlayerMorph";
+import { scaleRectAroundCenter, unionRects } from "../lib/playerDockAnimation";
 import { usePlayerStore } from "../store/playerStore";
 import { ArtworkHalo } from "./ArtworkHalo";
 import { LyricsContent } from "./LyricsContent";
@@ -39,6 +40,7 @@ import {
   PlayPauseMorphIcon,
   getRepeatAriaLabel,
 } from "./PlayerControlPrimitives";
+import { PlayerArtworkFlight } from "./PlayerArtworkFlight";
 import { PlayerMoreMenu } from "./PlayerMoreMenu";
 import { QueueListContent } from "./QueueListContent";
 import { TrackArtwork } from "./TrackArtwork";
@@ -79,7 +81,6 @@ export function MobilePlayerSheet() {
   const [activeTab, setActiveTab] = useState<SheetTab>("now-playing");
   const [renderedSubTab, setRenderedSubTab] = useState<"lyrics" | "queue">("queue");
   const [subTabSwapCount, setSubTabSwapCount] = useState(0);
-  const sheetPresence = usePlayerDockTransition(isPlayerSheetOpen, "mobile");
   const subPanelPresence = useAnimatedPresence(activeTab !== "now-playing", {
     durationMs: 300,
   });
@@ -88,8 +89,69 @@ export function MobilePlayerSheet() {
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const heroSlotRef = useRef<HTMLDivElement | null>(null);
+  const heroArtworkBoxRef = useRef<HTMLDivElement | null>(null);
+  const heroTitleRef = useRef<HTMLHeadingElement | null>(null);
+  const heroPlayBtnRef = useRef<HTMLButtonElement | null>(null);
+  const heroNextBtnRef = useRef<HTMLButtonElement | null>(null);
   const miniSlotRef = useRef<HTMLSpanElement | null>(null);
   const [morphMetrics, setMorphMetrics] = useState<ArtworkMorphMetrics | null>(null);
+
+  const sheetPresence = usePlayerDockTransition(isPlayerSheetOpen, "mobile", {
+    getOpenArtworkRect: () => {
+      const dialog = dialogRef.current;
+      if (!dialog) {
+        return null;
+      }
+      if (activeTab !== "now-playing") {
+        return miniSlotRef.current
+          ? measureLayoutBoxRelativeTo(miniSlotRef.current, dialog)
+          : null;
+      }
+      const box = heroSlotRef.current
+        ? measureLayoutBoxRelativeTo(heroSlotRef.current, dialog)
+        : null;
+      return box ? scaleRectAroundCenter(box, isPlaying ? 1 : 0.82) : null;
+    },
+    getLiveArtworkRect: () => heroArtworkBoxRef.current?.getBoundingClientRect() ?? null,
+    getArtworkRadius: () => (activeTab !== "now-playing" ? 8 : 16),
+    getOpenTitleRect: () => {
+      if (activeTab !== "now-playing" || !dialogRef.current || !heroTitleRef.current) {
+        return null;
+      }
+      return measureLayoutBoxRelativeTo(heroTitleRef.current, dialogRef.current);
+    },
+    getLiveTitleRect: () =>
+      activeTab === "now-playing"
+        ? heroTitleRef.current?.getBoundingClientRect() ?? null
+        : null,
+    getTitleText: () => (currentTrack ? currentTrack.title : "Chưa phát bài hát"),
+    getOpenControlsRect: () => {
+      const dialog = dialogRef.current;
+      const playEl = heroPlayBtnRef.current;
+      const nextEl = heroNextBtnRef.current;
+      if (!dialog || !playEl || !nextEl) {
+        return null;
+      }
+      const playBox = measureLayoutBoxRelativeTo(playEl, dialog);
+      const nextBox = measureLayoutBoxRelativeTo(nextEl, dialog);
+      return playBox && nextBox ? unionRects(playBox, nextBox) : null;
+    },
+    getLiveControlsRect: () => {
+      const playEl = heroPlayBtnRef.current;
+      const nextEl = heroNextBtnRef.current;
+      if (!playEl || !nextEl) {
+        return null;
+      }
+      return unionRects(
+        playEl.getBoundingClientRect(),
+        nextEl.getBoundingClientRect()
+      );
+    },
+    getShowSkipInMini: () => {
+      const bar = document.querySelector<HTMLElement>('[data-player-dock-target="mobile"]');
+      return bar ? bar.getAttribute("data-collapsed") !== "true" : true;
+    },
+  });
 
   const measureMorph = useCallback(() => {
     const stage = stageRef.current;
@@ -181,7 +243,14 @@ export function MobilePlayerSheet() {
   });
 
   if (!sheetPresence.shouldRender) {
-    return null;
+    return sheetPresence.artworkFlight ? (
+      <PlayerArtworkFlight
+        flight={sheetPresence.artworkFlight}
+        track={currentTrack}
+        isPlaying={isPlaying}
+        onComplete={sheetPresence.handleArtworkFlightComplete}
+      />
+    ) : null;
   }
 
   const openSubTab = (tab: "lyrics" | "queue") => {
@@ -208,7 +277,8 @@ export function MobilePlayerSheet() {
     repeatMode === "one" ? "Lặp 1 bài" : repeatMode === "all" ? "Lặp tất cả" : "Lặp lại";
 
   return (
-    <section
+    <>
+      <section
       ref={dialogRef}
       role="dialog"
       tabIndex={-1}
@@ -216,7 +286,7 @@ export function MobilePlayerSheet() {
       aria-label="Trình phát toàn màn hình"
       aria-hidden={!sheetPresence.isVisible || undefined}
       data-state={sheetPresence.isVisible ? "open" : "closed"}
-      className="np-immersive apple-transition-dock fixed inset-0 z-40 flex flex-col overflow-hidden overscroll-y-contain bg-[#141416] text-white min-[900px]:hidden"
+      className="np-immersive apple-transition-dock apple-dock-glass fixed inset-0 z-40 flex flex-col overflow-hidden overscroll-y-contain text-white min-[900px]:hidden"
       style={
         {
           ...sheetPresence.dockStyle,
@@ -225,13 +295,15 @@ export function MobilePlayerSheet() {
         } as CSSProperties
       }
     >
-      <NowPlayingBackdrop
-        track={currentTrack}
-        active={sheetPresence.isSettled}
-        subdued={isSubView}
-      />
+      <div className="apple-dock-backdrop pointer-events-none absolute inset-0 overflow-hidden">
+        <NowPlayingBackdrop
+          track={currentTrack}
+          active={sheetPresence.isSettled}
+          subdued={isSubView}
+        />
+      </div>
 
-      <div className="relative z-10 flex min-h-0 flex-1 flex-col">
+      <div className="apple-dock-content relative z-10 flex min-h-0 flex-1 flex-col">
         {/* Top Apple Music grab handle */}
         <div className="relative z-20 flex shrink-0 justify-center pb-1 pt-0.5">
           <button
@@ -284,8 +356,11 @@ export function MobilePlayerSheet() {
                     active={sheetPresence.isSettled && activeTab === "now-playing"}
                   />
                   <div
+                    ref={heroArtworkBoxRef}
+                    data-shared-flying={sheetPresence.isArtworkFlying ? "true" : undefined}
                     className="relative z-10 h-full w-full overflow-hidden"
                     style={{
+                      opacity: sheetPresence.isArtworkFlying ? 0 : 1,
                       borderRadius:
                         isSubView && morphMetrics
                           ? `${morphMetrics.miniBorderRadiusPx}px`
@@ -293,8 +368,9 @@ export function MobilePlayerSheet() {
                       boxShadow: isSubView
                         ? "0 8px 24px rgba(0, 0, 0, 0.36)"
                         : "0 24px 60px rgba(0, 0, 0, 0.58)",
-                      transition:
-                        "border-radius var(--duration-modal-enter) var(--ease-fluid-enter), box-shadow var(--duration-modal-enter) var(--ease-fluid-enter)",
+                      transition: sheetPresence.isArtworkFlying
+                        ? "none"
+                        : "border-radius var(--duration-modal-enter) var(--ease-fluid-enter), box-shadow var(--duration-modal-enter) var(--ease-fluid-enter)",
                     }}
                   >
                     <TrackArtwork
@@ -319,7 +395,18 @@ export function MobilePlayerSheet() {
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0 flex-1">
-                  <h2 className="truncate text-[20px] font-bold leading-tight tracking-tight text-white">
+                  <h2
+                    ref={heroTitleRef}
+                    data-shared-flying={
+                      !isSubView && sheetPresence.isArtworkFlying ? "true" : undefined
+                    }
+                    className="truncate text-[20px] font-bold leading-tight tracking-tight text-white"
+                    style={
+                      !isSubView && sheetPresence.isArtworkFlying
+                        ? { opacity: 0, transition: "none" }
+                        : undefined
+                    }
+                  >
                     {currentTrack ? currentTrack.title : "Chưa phát bài hát nào"}
                   </h2>
                   <p className="mt-0.5 truncate text-[16px] leading-snug text-white/65">
@@ -329,12 +416,7 @@ export function MobilePlayerSheet() {
                   </p>
                 </div>
 
-                <PlayerMoreMenu
-                  track={currentTrack}
-                  align="up"
-                  onOpenQueue={() => openSubTab("queue")}
-                  onOpenLyrics={() => openSubTab("lyrics")}
-                />
+                <PlayerMoreMenu track={currentTrack} align="up" />
               </div>
 
               {playbackError ? (
@@ -383,16 +465,7 @@ export function MobilePlayerSheet() {
               </button>
 
               {subPanelPresence.shouldRender ? (
-                <PlayerMoreMenu
-                  track={currentTrack}
-                  align="down"
-                  onOpenQueue={
-                    activeTab === "queue" ? undefined : () => openSubTab("queue")
-                  }
-                  onOpenLyrics={
-                    activeTab === "lyrics" ? undefined : () => openSubTab("lyrics")
-                  }
-                />
+                <PlayerMoreMenu track={currentTrack} align="down" />
               ) : (
                 <span aria-hidden="true" className="h-8 w-8 shrink-0" />
               )}
@@ -526,22 +599,36 @@ export function MobilePlayerSheet() {
             </button>
 
             <button
+              ref={heroPlayBtnRef}
               type="button"
               onClick={togglePlayPause}
               disabled={!currentTrack}
+              data-shared-flying={sheetPresence.isArtworkFlying ? "true" : undefined}
               aria-label={isPlaying ? "Tạm dừng" : "Phát nhạc"}
               className="apple-play-btn flex h-16 w-16 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
-              style={{ backgroundColor: "var(--accent-fill)" }}
+              style={{
+                backgroundColor: "var(--accent-fill)",
+                ...(sheetPresence.isArtworkFlying
+                  ? { opacity: 0, transition: "none" }
+                  : null),
+              }}
             >
               <PlayPauseMorphIcon isPlaying={isPlaying} iconClassName="h-8 w-8" />
             </button>
 
             <button
+              ref={heroNextBtnRef}
               type="button"
               onClick={() => nextTrack()}
               disabled={!hasQueueControls}
+              data-shared-flying={sheetPresence.isArtworkFlying ? "true" : undefined}
               aria-label="Bài tiếp theo"
               className="apple-press flex h-12 w-12 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
+              style={
+                sheetPresence.isArtworkFlying
+                  ? { opacity: 0, transition: "none" }
+                  : undefined
+              }
             >
               <SkipForward className="h-8 w-8 fill-current" aria-hidden="true" />
             </button>
@@ -644,5 +731,12 @@ export function MobilePlayerSheet() {
         </div>
       </div>
     </section>
+      <PlayerArtworkFlight
+        flight={sheetPresence.artworkFlight}
+        track={currentTrack}
+        isPlaying={isPlaying}
+        onComplete={sheetPresence.handleArtworkFlightComplete}
+      />
+    </>
   );
 }

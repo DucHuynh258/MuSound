@@ -1,7 +1,6 @@
 "use client";
 
-import { ChevronDown, ChevronUp, Youtube } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { isLocalTrack } from "../lib/localLibrary";
 import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
@@ -99,7 +98,7 @@ function loadYouTubeIframeApi(): Promise<YTNamespace> {
       script.async = true;
       script.onerror = () => {
         ytApiPromise = null;
-        reject(new Error("Không thể tải trình phát dự phòng YouTube"));
+        reject(new Error("Không thể khởi tạo trình phát nhạc"));
       };
       document.head.appendChild(script);
     }
@@ -111,7 +110,6 @@ function loadYouTubeIframeApi(): Promise<YTNamespace> {
 export function YouTubeIframePlayer() {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const playbackMode = usePlayerStore((state) => state.playbackMode);
-  const fallbackReason = usePlayerStore((state) => state.fallbackReason);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const volume = usePlayerStore((state) => state.volume);
   const isMuted = usePlayerStore((state) => state.isMuted);
@@ -131,7 +129,6 @@ export function YouTubeIframePlayer() {
   const readyRef = useRef(false);
   const recordedTrackIdRef = useRef<string | null>(null);
   const lastSeekSeqRef = useRef(0);
-  const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     if (!isActive || !videoId) {
@@ -169,6 +166,10 @@ export function YouTubeIframePlayer() {
                 return;
               }
               readyRef.current = true;
+              const iframe = containerRef.current?.querySelector("iframe");
+              if (iframe) {
+                iframe.tabIndex = -1;
+              }
               const player = playerRef.current;
               if (!player) {
                 return;
@@ -211,15 +212,19 @@ export function YouTubeIframePlayer() {
             },
             onError: () => {
               if (!cancelled) {
-                setPlaybackError("Trình phát dự phòng YouTube không thể phát video này.");
+                setPlaybackError("Không thể phát bài hát này lúc này.");
               }
             },
           },
         });
+        const createdIframe = containerRef.current?.querySelector("iframe");
+        if (createdIframe) {
+          createdIframe.tabIndex = -1;
+        }
       })
       .catch(() => {
         if (!cancelled) {
-          setPlaybackError("Không thể tải trình phát dự phòng YouTube.");
+          setPlaybackError("Không thể phát bài hát này lúc này.");
         }
       });
 
@@ -284,46 +289,10 @@ export function YouTubeIframePlayer() {
   }
 
   return (
-    <aside
-      aria-label="Trình phát dự phòng YouTube"
-      className="apple-glass fixed bottom-36 right-3 z-20 w-72 overflow-hidden rounded-2xl p-2.5 min-[900px]:bottom-24 min-[900px]:right-6"
-    >
-      <div className="flex items-center justify-between gap-2 px-1 pb-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <Youtube className="h-4 w-4 shrink-0 text-[var(--accent-text)]" aria-hidden="true" />
-          <span className="truncate text-[12px] font-semibold text-[var(--label)]">
-            Dự phòng YouTube
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setCollapsed((prev) => !prev)}
-          aria-label={collapsed ? "Mở rộng trình phát YouTube" : "Thu gọn trình phát YouTube"}
-          className="apple-press flex h-11 w-11 items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:h-7 min-[900px]:w-7"
-        >
-          {collapsed ? (
-            <ChevronUp className="h-4 w-4" aria-hidden="true" />
-          ) : (
-            <ChevronDown className="h-4 w-4" aria-hidden="true" />
-          )}
-        </button>
-      </div>
-
-      {fallbackReason && !collapsed ? (
-        <p className="px-1 pb-2 text-[11px] leading-snug text-[var(--label-2)]">
-          {fallbackReason}
-        </p>
-      ) : null}
-
-      <div
-        ref={containerRef}
-        className={
-          collapsed
-            ? "pointer-events-none h-px w-px overflow-hidden opacity-0"
-            : "aspect-video w-full overflow-hidden rounded-xl bg-black"
-        }
-      />
-    </aside>
+    <div
+      ref={containerRef}
+      aria-hidden="true"
+      className="pointer-events-none fixed bottom-0 right-0 -z-10 h-[200px] w-[200px] overflow-hidden opacity-0"
+    />
   );
 }

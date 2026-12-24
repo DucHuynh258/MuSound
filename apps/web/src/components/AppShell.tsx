@@ -6,13 +6,11 @@ import {
   HardDrive,
   Heart,
   Home,
-  Library,
   ListMusic,
   LogOut,
   Plus,
   RefreshCw,
   Search,
-  User as UserIcon,
   WifiOff,
 } from "lucide-react";
 import Link from "next/link";
@@ -37,7 +35,7 @@ import { CreatePlaylistForm } from "./CreatePlaylistForm";
 import { HomeView } from "./HomeView";
 import { type LibrarySectionFilter, LibraryView } from "./LibraryView";
 import { LyricsDrawer } from "./LyricsDrawer";
-import { MobileMiniPlayer } from "./MobileMiniPlayer";
+import { MobileBottomDock, type MobileDockTab } from "./MobileBottomDock";
 import { MobilePlayerSheet } from "./MobilePlayerSheet";
 import { NowPlayingBar } from "./NowPlayingBar";
 import { NowPlayingOverlay } from "./NowPlayingOverlay";
@@ -534,7 +532,7 @@ export function AppShell() {
 
       {/* Main Content Layer (Opaque surfaces only — NEVER .apple-glass) */}
       <main
-        className="min-w-0 flex-1 overflow-x-clip bg-[var(--bg-grouped)] px-4 pb-44 pt-6 min-[900px]:px-8 min-[900px]:pb-32 min-[900px]:pt-8"
+        className="min-w-0 flex-1 overflow-x-clip bg-[var(--bg-grouped)] px-4 pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] pt-6 min-[900px]:px-8 min-[900px]:pb-32 min-[900px]:pt-8"
         style={
           ambientTint
             ? ({
@@ -557,8 +555,8 @@ export function AppShell() {
                   Đang ở chế độ Nghe Offline
                 </p>
                 <p className="text-[13px] text-[var(--label-2)]">
-                  Không thể kết nối đến máy chủ API. Bạn vẫn có thể phát các bài đã tải về và thư
-                  viện nhạc trên máy.
+                  Không có kết nối mạng. Bạn vẫn có thể phát các bài đã tải về và thư viện nhạc trên
+                  máy.
                 </p>
               </div>
             </div>
@@ -694,76 +692,20 @@ export function AppShell() {
       <NowPlayingBar />
       <LyricsDrawer />
       <QueueDrawer />
-      <MobileMiniPlayer />
       <MobilePlayerSheet />
       <NowPlayingOverlay />
       <ToastViewport />
 
-      {/* Tab Bar Mobile (< 900px) — Floating functional layer (Liquid Glass) */}
-      <nav
-        aria-label="Thanh điều hướng di động"
-        className="apple-glass fixed inset-x-0 bottom-0 z-20 flex h-14 items-center justify-around border-t border-[var(--separator)] px-2 min-[900px]:hidden"
-      >
-        <button
-          type="button"
-          onClick={() => setActiveTab("home")}
-          aria-current={activeTab === "home" ? "page" : undefined}
-          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
-          style={{
-            color: activeTab === "home" ? "var(--accent-text)" : "var(--label-2)",
-            fontWeight: activeTab === "home" ? 600 : 500,
-          }}
-        >
-          <Home className="h-5 w-5" aria-hidden="true" />
-          <span>Trang chủ</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("search")}
-          aria-current={activeTab === "search" ? "page" : undefined}
-          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
-          style={{
-            color: activeTab === "search" ? "var(--accent-text)" : "var(--label-2)",
-            fontWeight: activeTab === "search" ? 600 : 500,
-          }}
-        >
-          <Search className="h-5 w-5" aria-hidden="true" />
-          <span>Tìm kiếm</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
+      <MobileBottomDock
+        activeTab={activeTab}
+        onSelectTab={(tab: MobileDockTab) => {
+          if (tab === "library") {
             setSelectedPlaylistId(null);
-            setActiveTab("library");
             setLibrarySection("all");
-          }}
-          aria-current={activeTab === "library" ? "page" : undefined}
-          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
-          style={{
-            color: activeTab === "library" ? "var(--accent-text)" : "var(--label-2)",
-            fontWeight: activeTab === "library" ? 600 : 500,
-          }}
-        >
-          <Library className="h-5 w-5" aria-hidden="true" />
-          <span>Thư viện</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("account")}
-          aria-current={activeTab === "account" ? "page" : undefined}
-          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
-          style={{
-            color: activeTab === "account" ? "var(--accent-text)" : "var(--label-2)",
-            fontWeight: activeTab === "account" ? 600 : 500,
-          }}
-        >
-          <UserIcon className="h-5 w-5" aria-hidden="true" />
-          <span>Tài khoản</span>
-        </button>
-      </nav>
+          }
+          setActiveTab(tab);
+        }}
+      />
     </div>
   );
 }
