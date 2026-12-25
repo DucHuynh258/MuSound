@@ -204,6 +204,7 @@ describe.skipIf(!db)("cold-start home feed for onboarded users", () => {
     const genreSong1 = `hf-g1-${tag}`;
     const genreSong2 = `hf-g2-${tag}`;
     const commArtistMatch = `hf-comm-artist-${tag}`;
+    const commSongKeyMatch = `hf-comm-skey-${tag}`;
     const commViMatch = `hf-comm-vi-${tag}`;
     const commKoOffTaste = `hf-comm-ko-${tag}`;
     const commLatinOffTaste = `hf-comm-en-${tag}`;
@@ -320,6 +321,11 @@ describe.skipIf(!db)("cold-start home feed for onboarded users", () => {
       "Lạc Trôi Cộng Đồng",
       "Nghệ Sĩ B Test"
     );
+    const tSongKeyMatch = await seedYouTubeTrack(
+      commSongKeyMatch,
+      "Gió Chiều Qua Phố (Official Audio)",
+      "Ban Nhạc Indie"
+    );
     const tViMatch = await seedYouTubeTrack(
       commViMatch,
       "Nỗi Buồn Rất Việt",
@@ -331,6 +337,7 @@ describe.skipIf(!db)("cold-start home feed for onboarded users", () => {
     const now = new Date();
     await db!.insert(likes).values([
       { userId: communityListener.userId, trackId: tArtistMatch.id, createdAt: now },
+      { userId: communityListener.userId, trackId: tSongKeyMatch.id, createdAt: now },
       { userId: communityListener.userId, trackId: tViMatch.id, createdAt: now },
       { userId: communityListener.userId, trackId: tKoOff.id, createdAt: now },
       { userId: communityListener.userId, trackId: tEnOff.id, createdAt: now },
@@ -381,14 +388,17 @@ describe.skipIf(!db)("cold-start home feed for onboarded users", () => {
     const artistATracks = feed.primaryShelf.tracks.filter((t) => t.artist === "Sơn Tùng Test");
     expect(artistATracks.length).toBeLessThanOrEqual(2);
 
-    // Community artist match boosted into primaryShelf, Vietnamese script match allowed
+    // Community artist match allowed/boosted in primaryShelf; songKey match boosts existing genre track without duplicating
     expect(primarySourceIds).toContain(commArtistMatch);
-    expect(primarySourceIds).toContain(commViMatch);
+    expect(primarySourceIds).toContain(genreSong2);
+    expect(primarySourceIds).not.toContain(commSongKeyMatch);
+    expect(primarySourceIds).not.toContain(commViMatch);
 
     // Off-taste community tracks MUST NOT be mixed into primaryShelf, though visible in communityShelf
     expect(primarySourceIds).not.toContain(commKoOffTaste);
     expect(primarySourceIds).not.toContain(commLatinOffTaste);
     const communitySourceIds = feed.communityShelf?.tracks.map((t) => t.sourceId) ?? [];
+    expect(communitySourceIds).toContain(commViMatch);
     expect(communitySourceIds).toContain(commKoOffTaste);
     expect(communitySourceIds).toContain(commLatinOffTaste);
 
@@ -397,6 +407,9 @@ describe.skipIf(!db)("cold-start home feed for onboarded users", () => {
     const reasonKinds = new Set(Object.values(reasons).map((r) => r.kind));
     expect(reasonKinds.has("taste_genre")).toBe(true);
     expect(reasonKinds.has("community_trending")).toBe(true);
+    const genre2Track = feed.primaryShelf.tracks.find((t) => t.sourceId === genreSong2);
+    expect(genre2Track).toBeDefined();
+    expect(reasons[genre2Track!.id]?.kind).toBe("community_trending");
     const simTrack = feed.primaryShelf.tracks.find((t) => t.sourceId === simSong);
     expect(simTrack).toBeDefined();
     expect(reasons[simTrack!.id]).toBeDefined();

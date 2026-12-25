@@ -1,4 +1,5 @@
 import {
+  EXPLORE_REGION_LABELS,
   type ExploreOverviewResponse,
   type ExploreRegion,
   type ExploreShelf,
@@ -33,9 +34,7 @@ import {
   MAX_RECOMMENDATION_LIMIT,
   MAX_RECOMMENDATION_SEEDS,
   MAX_TRACKS_PER_ARTIST_IN_BATCH,
-  type TrackLanguageScript,
   computeTasteWeight,
-  detectTrackLanguage,
   getRecommendations,
   isJunkCandidate,
 } from "./recommendations.js";
@@ -48,14 +47,6 @@ export const MAX_TASTE_GENRES_PER_FETCH = 2;
 export const MAX_GENRE_SHELF_ITEMS = 20;
 const MIN_PRIMARY_TRACKS_FOR_SKIP_FALLBACK = 4;
 const COMMUNITY_FALLBACK_SHARE = 0.25;
-
-const REGION_DISPLAY_NAMES: Record<ExploreRegion, string> = {
-  VN: "Việt Nam",
-  US: "US-UK",
-  KR: "Hàn Quốc",
-  JP: "Nhật Bản",
-  GB: "Anh Quốc",
-};
 
 const CHART_SHELF_TITLE_PATTERN =
   /chart|bảng xếp hạng|top|thịnh hành|trending|nổi bật|phổ biến/i;
@@ -78,24 +69,6 @@ export async function getActivitySnapshot(
     activityScore: tasteSignals.activityScore,
     stage: tasteSignals.stage,
   };
-}
-
-/**
- * Infers distinctive non-latin Unicode scripts from candidate/profile text.
- * Excludes "latin" so generic ASCII titles do not leak unrelated tracks into
- * an onboarded user's primary shelf.
- */
-export function inferredScript(
-  items: readonly { title: string; artist: string }[]
-): Set<TrackLanguageScript> {
-  const scripts = new Set<TrackLanguageScript>();
-  for (const item of items) {
-    const lang = detectTrackLanguage(item.title, item.artist);
-    if (lang !== "latin") {
-      scripts.add(lang);
-    }
-  }
-  return scripts;
 }
 
 function rotateSlice<T>(items: readonly T[], offset: number, maxCount: number): T[] {
@@ -422,14 +395,13 @@ export async function buildTasteCandidates(input: {
     }
   }
 
-  const scriptSeedItems =
-    bySourceId.size > 0
-      ? Array.from(bySourceId.values()).map((item) => ({
-          title: item.candidate.title,
-          artist: item.candidate.artist,
-        }))
-      : prefs.tasteArtists.map((artist) => ({ title: "", artist: artist.name }));
-  const inferredScripts = inferredScript(scriptSeedItems);
+  const entryBySongKey = new Map<string, TasteCandidateItem>();
+  for (const item of bySourceId.values()) {
+    const sKey = songKey(item.candidate.title, item.candidate.artist);
+    if (sKey !== "|" && !entryBySongKey.has(sKey)) {
+      entryBySongKey.set(sKey, item);
+    }
+  }
 
   const selectedArtistKeys = new Set(
     prefs.tasteArtists.map((artist) => normalizeArtistKey(artist.name)).filter(Boolean)
@@ -440,38 +412,39 @@ export async function buildTasteCandidates(input: {
     if (!candidate || isJunkCandidate(candidate)) {
       continue;
     }
+    const sid = candidate.sourceId.trim();
+    const sKey = songKey(candidate.title, candidate.artist);
     const artistKey = normalizeArtistKey(candidate.artist);
     const matchesArtist = Boolean(artistKey && selectedArtistKeys.has(artistKey));
-    const matchesScript = inferredScripts.has(
-      detectTrackLanguage(candidate.title, candidate.artist)
-    );
+    const existing =
+      bySourceId.get(sid) ?? (sKey !== "|" ? entryBySongKey.get(sKey) : undefined);
 
-    if (!matchesArtist && !matchesScript) {
+    if (!existing && !matchesArtist) {
       continue;
     }
 
     const logBonus = Math.min(0.4, Math.log1p(Math.max(0, entry.score)) * 0.1);
-    const boost = matchesArtist ? 0.95 + logBonus : 0.35 + logBonus * 0.75;
-    const sid = candidate.sourceId.trim();
-    const existing = bySourceId.get(sid);
+    const boost = matchesArtist ? 0.95 + logBonus : 0.45 + logBonus * 0.75;
     if (existing) {
       existing.baseScore += boost;
-      if (matchesArtist) {
-        existing.reason = {
-          kind: "community_trending",
-          label: "Đang thịnh hành trên MuSound",
-        };
-      }
+      existing.reason = {
+        kind: "community_trending",
+        label: "Đang thịnh hành trên MuSound",
+      };
     } else {
-      bySourceId.set(sid, {
+      const inserted: TasteCandidateItem = {
         candidate,
-        baseScore: matchesArtist ? 1.0 + boost : 0.55 + boost,
+        baseScore: 1.0 + boost,
         rank: rankCursor++,
         reason: {
           kind: "community_trending",
           label: "Đang thịnh hành trên MuSound",
         },
-      });
+      };
+      bySourceId.set(sid, inserted);
+      if (sKey !== "|" && !entryBySongKey.has(sKey)) {
+        entryBySongKey.set(sKey, inserted);
+      }
     }
   }
 
@@ -829,7 +802,7 @@ function buildRegionalShelf(
 
   return {
     id: `home-regional-${region.toLowerCase()}`,
-    title: `Nổi bật tại ${REGION_DISPLAY_NAMES[region]}`,
+    title: `Nổi bật tại ${EXPLORE_REGION_LABELS[region]}`,
     subtitle: "Bảng xếp hạng và nội dung thịnh hành",
     items,
   };
@@ -843,7 +816,7 @@ function buildRegionalFallbackCandidates(
     return [];
   }
 
-  const regionName = REGION_DISPLAY_NAMES[region];
+  const regionName = EXPLORE_REGION_LABELS[region];
   const ordered = orderOverviewShelves(overview.shelves);
   const seenSourceIds = new Set<string>();
   const candidates: TasteCandidateItem[] = [];
@@ -1125,7 +1098,7 @@ export async function getHomeRecommendationsFeed(input: {
       blended.regionalCount > 0 && blended.communityCount > 0
         ? "Kết hợp bảng xếp hạng khu vực và cộng đồng MuSound"
         : blended.regionalCount > 0
-          ? `Bảng xếp hạng tại ${REGION_DISPLAY_NAMES[prefs.exploreRegion]}`
+          ? `Bảng xếp hạng tại ${EXPLORE_REGION_LABELS[prefs.exploreRegion]}`
           : blended.communityCount > 0
             ? "Đang được cộng đồng MuSound nghe nhiều"
             : undefined;

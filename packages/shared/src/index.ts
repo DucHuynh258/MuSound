@@ -145,6 +145,14 @@ export type DiscoveryMode = z.infer<typeof discoveryModeSchema>;
 export const exploreRegionSchema = z.enum(["VN", "US", "KR", "JP", "GB"]);
 export type ExploreRegion = z.infer<typeof exploreRegionSchema>;
 
+export const EXPLORE_REGION_LABELS: Record<ExploreRegion, string> = {
+  VN: "Việt Nam",
+  US: "US-UK",
+  KR: "Hàn Quốc",
+  JP: "Nhật Bản",
+  GB: "Anh Quốc",
+};
+
 export const MAX_RECENT_SEARCHES = 10;
 export const MAX_TASTE_ARTISTS = 10;
 export const MAX_TASTE_GENRES = 5;

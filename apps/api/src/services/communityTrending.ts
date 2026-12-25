@@ -110,7 +110,10 @@ async function queryRawCommunityRanking(
   const entries: CommunityTrendingEntry[] = [];
   for (const row of rows) {
     const track = trackById.get(row.track_id);
-    if (!track) {
+    if (!track || track.sourceType !== "youtube") {
+      continue;
+    }
+    if (isJunkCandidate({ title: track.title, durationSec: track.durationSec })) {
       continue;
     }
     const score = Number(row.score);
@@ -181,9 +184,6 @@ export async function getCommunityTrending(options: {
       continue;
     }
     if (suppressedIds.has(entry.track.id)) {
-      continue;
-    }
-    if (isJunkCandidate({ title: entry.track.title, durationSec: entry.track.durationSec })) {
       continue;
     }
     filtered.push(entry);

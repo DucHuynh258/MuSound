@@ -79,7 +79,6 @@ export function OnboardingWizard({ open, mode, onClose }: OnboardingWizardProps)
   const exploreRegion = usePreferencesStore((state) => state.exploreRegion);
   const savedArtists = usePreferencesStore((state) => state.tasteArtists);
   const savedGenres = usePreferencesStore((state) => state.tasteGenres);
-  const setExploreRegion = usePreferencesStore((state) => state.setExploreRegion);
   const saveOnboardingTaste = usePreferencesStore((state) => state.saveOnboardingTaste);
   const skipOnboardingFlow = usePreferencesStore((state) => state.skipOnboardingFlow);
   const loadHomeAlbums = useExploreStore((state) => state.loadHomeAlbums);
@@ -253,9 +252,6 @@ export function OnboardingWizard({ open, mode, onClose }: OnboardingWizardProps)
       return;
     }
     setRegion(code);
-    if (mode === "initial") {
-      setExploreRegion(code);
-    }
   }
 
   function handleToggleGenre(item: MoodGenreItem) {

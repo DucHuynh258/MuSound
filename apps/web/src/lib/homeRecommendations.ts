@@ -1,4 +1,11 @@
-import type { DiscoveryMode, HomeFeedResponse, RelatedTracksResponse, Track } from "@musound/shared";
+import type {
+  DiscoveryMode,
+  ExploreRegion,
+  HomeFeedResponse,
+  OnboardingStatus,
+  RelatedTracksResponse,
+  Track,
+} from "@musound/shared";
 import { fetchHomeFeed, fetchRecommendations } from "./api";
 import { type PlayableTrack, isLocalTrack } from "./localLibrary";
 
@@ -130,14 +137,14 @@ export function loadHomeRecommendations(
 }
 
 export function buildHomeFeedCacheKey(input: {
-  onboardingStatus?: string;
-  exploreRegion?: string;
+  onboardingStatus?: OnboardingStatus;
+  exploreRegion?: ExploreRegion;
   tasteArtistIds?: readonly string[];
   tasteGenreParams?: readonly string[];
   seedIds?: readonly string[];
 }): string {
-  const status = input.onboardingStatus?.trim() || "pending";
-  const region = input.exploreRegion?.trim() || "VN";
+  const status = input.onboardingStatus ?? "pending";
+  const region = input.exploreRegion ?? "VN";
   const artists = Array.from(new Set((input.tasteArtistIds ?? []).filter(Boolean))).sort();
   const genres = Array.from(new Set((input.tasteGenreParams ?? []).filter(Boolean))).sort();
   const seeds = Array.from(new Set((input.seedIds ?? []).filter(Boolean))).slice(
@@ -189,6 +196,65 @@ export function loadHomeFeed(
 
   inFlightHomeFeedRequests.set(cacheKey, promise);
   return promise;
+}
+
+export function removeTrackFromHomeCaches(trackId: string): void {
+  if (!trackId) {
+    return;
+  }
+  for (const [key, tracks] of recommendationsCache.entries()) {
+    const filtered = tracks.filter((track) => track.id !== trackId);
+    if (filtered.length !== tracks.length) {
+      recommendationsCache.set(key, filtered);
+    }
+  }
+  for (const [key, feed] of homeFeedCache.entries()) {
+    const nextPrimaryTracks = feed.primaryShelf.tracks.filter((track) => track.id !== trackId);
+    const hasReason =
+      feed.primaryShelf.reasonByTrackId !== undefined &&
+      Object.prototype.hasOwnProperty.call(feed.primaryShelf.reasonByTrackId, trackId);
+    const primaryChanged =
+      nextPrimaryTracks.length !== feed.primaryShelf.tracks.length || hasReason;
+
+    const currentCommunity = feed.communityShelf;
+    const nextCommunityTracks = currentCommunity
+      ? currentCommunity.tracks.filter((track) => track.id !== trackId)
+      : null;
+    const communityChanged =
+      currentCommunity !== null &&
+      nextCommunityTracks !== null &&
+      nextCommunityTracks.length !== currentCommunity.tracks.length;
+
+    if (!primaryChanged && !communityChanged) {
+      continue;
+    }
+
+    let nextReasonByTrackId = feed.primaryShelf.reasonByTrackId;
+    if (hasReason && nextReasonByTrackId) {
+      const rest = { ...nextReasonByTrackId };
+      delete rest[trackId];
+      nextReasonByTrackId = rest;
+    }
+
+    homeFeedCache.set(key, {
+      ...feed,
+      primaryShelf: primaryChanged
+        ? {
+            ...feed.primaryShelf,
+            tracks: nextPrimaryTracks,
+            reasonByTrackId: nextReasonByTrackId,
+          }
+        : feed.primaryShelf,
+      communityShelf: communityChanged
+        ? nextCommunityTracks && nextCommunityTracks.length > 0
+          ? {
+              ...currentCommunity,
+              tracks: nextCommunityTracks,
+            }
+          : null
+        : currentCommunity,
+    });
+  }
 }
 
 export function clearHomeRecommendationsCache(): void {

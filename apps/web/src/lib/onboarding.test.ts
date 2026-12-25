@@ -122,12 +122,11 @@ describe("shouldShowColdStartErrorFallback", () => {
     homeFeedLoading: false,
     hasColdStartShelves: false,
     failedHomeFeed: false,
-    homeFeedEmpty: false,
   };
 
-  it("shows fallback on upstream failure or completely empty resolved feed when no content or shelves exist", () => {
+  it("shows fallback only when an upstream/fetch failure occurred and no content or shelves exist", () => {
     expect(shouldShowColdStartErrorFallback({ ...baseFallback, failedHomeFeed: true })).toBe(true);
-    expect(shouldShowColdStartErrorFallback({ ...baseFallback, homeFeedEmpty: true })).toBe(true);
+    expect(shouldShowColdStartErrorFallback({ ...baseFallback, failedHomeFeed: false })).toBe(false);
   });
 
   it("hides fallback while loading, before stores load, or when shelves/content are present", () => {
@@ -155,7 +154,7 @@ describe("shouldShowColdStartErrorFallback", () => {
     expect(
       shouldShowColdStartErrorFallback({
         ...baseFallback,
-        homeFeedEmpty: true,
+        failedHomeFeed: true,
         hasAnyContent: true,
       })
     ).toBe(false);

@@ -1,27 +1,19 @@
-import type { ExploreRegion, OnboardingStatus } from "@musound/shared";
+import { EXPLORE_REGION_LABELS, type ExploreRegion, type OnboardingStatus } from "@musound/shared";
 
 export const ONBOARDING_REGION_OPTIONS: readonly { code: ExploreRegion; label: string }[] = [
-  { code: "VN", label: "Việt Nam (VN)" },
-  { code: "US", label: "US-UK (US)" },
-  { code: "KR", label: "Hàn Quốc (KR)" },
-  { code: "JP", label: "Nhật Bản (JP)" },
-  { code: "GB", label: "Anh Quốc (GB)" },
+  { code: "VN", label: `${EXPLORE_REGION_LABELS.VN} (VN)` },
+  { code: "US", label: `${EXPLORE_REGION_LABELS.US} (US)` },
+  { code: "KR", label: `${EXPLORE_REGION_LABELS.KR} (KR)` },
+  { code: "JP", label: `${EXPLORE_REGION_LABELS.JP} (JP)` },
+  { code: "GB", label: `${EXPLORE_REGION_LABELS.GB} (GB)` },
 ];
-
-const REGION_NAMES: Record<ExploreRegion, string> = {
-  VN: "Việt Nam",
-  US: "US-UK",
-  KR: "Hàn Quốc",
-  JP: "Nhật Bản",
-  GB: "Anh Quốc",
-};
 
 export function formatExploreRegionLabel(code: ExploreRegion): string {
   return ONBOARDING_REGION_OPTIONS.find((item) => item.code === code)?.label ?? code;
 }
 
 export function formatExploreRegionName(code: ExploreRegion): string {
-  return REGION_NAMES[code] ?? code;
+  return EXPLORE_REGION_LABELS[code] ?? code;
 }
 
 export interface OnboardingTriggerInput {
@@ -83,7 +75,6 @@ export interface ColdStartErrorFallbackInput {
   homeFeedLoading: boolean;
   hasColdStartShelves: boolean;
   failedHomeFeed: boolean;
-  homeFeedEmpty: boolean;
 }
 
 export function shouldShowColdStartErrorFallback(input: ColdStartErrorFallbackInput): boolean {
@@ -92,6 +83,6 @@ export function shouldShowColdStartErrorFallback(input: ColdStartErrorFallbackIn
     input.allLoaded &&
     !input.homeFeedLoading &&
     !input.hasColdStartShelves &&
-    (input.failedHomeFeed || input.homeFeedEmpty)
+    input.failedHomeFeed
   );
 }

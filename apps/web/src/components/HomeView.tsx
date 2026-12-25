@@ -5,6 +5,7 @@ import type {
   ExternalCollectionKind,
   HomeFeedResponse,
   Playlist,
+  SearchCandidate,
   Track,
 } from "@musound/shared";
 import {
@@ -26,11 +27,13 @@ import { getHomeGreeting } from "../lib/homeGreeting";
 import {
   HOME_RECOMMENDATIONS_LIMIT,
   buildHomeFeedCacheKey,
+  clearHomeRecommendationsCache,
   getCachedHomeFeed,
   getCachedHomeRecommendations,
   loadHomeFeed,
   loadHomeRecommendations,
   pickRecommendationSeedTracks,
+  removeTrackFromHomeCaches,
 } from "../lib/homeRecommendations";
 import { capHomeContextQueue } from "../lib/homeQueue";
 import {
@@ -499,14 +502,7 @@ export function HomeView({
     }
   }
 
-  async function handlePlayGenreCandidate(candidate: {
-    sourceId: string;
-    title: string;
-    artist: string;
-    durationSec: number;
-    thumbnailUrl: string | null;
-    webpageUrl: string;
-  }) {
+  async function handlePlayGenreCandidate(candidate: SearchCandidate) {
     if (currentTrack?.sourceType === "youtube" && currentTrack.sourceId === candidate.sourceId) {
       togglePlayPause();
       return;
@@ -526,14 +522,7 @@ export function HomeView({
     }
   }
 
-  async function handleStartRadioFromCandidate(candidate: {
-    sourceId: string;
-    title: string;
-    artist: string;
-    durationSec: number;
-    thumbnailUrl: string | null;
-    webpageUrl: string;
-  }) {
+  async function handleStartRadioFromCandidate(candidate: SearchCandidate) {
     if (loadingGenreTrackId === candidate.sourceId) {
       return;
     }
@@ -573,6 +562,7 @@ export function HomeView({
       next.add(track.id);
       return next;
     });
+    removeTrackFromHomeCaches(track.id);
     const result = markNotInterested(track.id);
     showToast("Đã ẩn khỏi gợi ý", {
       action: {
@@ -584,6 +574,7 @@ export function HomeView({
             return next;
           });
           result.undo();
+          clearHomeRecommendationsCache();
         },
       },
     });
@@ -978,16 +969,12 @@ export function HomeView({
       communityShelfElement ||
       regionalShelfElement
   );
-  const homeFeedEmpty = Boolean(
-    homeFeed && !hasColdStartShelves && visibleMoods.length === 0
-  );
   const showErrorFallback = shouldShowColdStartErrorFallback({
     hasAnyContent,
     allLoaded,
     homeFeedLoading,
     hasColdStartShelves,
     failedHomeFeed: failedHomeFeedKey === homeFeedCacheKey,
-    homeFeedEmpty,
   });
 
   return (
@@ -1012,7 +999,6 @@ export function HomeView({
       ) : !hasAnyContent && allLoaded && (hasColdStartShelves || visibleMoods.length > 0) ? (
         <>
           {skippedBannerElement}
-          {!hasTasteProfile ? moodChipsElement : null}
           {primaryFeedShelfElement}
           {!hasTasteProfile ? communityShelfElement : null}
           {!hasTasteProfile ? regionalShelfElement : null}
@@ -1020,7 +1006,7 @@ export function HomeView({
           {genreShelvesElements}
           {hasTasteProfile ? communityShelfElement : null}
           {hasTasteProfile ? regionalShelfElement : null}
-          {hasTasteProfile ? moodChipsElement : null}
+          {moodChipsElement}
         </>
       ) : showErrorFallback ? (
         <>

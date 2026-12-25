@@ -12,6 +12,7 @@ import {
   loadHomeRecommendations,
   pickRecommendationSeedTrack,
   pickRecommendationSeedTracks,
+  removeTrackFromHomeCaches,
 } from "./homeRecommendations";
 
 function makeTrack(id: string, title: string, overrides: Partial<Track> = {}): Track {
@@ -368,5 +369,84 @@ describe("homeRecommendations", () => {
     await pending;
 
     expect(getCachedHomeFeed(keyCompleted)).toBeUndefined();
+  });
+
+  it("evicts a suppressed track from homeFeedCache and recommendationsCache and nulls empty communityShelf", async () => {
+    const keyWithTwoCommunity = buildHomeFeedCacheKey({
+      onboardingStatus: "completed",
+      exploreRegion: "VN",
+      tasteArtistIds: ["UC_1"],
+    });
+    const keyWithOneCommunity = buildHomeFeedCacheKey({
+      onboardingStatus: "skipped",
+      exploreRegion: "VN",
+    });
+
+    await loadHomeRecommendations([trackC.id], async () => ({
+      seedTrackId: trackC.id,
+      source: "youtube_radio",
+      tracks: [trackA, trackB],
+    }));
+    await loadHomeFeed(
+      async () => ({
+        stage: "cold",
+        activityScore: 0,
+        onboardingStatus: "completed",
+        primaryShelf: {
+          title: "Dành cho gu nhạc của bạn",
+          tracks: [trackA, trackB],
+          reasonByTrackId: {
+            [trackA.id]: { kind: "taste_artist", label: "Từ nghệ sĩ bạn chọn" },
+            [trackB.id]: { kind: "taste_genre", label: "Thể loại Pop" },
+          },
+        },
+        genreShelves: [],
+        communityShelf: {
+          title: "Đang thịnh hành trên MuSound",
+          tracks: [trackA, trackC],
+        },
+        regionalShelf: null,
+        moods: [],
+      }),
+      { cacheKey: keyWithTwoCommunity }
+    );
+    await loadHomeFeed(
+      async () => ({
+        stage: "cold",
+        activityScore: 0,
+        onboardingStatus: "skipped",
+        primaryShelf: {
+          title: "Gợi ý nổi bật hôm nay",
+          tracks: [trackA],
+          reasonByTrackId: {
+            [trackA.id]: { kind: "community_trending", label: "Đang thịnh hành trên MuSound" },
+          },
+        },
+        genreShelves: [],
+        communityShelf: {
+          title: "Đang thịnh hành trên MuSound",
+          tracks: [trackA],
+        },
+        regionalShelf: null,
+        moods: [],
+      }),
+      { cacheKey: keyWithOneCommunity }
+    );
+
+    removeTrackFromHomeCaches(trackA.id);
+
+    expect(getCachedHomeRecommendations([trackC.id])).toEqual([trackB]);
+
+    const feedTwo = getCachedHomeFeed(keyWithTwoCommunity);
+    expect(feedTwo?.primaryShelf.tracks.map((t) => t.id)).toEqual([trackB.id]);
+    expect(feedTwo?.primaryShelf.reasonByTrackId).toEqual({
+      [trackB.id]: { kind: "taste_genre", label: "Thể loại Pop" },
+    });
+    expect(feedTwo?.communityShelf?.tracks.map((t) => t.id)).toEqual([trackC.id]);
+
+    const feedOne = getCachedHomeFeed(keyWithOneCommunity);
+    expect(feedOne?.primaryShelf.tracks).toEqual([]);
+    expect(feedOne?.primaryShelf.reasonByTrackId).toEqual({});
+    expect(feedOne?.communityShelf).toBeNull();
   });
 });
