@@ -318,4 +318,55 @@ describe("homeRecommendations", () => {
     await loadHomeFeed(fetcher, { cacheKey: keyAfterEdit, limit: HOME_RECOMMENDATIONS_LIMIT });
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
+
+  it("differentiates seed order and onboardingStatus in cache key and drops in-flight loadHomeFeed writes after logout clear", async () => {
+    const keyPending = buildHomeFeedCacheKey({
+      onboardingStatus: "pending",
+      exploreRegion: "VN",
+      seedIds: [trackA.id, trackB.id],
+    });
+    const keyCompleted = buildHomeFeedCacheKey({
+      onboardingStatus: "completed",
+      exploreRegion: "VN",
+      seedIds: [trackA.id, trackB.id],
+    });
+    const keySkipped = buildHomeFeedCacheKey({
+      onboardingStatus: "skipped",
+      exploreRegion: "VN",
+      seedIds: [trackA.id, trackB.id],
+    });
+    const keyReorderedSeeds = buildHomeFeedCacheKey({
+      onboardingStatus: "completed",
+      exploreRegion: "VN",
+      seedIds: [trackB.id, trackA.id],
+    });
+    expect(keyPending).not.toBe(keyCompleted);
+    expect(keyCompleted).not.toBe(keySkipped);
+    expect(keyCompleted).not.toBe(keyReorderedSeeds);
+
+    let resolveStale!: (value: HomeFeedResponse) => void;
+    const staleFetcher = vi.fn(
+      () =>
+        new Promise<HomeFeedResponse>((resolve) => {
+          resolveStale = resolve;
+        })
+    );
+
+    const pending = loadHomeFeed(staleFetcher, { cacheKey: keyCompleted });
+    clearHomeRecommendationsCache(); // simulated logout while request is in flight
+
+    resolveStale({
+      stage: "warming",
+      activityScore: 2,
+      onboardingStatus: "completed",
+      primaryShelf: { title: "Dành cho bạn", tracks: [trackA] },
+      genreShelves: [],
+      communityShelf: null,
+      regionalShelf: null,
+      moods: [],
+    });
+    await pending;
+
+    expect(getCachedHomeFeed(keyCompleted)).toBeUndefined();
+  });
 });

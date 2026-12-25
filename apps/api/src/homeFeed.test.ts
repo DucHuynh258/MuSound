@@ -556,7 +556,7 @@ describe.skipIf(!db)("cold-start home feed for onboarded users", () => {
     const feed = homeFeedResponseSchema.parse(res.body);
     expect(feed.activityScore).toBe(3);
     expect(feed.stage).toBe("warming");
-    // Ticket 05 handles warming primaryShelf blending; keep empty for now so v5 Home recs stay active
-    expect(feed.primaryShelf.tracks).toEqual([]);
+    expect(feed.primaryShelf.seedTrackId).toBe(played.id);
+    expect(feed.primaryShelf.tracks.length).toBeGreaterThan(0);
   });
 });

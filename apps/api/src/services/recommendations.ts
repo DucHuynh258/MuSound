@@ -1,8 +1,11 @@
-import type {
-  DiscoveryMode,
-  RecommendationReason,
-  RelatedTracksSource,
-  SearchCandidate,
+import {
+  type DiscoveryMode,
+  type ExploreRegion,
+  type RecommendationReason,
+  type RelatedTracksSource,
+  type SearchCandidate,
+  type TasteArtist,
+  WARMUP_ACTIVITY_THRESHOLD,
 } from "@musound/shared";
 import { and, desc, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import type { db as dbClient } from "../db/index.js";
@@ -16,6 +19,7 @@ import {
   songKey,
 } from "./feedback.js";
 import type { MusicProvider } from "./music.js";
+import { getUserPreferences } from "./preferences.js";
 import type { CandidateSignalMeta } from "./ytMusicMetadata.js";
 
 export { songKey };
@@ -27,13 +31,29 @@ export const MAX_RECOMMENDATION_LIMIT = 25;
 export const MAX_TRACKS_PER_ARTIST_IN_BATCH = 2;
 export const MAX_TRACKS_PER_NEW_ARTIST_IN_DISCOVER = 1;
 
-export type CandidateChannel = "related_song" | "same_artist" | "similar_artist" | "up_next";
+export function computeTasteWeight(activityScore: number): number {
+  if (activityScore <= 0) {
+    return 1.0;
+  }
+  if (activityScore >= WARMUP_ACTIVITY_THRESHOLD) {
+    return 0;
+  }
+  return Math.max(0.2, 0.75 - ((activityScore - 1) / 8) * 0.55);
+}
+
+export type CandidateChannel =
+  | "related_song"
+  | "same_artist"
+  | "similar_artist"
+  | "taste_artist"
+  | "up_next";
 export type TrackLanguageScript = "vi" | "ko" | "ja" | "zh" | "latin";
 
 const CHANNEL_BONUS: Record<CandidateChannel, number> = {
   related_song: 0.45,
   same_artist: 0.4,
   similar_artist: 0.35,
+  taste_artist: 0.35,
   up_next: 0,
 };
 
@@ -212,6 +232,7 @@ export function rankRecommendationCandidates(
     metaBySourceId?: Record<string, CandidateSignalMeta>;
     seedLanguages?: readonly TrackLanguageScript[];
     currentYear?: number;
+    tasteArtistKeys?: ReadonlySet<string> | readonly string[];
   }
 ): Array<{
   candidate: SearchCandidate;
@@ -224,6 +245,11 @@ export function rankRecommendationCandidates(
   const metaBySourceId = options?.metaBySourceId;
   const seedLanguages = options?.seedLanguages;
   const currentYear = options?.currentYear;
+  const normalizedTasteArtistKeys = options?.tasteArtistKeys
+    ? new Set(
+        Array.from(options.tasteArtistKeys, (name) => normalizeArtistKey(name)).filter(Boolean)
+      )
+    : undefined;
 
   interface AggregateEntry extends RankedSeedCandidate {
     channel: CandidateChannel;
@@ -301,6 +327,8 @@ export function rankRecommendationCandidates(
       detectTrackLanguage(entry.candidate.title, entry.candidate.artist),
       seedLanguages
     );
+    const tasteArtistBonus =
+      artistKey && normalizedTasteArtistKeys?.has(artistKey) ? 0.25 : 0;
 
     if (novelScoring) {
       const channelBonus = CHANNEL_BONUS[entry.channel];
@@ -312,6 +340,7 @@ export function rankRecommendationCandidates(
         overlapBonus +
         channelBonus +
         freshArtistBonus +
+        tasteArtistBonus +
         feedbackAdj +
         qualityAdj +
         langAdj;
@@ -328,6 +357,7 @@ export function rankRecommendationCandidates(
         overlapBonus +
         likedBonus +
         recentBonus +
+        tasteArtistBonus +
         feedbackAdj +
         qualityAdj +
         langAdj;
@@ -608,6 +638,10 @@ export interface GetRecommendationsInput {
   limit: number;
   mode?: DiscoveryMode;
   radio?: boolean;
+  tasteSignals?: UserTasteSignals;
+  tasteArtists?: readonly TasteArtist[];
+  tasteArtistKeys?: ReadonlySet<string> | readonly string[];
+  exploreRegion?: ExploreRegion;
 }
 
 export interface RecommendationsResult {
@@ -653,6 +687,10 @@ export async function getRecommendations({
   limit,
   mode: rawMode = "balanced",
   radio = false,
+  tasteSignals: providedTasteSignals,
+  tasteArtists: providedTasteArtists,
+  tasteArtistKeys: providedTasteArtistKeys,
+  exploreRegion: providedExploreRegion,
 }: GetRecommendationsInput): Promise<RecommendationsResult> {
   const effectiveMode: DiscoveryMode = radio ? "discover" : rawMode;
   const limitedSeeds = radio ? seedTracks.slice(0, 1) : seedTracks.slice(0, MAX_RECOMMENDATION_SEEDS);
@@ -663,9 +701,26 @@ export async function getRecommendations({
   }
 
   const excludeIds = new Set<string>(rawExcludeIds);
-  const tasteSignals = await getUserTasteSignals(userId);
+  const tasteSignals = providedTasteSignals ?? (await getUserTasteSignals(userId));
   for (const id of tasteSignals.suppressedTrackIds) {
     excludeIds.add(id);
+  }
+
+  let resolvedTasteArtists: readonly TasteArtist[] = providedTasteArtists ?? [];
+  let resolvedExploreRegion: ExploreRegion = providedExploreRegion ?? "VN";
+  let resolvedTasteArtistKeys: ReadonlySet<string> | readonly string[] | undefined = radio
+    ? undefined
+    : providedTasteArtistKeys;
+
+  if (!radio && providedTasteArtists === undefined && providedTasteArtistKeys === undefined) {
+    const prefs = await getUserPreferences(userId);
+    resolvedTasteArtists = prefs.tasteArtists;
+    if (providedExploreRegion === undefined) {
+      resolvedExploreRegion = prefs.exploreRegion;
+    }
+    resolvedTasteArtistKeys = prefs.tasteArtists.map((artist) => artist.name);
+  } else if (!radio && resolvedTasteArtistKeys === undefined && resolvedTasteArtists.length > 0) {
+    resolvedTasteArtistKeys = resolvedTasteArtists.map((artist) => artist.name);
   }
 
   const seedSourceIds = new Set<string>();
@@ -830,6 +885,75 @@ export async function getRecommendations({
       }
     }
 
+    if (
+      !radio &&
+      tasteSignals.stage === "warming" &&
+      resolvedTasteArtists.length > 0 &&
+      typeof musicProvider.getArtistProfile === "function"
+    ) {
+      const onboardingArtists = resolvedTasteArtists.slice(0, 2);
+      const profileOutcomes = await Promise.allSettled(
+        onboardingArtists.map((artist) =>
+          musicProvider.getArtistProfile!(artist.id, {
+            artistName: artist.name,
+            region: resolvedExploreRegion,
+          })
+        )
+      );
+
+      const perArtistLists: TaggedCandidate[][] = [];
+      const seenOnboardingSourceIds = new Set<string>();
+      const seenOnboardingSongKeys = new Set<string>(seenSongKeys);
+
+      for (let i = 0; i < onboardingArtists.length; i += 1) {
+        const artist = onboardingArtists[i]!;
+        const outcome = profileOutcomes[i];
+        if (!outcome || outcome.status !== "fulfilled") {
+          continue;
+        }
+        const artistList: TaggedCandidate[] = [];
+        for (const candidate of outcome.value.topTracks ?? []) {
+          const sid = candidate.sourceId.trim();
+          if (
+            !sid ||
+            excludedSourceIds.has(sid) ||
+            seenOnboardingSourceIds.has(sid) ||
+            isJunkCandidate(candidate)
+          ) {
+            continue;
+          }
+          const key = songKey(candidate.title, candidate.artist);
+          if (seenOnboardingSongKeys.has(key)) {
+            continue;
+          }
+          seenOnboardingSourceIds.add(sid);
+          seenOnboardingSongKeys.add(key);
+          artistList.push({
+            candidate,
+            reasonSeedId: primarySeed.id,
+            channel: "taste_artist",
+            viaArtistName: artist.name,
+          });
+        }
+        if (artistList.length > 0) {
+          perArtistLists.push(artistList);
+        }
+      }
+
+      const interleavedOnboarding = interleaveBySeed(perArtistLists);
+      if (interleavedOnboarding.length > 0) {
+        const baseCandidateCount = perSeedRaw.reduce((sum, list) => sum + list.length, 0);
+        const onboardingTarget =
+          baseCandidateCount > 0
+            ? Math.max(1, Math.round((baseCandidateCount * 0.3) / 0.7))
+            : Math.min(interleavedOnboarding.length, limit);
+        const mixedOnboarding = interleavedOnboarding.slice(0, onboardingTarget);
+        if (mixedOnboarding.length > 0) {
+          perSeedRaw.push(mixedOnboarding);
+        }
+      }
+    }
+
     const novelPerSeed: TaggedCandidate[][] = [];
     const familiarPerSeed: TaggedCandidate[][] = [];
     for (const seedList of perSeedRaw) {
@@ -866,6 +990,7 @@ export async function getRecommendations({
         novelScoring: true,
         metaBySourceId: mergedMetaBySourceId,
         seedLanguages,
+        tasteArtistKeys: resolvedTasteArtistKeys,
       }
     );
     const rankedFamiliar = rankRecommendationCandidates(
@@ -876,6 +1001,7 @@ export async function getRecommendations({
         novelScoring: false,
         metaBySourceId: mergedMetaBySourceId,
         seedLanguages,
+        tasteArtistKeys: resolvedTasteArtistKeys,
       }
     );
 
@@ -1026,17 +1152,23 @@ export async function getRecommendations({
           ? "radio"
           : entry.isFamiliarPool
             ? "familiar"
-            : entry.channel === "similar_artist"
-              ? "similar_artist"
-              : "similar_track";
+            : entry.channel === "taste_artist"
+              ? "taste_artist"
+              : entry.channel === "similar_artist"
+                ? "similar_artist"
+                : "similar_track";
         const reasonLabel =
-          !radio && !entry.isFamiliarPool && entry.channel === "same_artist"
-            ? `Cùng nghệ sĩ · ${entry.row.artist}`
-            : buildReasonLabel(reasonKind, seedTitle, entry.viaArtistName);
+          !radio && !entry.isFamiliarPool && entry.channel === "taste_artist"
+            ? entry.viaArtistName
+              ? `Từ nghệ sĩ bạn chọn · ${entry.viaArtistName}`
+              : "Từ nghệ sĩ bạn chọn"
+            : !radio && !entry.isFamiliarPool && entry.channel === "same_artist"
+              ? `Cùng nghệ sĩ · ${entry.row.artist}`
+              : buildReasonLabel(reasonKind, seedTitle, entry.viaArtistName);
         reasonByTrackId[entry.row.id] = {
           kind: reasonKind,
           label: reasonLabel,
-          seedTrackId: entry.reasonSeedId,
+          ...(reasonKind === "taste_artist" ? {} : { seedTrackId: entry.reasonSeedId }),
         };
         gotFromProvider = true;
       }
