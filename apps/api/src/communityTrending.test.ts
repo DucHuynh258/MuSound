@@ -305,14 +305,18 @@ describe.skipIf(!db)("communityTrending", () => {
     expect(resA.status).toBe(200);
     const parsedA = homeFeedResponseSchema.parse(resA.body);
     expect(parsedA.onboardingStatus).toBe("pending");
-    expect(parsedA.primaryShelf.tracks).toEqual([]);
+    expect(parsedA.stage).toBe("warming");
+    expect(parsedA.activityScore).toBe(2);
     expect(parsedA.genreShelves).toEqual([]);
     expect(parsedA.regionalShelf).toBeNull();
     expect(parsedA.moods).toEqual([]);
     expect(parsedA.communityShelf).not.toBeNull();
     expect(parsedA.communityShelf!.title).toBe("Đang thịnh hành trên MuSound");
     expect(parsedA.communityShelf!.tracks.map((t) => t.id)).toContain(ytTrack.id);
-    expect(JSON.stringify(resA.body)).not.toContain(uploadTrack.id);
+    const communityJsonA = JSON.stringify(parsedA.communityShelf);
+    expect(communityJsonA).not.toContain(uploadTrack.id);
+    expect(communityJsonA).not.toContain(userB.user.id);
+    expect(communityJsonA).not.toContain(userB.user.email);
     expect(JSON.stringify(resA.body)).not.toContain(userB.user.id);
     expect(JSON.stringify(resA.body)).not.toContain(userB.user.email);
     expect(JSON.stringify(resA.body)).not.toContain("uploadedBy");
@@ -333,6 +337,7 @@ describe.skipIf(!db)("communityTrending", () => {
     expect(resB.status).toBe(200);
     const parsedB = homeFeedResponseSchema.parse(resB.body);
     expect(parsedB.communityShelf?.tracks.map((t) => t.id)).toContain(ytTrack.id);
+    expect(JSON.stringify(resB.body)).not.toContain(uploadTrack.id);
   });
 
   it("caches raw community ranking until clearCommunityTrendingCache is called", async () => {
