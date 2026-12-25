@@ -8,6 +8,7 @@ import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import {
+  type ArtistCandidate,
   type ExploreMoodResponse,
   type ExploreOverviewResponse,
   type ExploreRegion,
@@ -29,6 +30,7 @@ import {
   type SearchCatalogOptions,
   type SearchCatalogResult,
   YouTubeMusicInnerTubeClient,
+  getFallbackSuggestedArtists,
 } from "./ytMusicMetadata.js";
 
 const DIRECT_STREAM_CACHE_MAX_ITEMS = 200;
@@ -151,6 +153,11 @@ export interface MusicProvider {
     seedSourceIds: readonly string[],
     artistNames: readonly string[]
   ): Promise<SearchCollectionCandidate[]>;
+  searchArtists?(query: string, region?: ExploreRegion): Promise<ArtistCandidate[]>;
+  getSuggestedArtists?(
+    region: ExploreRegion,
+    genreParams?: readonly string[]
+  ): Promise<ArtistCandidate[]>;
   getLyrics?(sourceId: string): Promise<string | null>;
   getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo>;
   probeStream?(sourceId: string): Promise<StreamProbeInfo>;
@@ -1402,6 +1409,30 @@ export class HybridMusicProvider implements MusicProvider {
       return this.metadataProvider.getAlbumsForArtists(seedSourceIds, artistNames).catch(() => []);
     }
     return [];
+  }
+
+  async searchArtists(query: string, region: ExploreRegion = "VN"): Promise<ArtistCandidate[]> {
+    if (this.metadataProvider.searchArtists) {
+      return this.metadataProvider.searchArtists(query, region).catch(() => []);
+    }
+    return [];
+  }
+
+  async getSuggestedArtists(
+    region: ExploreRegion = "VN",
+    genreParams: readonly string[] = []
+  ): Promise<ArtistCandidate[]> {
+    if (this.metadataProvider.getSuggestedArtists) {
+      try {
+        const artists = await this.metadataProvider.getSuggestedArtists(region, genreParams);
+        if (artists.length > 0) {
+          return artists;
+        }
+      } catch {
+        // Fall back to curated regional artists below
+      }
+    }
+    return getFallbackSuggestedArtists(region);
   }
 
   async resolveUrl(url: string): Promise<SearchCandidate> {

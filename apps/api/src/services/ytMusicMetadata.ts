@@ -1,4 +1,5 @@
 import {
+  type ArtistCandidate,
   type ExploreMoodResponse,
   type ExploreOverviewResponse,
   type ExploreRegion,
@@ -30,6 +31,14 @@ const EXPLORE_MOODS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MOOD_CATEGORY_CACHE_TTL_MS = 60 * 60 * 1000;
 const COLLECTION_DETAIL_CACHE_TTL_MS = 30 * 60 * 1000;
 const HOME_ALBUMS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const ARTIST_SEARCH_CACHE_MAX_ITEMS = 200;
+const ARTIST_SEARCH_CACHE_TTL_MS = 30 * 60 * 1000;
+const SUGGESTED_ARTISTS_CACHE_MAX_ITEMS = 50;
+const SUGGESTED_ARTISTS_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const SUGGESTED_ARTIST_ENRICH_CONCURRENCY = 4;
+const MAX_SUGGESTED_ARTIST_GENRES = 2;
+const MAX_SUGGESTED_ARTISTS = 16;
+const MAX_ARTIST_SEARCH_RESULTS = 12;
 
 const RELATED_FETCH_COUNT = 30;
 const DEFAULT_RELATED_LIMIT = 10;
@@ -228,6 +237,65 @@ export interface ArtistProfile {
   albums: SearchCollectionCandidate[];
 }
 
+export const FALLBACK_SUGGESTED_ARTISTS: Record<ExploreRegion, readonly ArtistCandidate[]> = {
+  VN: [
+    { id: "fallback:vn:son-tung-mtp", name: "Sơn Tùng M-TP", subtitle: "V-Pop", thumbnailUrl: null },
+    { id: "fallback:vn:den", name: "Đen", subtitle: "Rap Việt", thumbnailUrl: null },
+    { id: "fallback:vn:vu", name: "Vũ.", subtitle: "Indie Pop", thumbnailUrl: null },
+    { id: "fallback:vn:hieuthuhai", name: "HIEUTHUHAI", subtitle: "Hip-Hop", thumbnailUrl: null },
+    { id: "fallback:vn:hoang-thuy-linh", name: "Hoàng Thùy Linh", subtitle: "V-Pop", thumbnailUrl: null },
+    { id: "fallback:vn:tlinh", name: "tlinh", subtitle: "R&B / Hip-Hop", thumbnailUrl: null },
+    { id: "fallback:vn:soobin", name: "SOOBIN", subtitle: "R&B / V-Pop", thumbnailUrl: null },
+    { id: "fallback:vn:bich-phuong", name: "Bích Phương", subtitle: "V-Pop", thumbnailUrl: null },
+  ],
+  US: [
+    { id: "fallback:us:taylor-swift", name: "Taylor Swift", subtitle: "Pop", thumbnailUrl: null },
+    { id: "fallback:us:the-weeknd", name: "The Weeknd", subtitle: "R&B / Pop", thumbnailUrl: null },
+    { id: "fallback:us:billie-eilish", name: "Billie Eilish", subtitle: "Alt-Pop", thumbnailUrl: null },
+    { id: "fallback:us:kendrick-lamar", name: "Kendrick Lamar", subtitle: "Hip-Hop", thumbnailUrl: null },
+    { id: "fallback:us:sza", name: "SZA", subtitle: "R&B", thumbnailUrl: null },
+    { id: "fallback:us:bruno-mars", name: "Bruno Mars", subtitle: "Pop / Funk", thumbnailUrl: null },
+    { id: "fallback:us:sabrina-carpenter", name: "Sabrina Carpenter", subtitle: "Pop", thumbnailUrl: null },
+    { id: "fallback:us:olivia-rodrigo", name: "Olivia Rodrigo", subtitle: "Pop Rock", thumbnailUrl: null },
+  ],
+  KR: [
+    { id: "fallback:kr:bts", name: "BTS", subtitle: "K-Pop", thumbnailUrl: null },
+    { id: "fallback:kr:blackpink", name: "BLACKPINK", subtitle: "K-Pop", thumbnailUrl: null },
+    { id: "fallback:kr:newjeans", name: "NewJeans", subtitle: "K-Pop", thumbnailUrl: null },
+    { id: "fallback:kr:iu", name: "IU", subtitle: "K-Pop / Ballad", thumbnailUrl: null },
+    { id: "fallback:kr:aespa", name: "aespa", subtitle: "K-Pop", thumbnailUrl: null },
+    { id: "fallback:kr:seventeen", name: "SEVENTEEN", subtitle: "K-Pop", thumbnailUrl: null },
+    { id: "fallback:kr:stray-kids", name: "Stray Kids", subtitle: "K-Pop", thumbnailUrl: null },
+    { id: "fallback:kr:taeyeon", name: "TAEYEON", subtitle: "K-Pop / R&B", thumbnailUrl: null },
+  ],
+  JP: [
+    { id: "fallback:jp:yoasobi", name: "YOASOBI", subtitle: "J-Pop", thumbnailUrl: null },
+    { id: "fallback:jp:kenshi-yonezu", name: "Kenshi Yonezu", subtitle: "J-Pop", thumbnailUrl: null },
+    { id: "fallback:jp:aimer", name: "Aimer", subtitle: "J-Pop / Rock", thumbnailUrl: null },
+    { id: "fallback:jp:fujii-kaze", name: "Fujii Kaze", subtitle: "J-Pop / R&B", thumbnailUrl: null },
+    { id: "fallback:jp:ado", name: "Ado", subtitle: "J-Pop", thumbnailUrl: null },
+    { id: "fallback:jp:vaundy", name: "Vaundy", subtitle: "J-Rock / Pop", thumbnailUrl: null },
+    { id: "fallback:jp:mrs-green-apple", name: "Mrs. GREEN APPLE", subtitle: "J-Rock", thumbnailUrl: null },
+    { id: "fallback:jp:official-hige-dandism", name: "Official HIGE DANdism", subtitle: "J-Pop", thumbnailUrl: null },
+  ],
+  GB: [
+    { id: "fallback:gb:coldplay", name: "Coldplay", subtitle: "Pop Rock", thumbnailUrl: null },
+    { id: "fallback:gb:ed-sheeran", name: "Ed Sheeran", subtitle: "Pop", thumbnailUrl: null },
+    { id: "fallback:gb:dua-lipa", name: "Dua Lipa", subtitle: "Dance-Pop", thumbnailUrl: null },
+    { id: "fallback:gb:adele", name: "Adele", subtitle: "Soul / Pop", thumbnailUrl: null },
+    { id: "fallback:gb:harry-styles", name: "Harry Styles", subtitle: "Pop Rock", thumbnailUrl: null },
+    { id: "fallback:gb:arctic-monkeys", name: "Arctic Monkeys", subtitle: "Indie Rock", thumbnailUrl: null },
+    { id: "fallback:gb:central-cee", name: "Central Cee", subtitle: "UK Rap", thumbnailUrl: null },
+    { id: "fallback:gb:sam-smith", name: "Sam Smith", subtitle: "Pop / Soul", thumbnailUrl: null },
+  ],
+};
+
+export function getFallbackSuggestedArtists(region: ExploreRegion = "VN"): ArtistCandidate[] {
+  return (FALLBACK_SUGGESTED_ARTISTS[region] ?? FALLBACK_SUGGESTED_ARTISTS.VN).map((item) => ({
+    ...item,
+  }));
+}
+
 export interface MetadataProvider {
   search(query: string): Promise<SearchCandidate[]>;
   resolvePlaylist(url: string, maxItems?: number): Promise<ResolvedPlaylist>;
@@ -247,6 +315,11 @@ export interface MetadataProvider {
     seedSourceIds: readonly string[],
     artistNames: readonly string[]
   ): Promise<SearchCollectionCandidate[]>;
+  searchArtists?(query: string, region?: ExploreRegion): Promise<ArtistCandidate[]>;
+  getSuggestedArtists?(
+    region: ExploreRegion,
+    genreParams?: readonly string[]
+  ): Promise<ArtistCandidate[]>;
 }
 
 interface RawThumbnail {
@@ -328,6 +401,7 @@ interface RawMusicSearchResult {
   videos?: RawMusicShelf;
   albums?: RawMusicShelf;
   playlists?: RawMusicShelf;
+  artists?: RawMusicShelf;
   contents?: Array<RawMusicShelf | { contents?: RawMusicItem[] }>;
 }
 
@@ -399,7 +473,7 @@ export interface InnertubeLike {
   music: {
     search(
       query: string,
-      filters?: { type?: "song" | "video" | "album" | "playlist" }
+      filters?: { type?: "song" | "video" | "album" | "playlist" | "artist" }
     ): Promise<RawMusicSearchResult>;
     getUpNext(videoId: string, automix?: boolean): Promise<RawPlaylistPanel>;
     getPlaylist(playlistId: string): Promise<RawMusicPlaylist>;
@@ -803,6 +877,128 @@ function normalizeArtistKeyLoose(raw: string): string {
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+function normalizeArtistKeyUnicode(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[đĐ]/g, "d")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+const IGNORED_ARTIST_NAMES = new Set([
+  "youtube music",
+  "various artists",
+  "nhieu nghe si",
+  "nhiều nghệ sĩ",
+  "v a",
+  "va",
+  "unknown artist",
+  "unknown",
+  "album",
+  "single",
+  "ep",
+  "playlist",
+  "song",
+  "video",
+  "bai hat",
+  "bài hát",
+  "dia don",
+  "đĩa đơn",
+  "chart",
+]);
+
+function normalizeArtistCandidateItem(raw: RawMusicItem | null | undefined): ArtistCandidate | null {
+  if (!raw || typeof raw !== "object") {
+    return null;
+  }
+  const item = raw.primary && typeof raw.primary === "object" ? raw.primary : raw;
+  const id =
+    (typeof item.id === "string" && item.id.trim()) ||
+    (typeof item.browse_id === "string" && item.browse_id.trim()) ||
+    (typeof item.endpoint?.payload?.browseId === "string" &&
+      item.endpoint.payload.browseId.trim()) ||
+    "";
+  const name =
+    toCleanText(item.name) ||
+    toCleanText(item.title) ||
+    (Array.isArray(item.flex_columns) ? toCleanText(item.flex_columns[0]?.title) : "");
+  if (!id || !name) {
+    return null;
+  }
+  const subtitle =
+    toCleanText(item.subtitle) ||
+    (Array.isArray(item.flex_columns) ? toCleanText(item.flex_columns[1]?.title) : "") ||
+    null;
+  const thumbnailUrl = pickBestThumbnail(item.thumbnails ?? item.thumbnail);
+  return {
+    id,
+    name,
+    subtitle,
+    thumbnailUrl,
+  };
+}
+
+function splitArtistCandidateNames(raw: string): string[] {
+  const cleaned = raw.trim();
+  if (!cleaned) {
+    return [];
+  }
+  const parts = cleaned
+    .replace(/[\(\[]\s*(?:feat\.?|ft\.?|featuring)\b[^\)\]]*[\)\]]/gi, " ")
+    .split(/\s*(?:,|\/|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|•|·)\s*/i);
+  const out: string[] = [];
+  for (const part of parts) {
+    const trimmed = part.trim();
+    if (!trimmed || trimmed.length > 60) {
+      continue;
+    }
+    if (/^\d{4}$/.test(trimmed) || /^\d[\d.,\s]*(?:views?|plays?|lượt|k|m|b|tr|n)?$/i.test(trimmed)) {
+      continue;
+    }
+    const key = normalizeArtistKeyUnicode(trimmed);
+    if (!key || IGNORED_ARTIST_NAMES.has(key)) {
+      continue;
+    }
+    if (/(?:luot nghe|luot xem|nguoi dang ky|subscribers?|plays?|views?|bai hat|tracks?|songs?)$/i.test(key)) {
+      continue;
+    }
+    out.push(trimmed);
+  }
+  return out;
+}
+
+function collectArtistNamesFromShelves(
+  shelves: readonly ExploreShelf[],
+  weight: number,
+  counts: Map<string, { name: string; score: number }>
+): void {
+  for (const shelf of shelves) {
+    for (const item of shelf.items) {
+      const sourceText =
+        item.kind === "track" ? item.track.artist : item.collection.subtitle;
+      if (!sourceText) {
+        continue;
+      }
+      const names = splitArtistCandidateNames(sourceText);
+      for (const name of names) {
+        const key = normalizeArtistKeyUnicode(name);
+        if (!key) {
+          continue;
+        }
+        const existing = counts.get(key);
+        if (existing) {
+          existing.score += weight;
+        } else {
+          counts.set(key, { name, score: weight });
+        }
+      }
+    }
+  }
 }
 
 function colorFromRaw(raw: unknown): string | null {
@@ -1490,6 +1686,8 @@ export class YouTubeMusicInnerTubeClient implements MetadataProvider {
   private readonly moodCategoryCache: LRUCache<string, ExploreMoodResponse>;
   private readonly collectionDetailCache: LRUCache<string, ExternalCollectionDetail>;
   private readonly homeAlbumsCache: LRUCache<string, SearchCollectionCandidate[]>;
+  private readonly artistSearchCache: LRUCache<string, ArtistCandidate[]>;
+  private readonly suggestedArtistsCache: LRUCache<string, ArtistCandidate[]>;
   private readonly regionalClients = new Map<ExploreRegion, Promise<InnertubeLike>>();
   private clientPromise: Promise<InnertubeLike> | null = null;
 
@@ -1540,6 +1738,14 @@ export class YouTubeMusicInnerTubeClient implements MetadataProvider {
     this.homeAlbumsCache = new LRUCache<string, SearchCollectionCandidate[]>({
       max: 150,
       ttl: HOME_ALBUMS_CACHE_TTL_MS,
+    });
+    this.artistSearchCache = new LRUCache<string, ArtistCandidate[]>({
+      max: ARTIST_SEARCH_CACHE_MAX_ITEMS,
+      ttl: ARTIST_SEARCH_CACHE_TTL_MS,
+    });
+    this.suggestedArtistsCache = new LRUCache<string, ArtistCandidate[]>({
+      max: SUGGESTED_ARTISTS_CACHE_MAX_ITEMS,
+      ttl: SUGGESTED_ARTISTS_CACHE_TTL_MS,
     });
   }
 
@@ -2597,6 +2803,169 @@ export class YouTubeMusicInnerTubeClient implements MetadataProvider {
       this.homeAlbumsCache.set(cacheKey, albums);
     }
     return albums;
+  }
+
+  async searchArtists(
+    query: string,
+    region: ExploreRegion = "VN"
+  ): Promise<ArtistCandidate[]> {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      return [];
+    }
+    const cacheKey = `${region}:${normalizeArtistKeyUnicode(trimmed) || trimmed.toLowerCase()}`;
+    const cached = this.artistSearchCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const yt = await this.getClientForRegion(region);
+    const result = await yt.music.search(trimmed, { type: "artist" });
+    const rawItems: RawMusicItem[] = [];
+    if (Array.isArray(result.artists?.contents) && result.artists.contents.length > 0) {
+      rawItems.push(...result.artists.contents);
+    } else if (Array.isArray(result.contents)) {
+      for (const section of result.contents) {
+        if (section && Array.isArray(section.contents)) {
+          for (const item of section.contents) {
+            const pageType = (item.endpoint?.metadata?.page_type ?? "").toUpperCase();
+            const browseId =
+              (typeof item.id === "string" && item.id.trim()) ||
+              (typeof item.browse_id === "string" && item.browse_id.trim()) ||
+              (typeof item.endpoint?.payload?.browseId === "string" &&
+                item.endpoint.payload.browseId.trim()) ||
+              "";
+            if (
+              item.item_type === "artist" ||
+              pageType.includes("ARTIST") ||
+              browseId.startsWith("UC")
+            ) {
+              rawItems.push(item);
+            }
+          }
+        }
+      }
+    }
+
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
+    const artists: ArtistCandidate[] = [];
+    for (const raw of rawItems) {
+      const candidate = normalizeArtistCandidateItem(raw);
+      if (!candidate) {
+        continue;
+      }
+      const idKey = candidate.id.toLowerCase();
+      const nameKey = normalizeArtistKeyUnicode(candidate.name);
+      if (seenIds.has(idKey) || (nameKey && seenNames.has(nameKey))) {
+        continue;
+      }
+      seenIds.add(idKey);
+      if (nameKey) {
+        seenNames.add(nameKey);
+      }
+      artists.push(candidate);
+      if (artists.length >= MAX_ARTIST_SEARCH_RESULTS) {
+        break;
+      }
+    }
+
+    if (artists.length > 0) {
+      this.artistSearchCache.set(cacheKey, artists);
+    }
+    return artists;
+  }
+
+  async getSuggestedArtists(
+    region: ExploreRegion = "VN",
+    genreParams: readonly string[] = []
+  ): Promise<ArtistCandidate[]> {
+    const cleanParams = Array.from(
+      new Set(genreParams.map((p) => p.trim()).filter(Boolean))
+    ).slice(0, MAX_SUGGESTED_ARTIST_GENRES);
+    const cacheKey = `${region}:${[...cleanParams].sort().join(",")}`;
+    const cached = this.suggestedArtistsCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
+
+    const counts = new Map<string, { name: string; score: number }>();
+
+    const [overviewOutcome, ...moodOutcomes] = await Promise.allSettled([
+      this.getExploreOverview(region),
+      ...cleanParams.map((params) => this.getMoodCategory(params, region)),
+    ]);
+
+    if (overviewOutcome.status === "fulfilled") {
+      collectArtistNamesFromShelves(overviewOutcome.value.shelves, 1, counts);
+    }
+    for (const outcome of moodOutcomes) {
+      if (outcome.status === "fulfilled") {
+        collectArtistNamesFromShelves(outcome.value.shelves, 2, counts);
+      }
+    }
+
+    const candidateNames = Array.from(counts.values())
+      .sort((a, b) => b.score - a.score)
+      .slice(0, MAX_SUGGESTED_ARTISTS)
+      .map((entry) => entry.name);
+
+    if (candidateNames.length === 0) {
+      return getFallbackSuggestedArtists(region);
+    }
+
+    const results: Array<ArtistCandidate | null> = new Array(candidateNames.length).fill(null);
+    let cursor = 0;
+    const workerCount = Math.min(SUGGESTED_ARTIST_ENRICH_CONCURRENCY, candidateNames.length);
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (cursor < candidateNames.length) {
+        const idx = cursor++;
+        const name = candidateNames[idx]!;
+        const targetKey = normalizeArtistKeyUnicode(name);
+        try {
+          const matches = await this.searchArtists(name, region);
+          if (matches.length === 0) {
+            continue;
+          }
+          const exact = matches.find(
+            (m) => normalizeArtistKeyUnicode(m.name) === targetKey
+          );
+          results[idx] = exact ?? matches[0] ?? null;
+        } catch {
+          // Skip failed artist enrichment entry
+        }
+      }
+    });
+    await Promise.all(workers);
+
+    const seenIds = new Set<string>();
+    const seenNames = new Set<string>();
+    const enriched: ArtistCandidate[] = [];
+    for (const item of results) {
+      if (!item) {
+        continue;
+      }
+      const idKey = item.id.toLowerCase();
+      const nameKey = normalizeArtistKeyUnicode(item.name);
+      if (seenIds.has(idKey) || (nameKey && seenNames.has(nameKey))) {
+        continue;
+      }
+      seenIds.add(idKey);
+      if (nameKey) {
+        seenNames.add(nameKey);
+      }
+      enriched.push(item);
+      if (enriched.length >= MAX_SUGGESTED_ARTISTS) {
+        break;
+      }
+    }
+
+    if (enriched.length === 0) {
+      return getFallbackSuggestedArtists(region);
+    }
+
+    this.suggestedArtistsCache.set(cacheKey, enriched);
+    return enriched;
   }
 
   async resolvePlaylist(

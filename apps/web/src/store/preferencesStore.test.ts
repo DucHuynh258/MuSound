@@ -1,5 +1,13 @@
-import type { UpdateUserPreferencesInput, UserPreferences } from "@musound/shared";
+import type {
+  CompleteOnboardingInput,
+  UpdateUserPreferencesInput,
+  UserPreferences,
+} from "@musound/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  getCachedHomeRecommendations,
+  loadHomeRecommendations,
+} from "../lib/homeRecommendations";
 import { setPreferencesClient, usePreferencesStore } from "./preferencesStore";
 
 function deferred<T>() {
@@ -17,6 +25,10 @@ function makePrefs(partial: Partial<UserPreferences> = {}): UserPreferences {
     discoveryMode: partial.discoveryMode ?? "balanced",
     exploreRegion: partial.exploreRegion ?? "VN",
     recentSearches: partial.recentSearches ?? [],
+    onboardingStatus: partial.onboardingStatus ?? "pending",
+    onboardingCompletedAt: partial.onboardingCompletedAt ?? null,
+    tasteArtists: partial.tasteArtists ?? [],
+    tasteGenres: partial.tasteGenres ?? [],
     updatedAt: partial.updatedAt ?? new Date().toISOString(),
   };
 }
@@ -107,5 +119,75 @@ describe("preferencesStore", () => {
 
     usePreferencesStore.getState().clearRecentSearches();
     expect(usePreferencesStore.getState().recentSearches).toEqual([]);
+  });
+
+  it("loads taste profile fields, saves onboarding taste, skips onboarding, invalidates home cache, and resets on logout", async () => {
+    const completedAt = "2026-12-25T10:00:00.000Z";
+    const completeOnboarding = vi
+      .fn<(input: CompleteOnboardingInput) => Promise<UserPreferences>>()
+      .mockResolvedValue(
+        makePrefs({
+          exploreRegion: "KR",
+          onboardingStatus: "completed",
+          onboardingCompletedAt: completedAt,
+          tasteArtists: [{ id: "UC1", name: "IU", thumbnailUrl: "https://img/iu.jpg" }],
+          tasteGenres: [{ id: "g1", title: "K-Pop", params: "p-kpop" }],
+        })
+      );
+    const skipOnboarding = vi
+      .fn<() => Promise<UserPreferences>>()
+      .mockResolvedValue(makePrefs({ onboardingStatus: "skipped" }));
+
+    setPreferencesClient({
+      fetchUserPreferences: vi.fn().mockResolvedValue(
+        makePrefs({
+          onboardingStatus: "pending",
+          tasteArtists: [],
+          tasteGenres: [],
+        })
+      ),
+      updateUserPreferences: vi.fn(),
+      completeOnboarding,
+      skipOnboarding,
+    });
+
+    await loadHomeRecommendations("seed-1", async () => ({
+      seedTrackId: "00000000-0000-4000-8000-000000000001",
+      source: "youtube_radio",
+      tracks: [],
+    }));
+    expect(getCachedHomeRecommendations("seed-1")).toBeDefined();
+
+    await usePreferencesStore.getState().saveOnboardingTaste({
+      exploreRegion: "KR",
+      tasteArtists: [{ id: "UC1", name: "IU", thumbnailUrl: "https://img/iu.jpg" }],
+      tasteGenres: [{ id: "g1", title: "K-Pop", params: "p-kpop" }],
+    });
+
+    expect(usePreferencesStore.getState().exploreRegion).toBe("KR");
+    expect(usePreferencesStore.getState().onboardingStatus).toBe("completed");
+    expect(usePreferencesStore.getState().onboardingCompletedAt).toBe(completedAt);
+    expect(usePreferencesStore.getState().tasteArtists).toEqual([
+      { id: "UC1", name: "IU", thumbnailUrl: "https://img/iu.jpg" },
+    ]);
+    expect(usePreferencesStore.getState().tasteGenres).toEqual([
+      { id: "g1", title: "K-Pop", params: "p-kpop" },
+    ]);
+    expect(getCachedHomeRecommendations("seed-1")).toBeUndefined();
+
+    await loadHomeRecommendations("seed-2", async () => ({
+      seedTrackId: "00000000-0000-4000-8000-000000000002",
+      source: "youtube_radio",
+      tracks: [],
+    }));
+    await usePreferencesStore.getState().skipOnboardingFlow();
+    expect(usePreferencesStore.getState().onboardingStatus).toBe("skipped");
+    expect(getCachedHomeRecommendations("seed-2")).toBeUndefined();
+
+    usePreferencesStore.getState().reset();
+    expect(usePreferencesStore.getState().onboardingStatus).toBe("pending");
+    expect(usePreferencesStore.getState().onboardingCompletedAt).toBeNull();
+    expect(usePreferencesStore.getState().tasteArtists).toEqual([]);
+    expect(usePreferencesStore.getState().tasteGenres).toEqual([]);
   });
 });

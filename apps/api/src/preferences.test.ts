@@ -7,7 +7,11 @@ import { createApp } from "./app.js";
 import { db } from "./db/index.js";
 import { users } from "./db/schema.js";
 import type { MusicProvider } from "./services/music.js";
-import { normalizeRecentSearches } from "./services/preferences.js";
+import {
+  normalizeRecentSearches,
+  normalizeTasteArtists,
+  normalizeTasteGenres,
+} from "./services/preferences.js";
 import type { StorageProvider, StorageStreamResult } from "./services/storage.js";
 
 class StubStorage implements StorageProvider {
@@ -95,6 +99,50 @@ describe("normalizeRecentSearches", () => {
   });
 });
 
+describe("normalizeTasteArtists and normalizeTasteGenres", () => {
+  it("trims, dedupes by id or normalized name, and caps tasteArtists at 10", () => {
+    const input = [
+      { id: "  UC1  ", name: "  Sơn Tùng M-TP  ", thumbnailUrl: " https://img/1.jpg " },
+      { id: "uc1", name: "Duplicate ID", thumbnailUrl: null },
+      { id: "UC2", name: "son tung m tp", thumbnailUrl: null },
+      { id: "  ", name: "Blank ID" },
+      { id: "UC3", name: "   " },
+      ...Array.from({ length: 12 }, (_, idx) => ({
+        id: `UC${idx + 10}`,
+        name: `Artist ${idx + 10}`,
+        thumbnailUrl: null,
+      })),
+    ];
+    const result = normalizeTasteArtists(input);
+    expect(result).toHaveLength(10);
+    expect(result[0]).toEqual({
+      id: "UC1",
+      name: "Sơn Tùng M-TP",
+      thumbnailUrl: "https://img/1.jpg",
+    });
+    expect(result.some((a) => a.id === "UC2")).toBe(false);
+    expect(result.some((a) => a.id === "UC19")).toBe(false);
+  });
+
+  it("trims, dedupes by params or id, and caps tasteGenres at 5", () => {
+    const input = [
+      { id: " g1 ", title: " V-Pop ", params: " p1 " },
+      { id: "g1", title: "Dup ID", params: "p2" },
+      { id: "g3", title: "Dup Params", params: "p1" },
+      { id: "", title: "Blank ID", params: "p4" },
+      { id: "g5", title: "Rock", params: "p5" },
+      { id: "g6", title: "Indie", params: "p6" },
+      { id: "g7", title: "Jazz", params: "p7" },
+      { id: "g8", title: "Ballad", params: "p8" },
+      { id: "g9", title: "Overflow", params: "p9" },
+    ];
+    const result = normalizeTasteGenres(input);
+    expect(result).toHaveLength(5);
+    expect(result[0]).toEqual({ id: "g1", title: "V-Pop", params: "p1" });
+    expect(result.map((g) => g.id)).toEqual(["g1", "g5", "g6", "g7", "g8"]);
+  });
+});
+
 describe.skipIf(!db)("preferences routes", () => {
   const createdUserIds: string[] = [];
 
@@ -138,6 +186,10 @@ describe.skipIf(!db)("preferences routes", () => {
     expect(parsed.preferences.discoveryMode).toBe("balanced");
     expect(parsed.preferences.exploreRegion).toBe("VN");
     expect(parsed.preferences.recentSearches).toEqual([]);
+    expect(parsed.preferences.onboardingStatus).toBe("pending");
+    expect(parsed.preferences.onboardingCompletedAt).toBeNull();
+    expect(parsed.preferences.tasteArtists).toEqual([]);
+    expect(parsed.preferences.tasteGenres).toEqual([]);
   });
 
   it("rejects invalid payloads", async () => {
@@ -205,5 +257,37 @@ describe.skipIf(!db)("preferences routes", () => {
     expect(getRes.body.preferences.discoveryMode).toBe("discover");
     expect(getRes.body.preferences.exploreRegion).toBe("KR");
     expect(getRes.body.preferences.recentSearches).toHaveLength(10);
+  });
+
+  it("supports updating taste profile fields and preserves onboardingCompletedAt across later patches", async () => {
+    const { agent } = await registerAndAgent();
+
+    const tasteRes = await agent.patch("/api/preferences").send({
+      onboardingStatus: "completed",
+      tasteArtists: [
+        { id: "UC100", name: "Đen", thumbnailUrl: null },
+        { id: "UC101", name: "đên", thumbnailUrl: null },
+      ],
+      tasteGenres: [{ id: "g-hiphop", title: "Rap Việt", params: "rap-vn" }],
+    });
+    expect(tasteRes.status).toBe(200);
+    const parsed = userPreferencesResponseSchema.parse(tasteRes.body);
+    expect(parsed.preferences.onboardingStatus).toBe("completed");
+    expect(parsed.preferences.onboardingCompletedAt).toBeTruthy();
+    expect(parsed.preferences.tasteArtists).toEqual([
+      { id: "UC100", name: "Đen", thumbnailUrl: null },
+    ]);
+    expect(parsed.preferences.tasteGenres).toEqual([
+      { id: "g-hiphop", title: "Rap Việt", params: "rap-vn" },
+    ]);
+
+    const completedAt = parsed.preferences.onboardingCompletedAt;
+    const regionRes = await agent.patch("/api/preferences").send({ exploreRegion: "US" });
+    expect(regionRes.status).toBe(200);
+    expect(regionRes.body.preferences.exploreRegion).toBe("US");
+    expect(regionRes.body.preferences.onboardingStatus).toBe("completed");
+    expect(regionRes.body.preferences.onboardingCompletedAt).toBe(completedAt);
+    expect(regionRes.body.preferences.tasteArtists).toHaveLength(1);
+    expect(regionRes.body.preferences.tasteGenres).toHaveLength(1);
   });
 });

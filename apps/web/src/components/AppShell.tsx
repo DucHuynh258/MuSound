@@ -14,6 +14,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
   WifiOff,
 } from "lucide-react";
 import Link from "next/link";
@@ -24,6 +25,7 @@ import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { desktopBridge } from "../lib/desktopBridge";
 import { clearHomeRecommendationsCache } from "../lib/homeRecommendations";
+import { formatExploreRegionLabel, shouldShowOnboardingWizard } from "../lib/onboarding";
 import { useAuthStore } from "../store/authStore";
 import { useExploreStore } from "../store/exploreStore";
 import { useLibraryStore } from "../store/libraryStore";
@@ -46,6 +48,7 @@ import { MobileBottomDock, type MobileDockTab } from "./MobileBottomDock";
 import { MobilePlayerSheet } from "./MobilePlayerSheet";
 import { NowPlayingBar } from "./NowPlayingBar";
 import { NowPlayingOverlay } from "./NowPlayingOverlay";
+import { OnboardingWizard } from "./OnboardingWizard";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { PlaylistDetailView } from "./PlaylistDetailView";
 import { QueueDrawer } from "./QueueDrawer";
@@ -98,11 +101,20 @@ export function AppShell() {
   const { user, status, hydrated, isOfflineMode, hydrate, retryOnline, logout } = useAuthStore();
   const { loadTracks, reset: resetTracks } = useTracksStore();
   const playlists = usePlaylistsStore((state) => state.playlists);
+  const playlistsLoaded = usePlaylistsStore((state) => state.loaded);
   const selectedPlaylistId = usePlaylistsStore((state) => state.selectedPlaylistId);
   const setSelectedPlaylistId = usePlaylistsStore((state) => state.setSelectedPlaylistId);
   const loadPlaylists = usePlaylistsStore((state) => state.loadPlaylists);
   const resetPlaylists = usePlaylistsStore((state) => state.reset);
-  const { loadLikes, loadHistory, reset: resetLibrary } = useLibraryStore();
+  const {
+    likedTracks,
+    historyTracks,
+    likesLoaded,
+    historyLoaded,
+    loadLikes,
+    loadHistory,
+    reset: resetLibrary,
+  } = useLibraryStore();
   const loadLocalLibrary = useLocalLibraryStore((state) => state.loadLibrary);
   const loadOfflineCache = useOfflineStore((state) => state.loadOfflineCache);
   const subscribeDownloadProgress = useOfflineStore((state) => state.subscribeDownloadProgress);
@@ -112,6 +124,11 @@ export function AppShell() {
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const loadPreferences = usePreferencesStore((state) => state.loadPreferences);
   const resetPreferences = usePreferencesStore((state) => state.reset);
+  const prefsHydrated = usePreferencesStore((state) => state.hydrated);
+  const exploreRegion = usePreferencesStore((state) => state.exploreRegion);
+  const onboardingStatus = usePreferencesStore((state) => state.onboardingStatus);
+  const tasteArtists = usePreferencesStore((state) => state.tasteArtists);
+  const tasteGenres = usePreferencesStore((state) => state.tasteGenres);
   const resetExplore = useExploreStore((state) => state.reset);
   const resetSearch = useSearchStore((state) => state.reset);
   const [isDesktop, setIsDesktop] = useState(false);
@@ -121,6 +138,7 @@ export function AppShell() {
   const [selectedCollection, setSelectedCollection] = useState<SelectedCollection | null>(null);
   const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
   const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
+  const [showEditTasteWizard, setShowEditTasteWizard] = useState(false);
   const sidebarCreatePresence = useAnimatedPresence(showSidebarCreatePlaylist, { durationMs: 260 });
   const [loggingOut, setLoggingOut] = useState(false);
   const offlineInitializedRef = useRef(false);
@@ -216,6 +234,7 @@ export function AppShell() {
       resetPreferences();
       clearHomeRecommendationsCache();
       setSelectedCollection(null);
+      setShowEditTasteWizard(false);
       await logout();
       router.replace("/login");
     } finally {
@@ -278,6 +297,22 @@ export function AppShell() {
   const displayName = user?.displayName ?? "Chế độ Offline";
   const initial = user ? user.displayName.trim().charAt(0).toUpperCase() || "U" : "O";
   const offlineActive = isOfflineMode && !user;
+  const shouldAutoShowOnboarding = shouldShowOnboardingWizard({
+    hydrated,
+    authStatus: status,
+    hasUser: Boolean(user),
+    offlineActive,
+    prefsHydrated,
+    likesLoaded,
+    historyLoaded,
+    playlistsLoaded,
+    onboardingStatus,
+    historyCount: historyTracks.length,
+    likesCount: likedTracks.length,
+    playlistsCount: playlists.length,
+  });
+  const onboardingOpen = showEditTasteWizard || shouldAutoShowOnboarding;
+  const onboardingMode: "initial" | "edit" = showEditTasteWizard ? "edit" : "initial";
 
   return (
     <div className="flex min-h-dvh flex-col overflow-x-clip min-[900px]:flex-row">
@@ -692,6 +727,82 @@ export function AppShell() {
                 </button>
               </div>
             </div>
+
+            <div className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Sparkles
+                      className="h-4 w-4 shrink-0 text-[var(--accent-text)]"
+                      aria-hidden="true"
+                    />
+                    <h2 className="text-[17px] font-semibold text-[var(--label)]">
+                      Gu âm nhạc của bạn
+                    </h2>
+                  </div>
+                  <p className="mt-1 text-[13px] text-[var(--label-2)]">
+                    {`Khu vực: ${formatExploreRegionLabel(exploreRegion)}`}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-3">
+                <div>
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-[var(--label-2)]">
+                    Thể loại &amp; tâm trạng
+                  </p>
+                  {tasteGenres.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {tasteGenres.map((genre) => (
+                        <span
+                          key={`${genre.id}-${genre.params}`}
+                          className="rounded-full bg-[var(--fill-subtle)] px-3 py-1 text-[13px] font-medium text-[var(--label)]"
+                        >
+                          {genre.title}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-[13px] text-[var(--label-2)]">
+                      Chưa chọn thể loại nào.
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-[var(--label-2)]">
+                    Nghệ sĩ yêu thích
+                  </p>
+                  {tasteArtists.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {tasteArtists.map((artist) => (
+                        <span
+                          key={artist.id}
+                          className="rounded-full bg-[var(--fill-subtle)] px-3 py-1 text-[13px] font-medium text-[var(--label)]"
+                        >
+                          {artist.name}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-[13px] text-[var(--label-2)]">
+                      Chưa chọn nghệ sĩ nào.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-5 border-t border-[var(--separator)] pt-4">
+                <button
+                  type="button"
+                  onClick={() => setShowEditTasteWizard(true)}
+                  className="apple-press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--fill-subtle)] px-4 text-[15px] font-semibold text-[var(--accent-text)] hover:opacity-85"
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  <span>Chỉnh sửa gu âm nhạc</span>
+                </button>
+              </div>
+            </div>
           </section>
         ) : activeTab === "explore" ? (
           <ExploreView
@@ -778,6 +889,11 @@ export function AppShell() {
       <QueueDrawer />
       <MobilePlayerSheet />
       <NowPlayingOverlay />
+      <OnboardingWizard
+        open={onboardingOpen}
+        mode={onboardingMode}
+        onClose={() => setShowEditTasteWizard(false)}
+      />
       <ToastViewport />
 
       <MobileBottomDock

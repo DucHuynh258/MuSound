@@ -8,6 +8,7 @@ import { createArtworkRouter } from "./routes/artwork.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createExploreRouter } from "./routes/explore.js";
 import { createLibraryRouter } from "./routes/library.js";
+import { createOnboardingRouter } from "./routes/onboarding.js";
 import { createPlaylistsRouter } from "./routes/playlists.js";
 import { createPreferencesRouter } from "./routes/preferences.js";
 import { createRecommendationsRouter } from "./routes/recommendations.js";
@@ -101,6 +102,7 @@ export function createApp(deps: AppDependencies = {}) {
   app.use("/api/artwork", createArtworkRouter(artworkService));
   app.use("/api/auth", createAuthRouter());
   app.use("/api/explore", createExploreRouter(musicProvider));
+  app.use("/api/onboarding", createOnboardingRouter(musicProvider));
   app.use("/api/search", createSearchRouter(musicProvider));
   app.use(
     "/api/tracks",

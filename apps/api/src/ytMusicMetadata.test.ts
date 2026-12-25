@@ -788,4 +788,230 @@ describe("YouTubeMusicInnerTubeClient Explore charts & VN mood localization", ()
     expect(pool.metaBySourceId?.["up-1"]).toEqual({ playCount: 5_200_000, releaseYear: 2025 });
     expect(pool.metaBySourceId?.["rel-1"]).toEqual({ playCount: 12_000_000, releaseYear: 2024 });
   });
+
+  it("searchArtists normalizes, deduplicates, and caches artist search results", async () => {
+    const search = vi.fn(async () => ({
+      artists: {
+        contents: [
+          {
+            id: "UCartist1",
+            item_type: "artist",
+            name: "Sơn Tùng M-TP",
+            subtitle: "3,4 Tr người đăng ký",
+            thumbnails: [{ url: "https://img/st-small.jpg", width: 120, height: 120 }, { url: "https://img/st-lg.jpg", width: 544, height: 544 }],
+          },
+          {
+            id: "UCartist1",
+            item_type: "artist",
+            name: "Sơn Tùng M-TP",
+            thumbnails: [],
+          },
+          {
+            id: "UCartist2",
+            item_type: "artist",
+            title: "Vũ.",
+            subtitle: "1,1 Tr người đăng ký",
+            thumbnails: [{ url: "https://img/vu.jpg", width: 320, height: 320 }],
+          },
+        ],
+      },
+    }));
+
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search, getUpNext: vi.fn(), getPlaylist: vi.fn() },
+        getPlaylist: vi.fn(),
+      }),
+    });
+
+    const first = await client.searchArtists("Sơn Tùng", "VN");
+    expect(first).toEqual([
+      {
+        id: "UCartist1",
+        name: "Sơn Tùng M-TP",
+        subtitle: "3,4 Tr người đăng ký",
+        thumbnailUrl: "https://img/st-lg.jpg",
+      },
+      {
+        id: "UCartist2",
+        name: "Vũ.",
+        subtitle: "1,1 Tr người đăng ký",
+        thumbnailUrl: "https://img/vu.jpg",
+      },
+    ]);
+
+    const second = await client.searchArtists("  son tung  ", "VN");
+    expect(second).toEqual(first);
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(search).toHaveBeenCalledWith("Sơn Tùng", { type: "artist" });
+  });
+
+  it("getSuggestedArtists aggregates overview + up to 2 genres, bounds enrichment concurrency to 4, and caches by sorted genre params", async () => {
+    let activeSearches = 0;
+    let maxConcurrentSearches = 0;
+
+    const search = vi.fn(async (query: string) => {
+      activeSearches += 1;
+      maxConcurrentSearches = Math.max(maxConcurrentSearches, activeSearches);
+      await new Promise((r) => setTimeout(r, 15));
+      activeSearches -= 1;
+      return {
+        artists: {
+          contents: [
+            {
+              id: `UC-${query.toLowerCase().replace(/\s+/g, "-")}`,
+              item_type: "artist",
+              name: query,
+              subtitle: "Artist",
+              thumbnails: [{ url: `https://img/${encodeURIComponent(query)}.jpg`, width: 400, height: 400 }],
+            },
+          ],
+        },
+      };
+    });
+
+    const getExplore = vi.fn(async () => ({
+      sections: [
+        {
+          title: "Trending",
+          contents: [
+            { id: "v1", title: "S1", artists: [{ name: "Artist One" }], duration: { seconds: 200 } },
+            { id: "v2", title: "S2", artists: [{ name: "Artist Two, Artist Three" }], duration: { seconds: 200 } },
+            { id: "v3", title: "S3", artists: [{ name: "Artist Four" }], duration: { seconds: 200 } },
+          ],
+        },
+      ],
+    }));
+
+    const execute = vi.fn(async (endpoint: string, args?: Record<string, unknown>) => {
+      if (endpoint === "/browse" && args?.browseId === "FEmusic_moods_and_genres_category") {
+        const p = String(args.params);
+        return {
+          data: {
+            header: { musicHeaderRenderer: { title: { runs: [{ text: `Cat ${p}` }] } } },
+            contents: {
+              singleColumnBrowseResultsRenderer: {
+                tabs: [
+                  {
+                    tabRenderer: {
+                      content: {
+                        sectionListRenderer: {
+                          contents: [
+                            {
+                              musicCarouselShelfRenderer: {
+                                header: {
+                                  musicCarouselShelfBasicHeaderRenderer: {
+                                    title: { runs: [{ text: "Hits" }] },
+                                  },
+                                },
+                                contents: [
+                                  {
+                                    musicTwoRowItemRenderer: {
+                                      title: { runs: [{ text: `Song ${p} A` }] },
+                                      subtitle: { runs: [{ text: `Artist ${p} A` }] },
+                                      navigationEndpoint: { watchEndpoint: { videoId: `vid-${p}-a` } },
+                                    },
+                                  },
+                                  {
+                                    musicTwoRowItemRenderer: {
+                                      title: { runs: [{ text: `Song ${p} B` }] },
+                                      subtitle: { runs: [{ text: `Artist ${p} B` }] },
+                                      navigationEndpoint: { watchEndpoint: { videoId: `vid-${p}-b` } },
+                                    },
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search, getUpNext: vi.fn(), getPlaylist: vi.fn(), getExplore },
+        actions: { execute },
+        getPlaylist: vi.fn(),
+      }),
+    });
+
+    const result1 = await client.getSuggestedArtists("US", ["p2", "p1", "p3"]);
+    expect(result1.length).toBeGreaterThanOrEqual(4);
+    expect(maxConcurrentSearches).toBeLessThanOrEqual(4);
+    // p3 should be ignored because max 2 genres
+    const moodCalls = execute.mock.calls.filter(
+      (call) => call[1]?.browseId === "FEmusic_moods_and_genres_category"
+    );
+    expect(moodCalls.map((c) => c[1]?.params)).toEqual(["p2", "p1"]);
+
+    const searchCountBefore = search.mock.calls.length;
+    const result2 = await client.getSuggestedArtists("US", ["p1", "p2"]);
+    expect(result2).toEqual(result1);
+    expect(search.mock.calls.length).toBe(searchCountBefore);
+  });
+
+  it("getSuggestedArtists falls back to static regional list when YouTube Music fails and does not cache the fallback", async () => {
+    const getExplore = vi.fn().mockRejectedValue(new Error("network down"));
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search: vi.fn().mockRejectedValue(new Error("down")), getUpNext: vi.fn(), getPlaylist: vi.fn(), getExplore },
+        getPlaylist: vi.fn(),
+      }),
+    });
+
+    const vnFallback = await client.getSuggestedArtists("VN", []);
+    expect(vnFallback.length).toBeGreaterThanOrEqual(5);
+    expect(vnFallback.every((a) => a.id.startsWith("fallback:"))).toBe(true);
+
+    const krFallback = await client.getSuggestedArtists("KR", []);
+    expect(krFallback.length).toBeGreaterThanOrEqual(5);
+    expect(krFallback[0]?.id).not.toBe(vnFallback[0]?.id);
+
+    // Retry should hit upstream again because fallback wasn't cached (VN, KR, then VN retry)
+    await client.getSuggestedArtists("VN", []);
+    expect(getExplore).toHaveBeenCalledTimes(3);
+  });
+
+  it("HybridMusicProvider forwards searchArtists and getSuggestedArtists to metadataProvider", async () => {
+    const searchArtists = vi.fn(async () => [
+      { id: "UC1", name: "Mono", subtitle: null, thumbnailUrl: null },
+    ]);
+    const getSuggestedArtists = vi.fn(async () => [
+      { id: "UC2", name: "tlinh", subtitle: null, thumbnailUrl: null },
+    ]);
+    const metadataProvider: MetadataProvider = {
+      search: vi.fn(async () => []),
+      resolvePlaylist: vi.fn(async () => ({
+        playlistId: "PL",
+        title: "PL",
+        description: null,
+        entries: [],
+        truncated: false,
+      })),
+      getRelated: vi.fn(async () => []),
+      searchArtists,
+      getSuggestedArtists,
+    };
+    const hybrid = new HybridMusicProvider({
+      metadataProvider,
+      fallbackProvider: createFakeFallbackProvider(),
+    });
+
+    const searched = await hybrid.searchArtists("Mono", "VN");
+    expect(searched).toEqual([{ id: "UC1", name: "Mono", subtitle: null, thumbnailUrl: null }]);
+    expect(searchArtists).toHaveBeenCalledWith("Mono", "VN");
+
+    const suggested = await hybrid.getSuggestedArtists("VN", ["g1"]);
+    expect(suggested).toEqual([{ id: "UC2", name: "tlinh", subtitle: null, thumbnailUrl: null }]);
+    expect(getSuggestedArtists).toHaveBeenCalledWith("VN", ["g1"]);
+  });
 });

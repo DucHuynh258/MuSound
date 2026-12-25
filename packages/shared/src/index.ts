@@ -146,11 +146,44 @@ export const exploreRegionSchema = z.enum(["VN", "US", "KR", "JP", "GB"]);
 export type ExploreRegion = z.infer<typeof exploreRegionSchema>;
 
 export const MAX_RECENT_SEARCHES = 10;
+export const MAX_TASTE_ARTISTS = 10;
+export const MAX_TASTE_GENRES = 5;
+export const WARMUP_ACTIVITY_THRESHOLD = 10;
+export const COMMUNITY_TRENDING_WINDOW_DAYS = 30;
+
+export const onboardingStatusSchema = z.enum(["pending", "completed", "skipped"]);
+export type OnboardingStatus = z.infer<typeof onboardingStatusSchema>;
+
+export const tasteArtistSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(160),
+  thumbnailUrl: z.string().nullable().optional(),
+});
+export type TasteArtist = z.infer<typeof tasteArtistSchema>;
+
+export const tasteGenreSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(120),
+  params: z.string().trim().min(1).max(400),
+});
+export type TasteGenre = z.infer<typeof tasteGenreSchema>;
+
+export const artistCandidateSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  subtitle: z.string().nullable().optional(),
+  thumbnailUrl: z.string().nullable(),
+});
+export type ArtistCandidate = z.infer<typeof artistCandidateSchema>;
 
 export const userPreferencesSchema = z.object({
   discoveryMode: discoveryModeSchema,
   exploreRegion: exploreRegionSchema,
   recentSearches: z.array(z.string()),
+  onboardingStatus: onboardingStatusSchema.default("pending"),
+  onboardingCompletedAt: z.string().nullable().default(null),
+  tasteArtists: z.array(tasteArtistSchema).default([]),
+  tasteGenres: z.array(tasteGenreSchema).default([]),
   updatedAt: z.string(),
 });
 export type UserPreferences = z.infer<typeof userPreferencesSchema>;
@@ -165,17 +198,34 @@ export const updateUserPreferencesInputSchema = z
     discoveryMode: discoveryModeSchema.optional(),
     exploreRegion: exploreRegionSchema.optional(),
     recentSearches: z.array(z.string().max(200)).max(50).optional(),
+    onboardingStatus: onboardingStatusSchema.optional(),
+    tasteArtists: z.array(tasteArtistSchema).max(50).optional(),
+    tasteGenres: z.array(tasteGenreSchema).max(50).optional(),
   })
   .refine(
     (val) =>
       val.discoveryMode !== undefined ||
       val.exploreRegion !== undefined ||
-      val.recentSearches !== undefined,
+      val.recentSearches !== undefined ||
+      val.onboardingStatus !== undefined ||
+      val.tasteArtists !== undefined ||
+      val.tasteGenres !== undefined,
     {
       message: "Vui lòng cung cấp ít nhất một tùy chọn cần cập nhật",
     }
   );
 export type UpdateUserPreferencesInput = z.infer<typeof updateUserPreferencesInputSchema>;
+
+export const completeOnboardingInputSchema = z
+  .object({
+    exploreRegion: exploreRegionSchema.optional(),
+    tasteArtists: z.array(tasteArtistSchema).max(50).default([]),
+    tasteGenres: z.array(tasteGenreSchema).max(50).default([]),
+  })
+  .refine((val) => val.tasteArtists.length >= 1 || val.tasteGenres.length >= 1, {
+    message: "Vui lòng chọn ít nhất 1 nghệ sĩ hoặc 1 thể loại",
+  });
+export type CompleteOnboardingInput = z.infer<typeof completeOnboardingInputSchema>;
 
 export const recommendationReasonKindSchema = z.enum([
   "similar_track",
@@ -274,6 +324,19 @@ export const moodGenreItemSchema = z.object({
   color: z.string().nullable().optional(),
 });
 export type MoodGenreItem = z.infer<typeof moodGenreItemSchema>;
+
+export const onboardingSuggestionsResponseSchema = z.object({
+  region: exploreRegionSchema,
+  genres: z.array(moodGenreItemSchema),
+  artists: z.array(artistCandidateSchema),
+});
+export type OnboardingSuggestionsResponse = z.infer<typeof onboardingSuggestionsResponseSchema>;
+
+export const onboardingArtistSearchResponseSchema = z.object({
+  query: z.string(),
+  artists: z.array(artistCandidateSchema),
+});
+export type OnboardingArtistSearchResponse = z.infer<typeof onboardingArtistSearchResponseSchema>;
 
 export const exploreShelfItemSchema = z.discriminatedUnion("kind", [
   z.object({

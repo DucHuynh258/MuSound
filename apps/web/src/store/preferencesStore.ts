@@ -1,21 +1,34 @@
 "use client";
 
 import {
+  type CompleteOnboardingInput,
   type DiscoveryMode,
   type ExploreRegion,
   MAX_RECENT_SEARCHES,
+  type OnboardingStatus,
+  type TasteArtist,
+  type TasteGenre,
   type UpdateUserPreferencesInput,
   type UserPreferences,
 } from "@musound/shared";
 import { create } from "zustand";
-import { fetchUserPreferences, updateUserPreferences } from "../lib/api";
+import {
+  completeOnboardingApi,
+  fetchUserPreferences,
+  skipOnboardingApi,
+  updateUserPreferences,
+} from "../lib/api";
+import { clearHomeRecommendationsCache } from "../lib/homeRecommendations";
 
 export const DEFAULT_DISCOVERY_MODE: DiscoveryMode = "balanced";
 export const DEFAULT_EXPLORE_REGION: ExploreRegion = "VN";
+export const DEFAULT_ONBOARDING_STATUS: OnboardingStatus = "pending";
 
 export interface PreferencesClient {
   fetchUserPreferences: () => Promise<UserPreferences>;
   updateUserPreferences: (input: UpdateUserPreferencesInput) => Promise<UserPreferences>;
+  completeOnboarding?: (input: CompleteOnboardingInput) => Promise<UserPreferences>;
+  skipOnboarding?: () => Promise<UserPreferences>;
 }
 
 let customClient: PreferencesClient | null = null;
@@ -29,6 +42,8 @@ function getClient(): PreferencesClient {
     customClient ?? {
       fetchUserPreferences,
       updateUserPreferences,
+      completeOnboarding: completeOnboardingApi,
+      skipOnboarding: skipOnboardingApi,
     }
   );
 }
@@ -58,6 +73,10 @@ interface PreferencesState {
   discoveryMode: DiscoveryMode;
   exploreRegion: ExploreRegion;
   recentSearches: string[];
+  onboardingStatus: OnboardingStatus;
+  onboardingCompletedAt: string | null;
+  tasteArtists: TasteArtist[];
+  tasteGenres: TasteGenre[];
   hydrated: boolean;
   loading: boolean;
   loadPreferences: () => Promise<void>;
@@ -66,6 +85,8 @@ interface PreferencesState {
   addRecentSearch: (query: string) => void;
   removeRecentSearch: (query: string) => void;
   clearRecentSearches: () => void;
+  saveOnboardingTaste: (input: CompleteOnboardingInput) => Promise<UserPreferences>;
+  skipOnboardingFlow: () => Promise<UserPreferences>;
   reset: () => void;
 }
 
@@ -73,11 +94,16 @@ let sessionGeneration = 0;
 let discoverySeq = 0;
 let regionSeq = 0;
 let recentSeq = 0;
+let onboardingSeq = 0;
 
 const initialState = {
   discoveryMode: DEFAULT_DISCOVERY_MODE,
   exploreRegion: DEFAULT_EXPLORE_REGION,
   recentSearches: [] as string[],
+  onboardingStatus: DEFAULT_ONBOARDING_STATUS,
+  onboardingCompletedAt: null as string | null,
+  tasteArtists: [] as TasteArtist[],
+  tasteGenres: [] as TasteGenre[],
   hydrated: false,
   loading: false,
 };
@@ -90,6 +116,7 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
     const dSeq = discoverySeq;
     const rSeq = regionSeq;
     const sSeq = recentSeq;
+    const oSeq = onboardingSeq;
     set({ loading: true });
     try {
       const prefs = await getClient().fetchUserPreferences();
@@ -103,6 +130,18 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
           recentSeq === sSeq
             ? normalizeClientRecentSearches(prefs.recentSearches)
             : state.recentSearches,
+        onboardingStatus:
+          onboardingSeq === oSeq
+            ? (prefs.onboardingStatus ?? DEFAULT_ONBOARDING_STATUS)
+            : state.onboardingStatus,
+        onboardingCompletedAt:
+          onboardingSeq === oSeq
+            ? (prefs.onboardingCompletedAt ?? null)
+            : state.onboardingCompletedAt,
+        tasteArtists:
+          onboardingSeq === oSeq ? (prefs.tasteArtists ?? []) : state.tasteArtists,
+        tasteGenres:
+          onboardingSeq === oSeq ? (prefs.tasteGenres ?? []) : state.tasteGenres,
         hydrated: true,
         loading: false,
       }));
@@ -215,11 +254,54 @@ export const usePreferencesStore = create<PreferencesState>((set, get) => ({
       });
   },
 
+  saveOnboardingTaste: async (input) => {
+    const gen = sessionGeneration;
+    const oSeq = ++onboardingSeq;
+    const rSeq = ++regionSeq;
+    const client = getClient();
+    const completeFn = client.completeOnboarding ?? completeOnboardingApi;
+    const prefs = await completeFn(input);
+    if (gen === sessionGeneration && oSeq === onboardingSeq) {
+      set((state) => ({
+        exploreRegion: regionSeq === rSeq ? prefs.exploreRegion : state.exploreRegion,
+        onboardingStatus: prefs.onboardingStatus ?? "completed",
+        onboardingCompletedAt: prefs.onboardingCompletedAt ?? null,
+        tasteArtists: prefs.tasteArtists ?? [],
+        tasteGenres: prefs.tasteGenres ?? [],
+        hydrated: true,
+      }));
+      clearHomeRecommendationsCache();
+    }
+    return prefs;
+  },
+
+  skipOnboardingFlow: async () => {
+    const gen = sessionGeneration;
+    const oSeq = ++onboardingSeq;
+    const client = getClient();
+    const skipFn = client.skipOnboarding ?? skipOnboardingApi;
+    const prefs = await skipFn();
+    if (gen === sessionGeneration && oSeq === onboardingSeq) {
+      set({
+        onboardingStatus: prefs.onboardingStatus ?? "skipped",
+        hydrated: true,
+      });
+      clearHomeRecommendationsCache();
+    }
+    return prefs;
+  },
+
   reset: () => {
     sessionGeneration += 1;
     discoverySeq = 0;
     regionSeq = 0;
     recentSeq = 0;
-    set({ ...initialState, recentSearches: [] });
+    onboardingSeq = 0;
+    set({
+      ...initialState,
+      recentSearches: [],
+      tasteArtists: [],
+      tasteGenres: [],
+    });
   },
 }));
