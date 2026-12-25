@@ -25,6 +25,7 @@ import { LRUCache } from "lru-cache";
 import type { Env } from "../lib/env.js";
 import { parseByteRange } from "./storage.js";
 import {
+  type ArtistProfile,
   type DiscoveryPool,
   type MetadataProvider,
   type SearchCatalogOptions,
@@ -151,8 +152,13 @@ export interface MusicProvider {
   ): Promise<ExternalCollectionDetail>;
   getAlbumsForArtists?(
     seedSourceIds: readonly string[],
-    artistNames: readonly string[]
+    artistNames: readonly string[],
+    artistIds?: readonly string[]
   ): Promise<SearchCollectionCandidate[]>;
+  getArtistProfile?(
+    artistId: string,
+    options?: { artistName?: string; region?: ExploreRegion }
+  ): Promise<ArtistProfile>;
   searchArtists?(query: string, region?: ExploreRegion): Promise<ArtistCandidate[]>;
   getSuggestedArtists?(
     region: ExploreRegion,
@@ -1403,12 +1409,29 @@ export class HybridMusicProvider implements MusicProvider {
 
   async getAlbumsForArtists(
     seedSourceIds: readonly string[],
-    artistNames: readonly string[]
+    artistNames: readonly string[],
+    artistIds?: readonly string[]
   ): Promise<SearchCollectionCandidate[]> {
     if (this.metadataProvider.getAlbumsForArtists) {
-      return this.metadataProvider.getAlbumsForArtists(seedSourceIds, artistNames).catch(() => []);
+      const call =
+        artistIds && artistIds.length > 0
+          ? this.metadataProvider.getAlbumsForArtists(seedSourceIds, artistNames, artistIds)
+          : this.metadataProvider.getAlbumsForArtists(seedSourceIds, artistNames);
+      return call.catch(() => []);
     }
     return [];
+  }
+
+  async getArtistProfile(
+    artistId: string,
+    options?: { artistName?: string; region?: ExploreRegion }
+  ): Promise<ArtistProfile> {
+    if (this.metadataProvider.getArtistProfile) {
+      return this.metadataProvider
+        .getArtistProfile(artistId, options)
+        .catch(() => ({ topTracks: [], albums: [] }));
+    }
+    return { topTracks: [], albums: [] };
   }
 
   async searchArtists(query: string, region: ExploreRegion = "VN"): Promise<ArtistCandidate[]> {

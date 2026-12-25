@@ -107,7 +107,7 @@ export function createExploreRouter(musicProvider: MusicProvider): Router {
     }
 
     const userId = req.user!.id;
-    const [recentRows, likedRows] = await Promise.all([
+    const [recentRows, likedRows, prefs] = await Promise.all([
       db
         .select({
           sourceType: tracks.sourceType,
@@ -130,12 +130,15 @@ export function createExploreRouter(musicProvider: MusicProvider): Router {
         .where(eq(likes.userId, userId))
         .orderBy(desc(likes.createdAt))
         .limit(20),
+      getUserPreferences(userId),
     ]);
 
     const seedSourceIds: string[] = [];
     const seenSeeds = new Set<string>();
     const artistNames: string[] = [];
     const seenArtists = new Set<string>();
+    const artistIds: string[] = [];
+    const seenArtistIds = new Set<string>();
 
     for (const row of [...likedRows, ...recentRows]) {
       if (row.sourceType === "youtube" && row.sourceId && !seenSeeds.has(row.sourceId)) {
@@ -159,12 +162,35 @@ export function createExploreRouter(musicProvider: MusicProvider): Router {
       }
     }
 
-    if (seedSourceIds.length === 0 && artistNames.length === 0) {
+    for (const artist of prefs.tasteArtists) {
+      const cleanId = artist.id.trim();
+      if (cleanId.startsWith("UC") && !seenArtistIds.has(cleanId) && artistIds.length < 4) {
+        seenArtistIds.add(cleanId);
+        artistIds.push(cleanId);
+      }
+      const cleanName = artist.name.trim();
+      const artistKey = cleanName.toLowerCase();
+      if (
+        cleanName &&
+        artistKey !== "youtube" &&
+        artistKey !== "youtube music" &&
+        !seenArtists.has(artistKey) &&
+        artistNames.length < 4
+      ) {
+        seenArtists.add(artistKey);
+        artistNames.push(cleanName);
+      }
+    }
+
+    if (seedSourceIds.length === 0 && artistNames.length === 0 && artistIds.length === 0) {
       res.status(200).json(homeAlbumsResponseSchema.parse({ albums: [] }));
       return;
     }
 
-    const albums = await musicProvider.getAlbumsForArtists(seedSourceIds, artistNames);
+    const albums =
+      artistIds.length > 0
+        ? await musicProvider.getAlbumsForArtists(seedSourceIds, artistNames, artistIds)
+        : await musicProvider.getAlbumsForArtists(seedSourceIds, artistNames);
     res.status(200).json(homeAlbumsResponseSchema.parse({ albums }));
   });
 

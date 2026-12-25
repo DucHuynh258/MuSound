@@ -1014,4 +1014,176 @@ describe("YouTubeMusicInnerTubeClient Explore charts & VN mood localization", ()
     expect(suggested).toEqual([{ id: "UC2", name: "tlinh", subtitle: null, thumbnailUrl: null }]);
     expect(getSuggestedArtists).toHaveBeenCalledWith("VN", ["g1"]);
   });
+
+  it("getArtistProfile is public, caches 6h, resolves non-UC IDs via searchArtists, and falls back to song catalog", async () => {
+    const getArtist = vi.fn(async (id: string) => ({
+      header: { title: id === "UC_real_1" ? "Sơn Tùng M-TP" : "Other Artist" },
+      sections: [
+        {
+          contents: [
+            {
+              id: `track-${id}`,
+              title: `Hit of ${id}`,
+              artists: [{ name: "Sơn Tùng M-TP" }],
+              duration: { seconds: 210 },
+            },
+            {
+              item_type: "album",
+              id: `MPREb_${id}`,
+              title: `Album of ${id}`,
+              subtitle: "Sơn Tùng M-TP",
+              year: "2024",
+            },
+          ],
+        },
+      ],
+    }));
+
+    const search = vi.fn(async (query: string, filters?: { type?: string }) => {
+      if (filters?.type === "artist" && query === "Sơn Tùng M-TP") {
+        return {
+          artists: {
+            contents: [
+              {
+                id: "UC_real_1",
+                title: "Sơn Tùng M-TP",
+                subtitle: "Artist",
+              },
+            ],
+          },
+        };
+      }
+      if (filters?.type === "song" && query === "Indie Ghost") {
+        return {
+          songs: {
+            contents: [
+              {
+                id: "ghost-vid-1",
+                title: "Ghost Song",
+                artists: [{ name: "Indie Ghost" }],
+                duration: { seconds: 195 },
+              },
+            ],
+          },
+        };
+      }
+      return { artists: { contents: [] }, songs: { contents: [] } };
+    });
+
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search, getUpNext: vi.fn(), getPlaylist: vi.fn(), getArtist },
+        getPlaylist: vi.fn(),
+      }),
+    });
+
+    // Non-UC fallback ID resolves via searchArtists -> getArtist and caches
+    const resolved = await client.getArtistProfile("fallback:vn:son-tung-mtp", {
+      artistName: "Sơn Tùng M-TP",
+      region: "VN",
+    });
+    expect(resolved.topTracks.map((t) => t.sourceId)).toEqual(["track-UC_real_1"]);
+    expect(resolved.albums.map((a) => a.id)).toEqual(["MPREb_UC_real_1"]);
+    expect(getArtist).toHaveBeenCalledTimes(1);
+    expect(getArtist).toHaveBeenCalledWith("UC_real_1");
+
+    // Second call hits 6h cache
+    const cached = await client.getArtistProfile("fallback:vn:son-tung-mtp", {
+      artistName: "Sơn Tùng M-TP",
+      region: "VN",
+    });
+    expect(cached).toEqual(resolved);
+    expect(getArtist).toHaveBeenCalledTimes(1);
+
+    // Non-UC ID with no artist match falls back to song catalog search
+    const songFallback = await client.getArtistProfile("custom-no-uc", {
+      artistName: "Indie Ghost",
+      region: "US",
+    });
+    expect(songFallback.topTracks.map((t) => t.sourceId)).toEqual(["ghost-vid-1"]);
+    expect(songFallback.albums).toEqual([]);
+  });
+
+  it("getAlbumsForArtists fetches albums from onboarding artistIds before falling back to search and forwards via HybridMusicProvider", async () => {
+    const getArtist = vi.fn(async (id: string) => ({
+      header: { title: "Mono" },
+      sections: [
+        {
+          contents: [
+            {
+              item_type: "album",
+              id: `MPREb_profile_${id}`,
+              title: `Profile Album ${id}`,
+              subtitle: "Mono",
+              year: "2025",
+            },
+          ],
+        },
+      ],
+    }));
+    const search = vi.fn(async (_query: string, filters?: { type?: string }) => {
+      if (filters?.type === "album") {
+        return {
+          albums: {
+            contents: [
+              {
+                item_type: "album",
+                id: "MPREb_search_1",
+                title: "Searched Album",
+                subtitle: "Mono",
+              },
+            ],
+          },
+        };
+      }
+      return {};
+    });
+
+    const client = new YouTubeMusicInnerTubeClient({
+      innertubeFactory: async () => ({
+        music: { search, getUpNext: vi.fn(), getPlaylist: vi.fn(), getArtist },
+        getPlaylist: vi.fn(),
+      }),
+    });
+
+    const albums = await client.getAlbumsForArtists([], ["Mono"], ["UC_mono_1"]);
+    expect(getArtist).toHaveBeenCalledWith("UC_mono_1");
+    expect(albums.map((a) => a.id)).toContain("MPREb_profile_UC_mono_1");
+    expect(albums.map((a) => a.id)).toContain("MPREb_search_1");
+
+    // Different artistIds must not collide in cache
+    const albums2 = await client.getAlbumsForArtists([], ["Mono"], ["UC_mono_2"]);
+    expect(getArtist).toHaveBeenCalledWith("UC_mono_2");
+    expect(albums2.map((a) => a.id)).toContain("MPREb_profile_UC_mono_2");
+
+    // HybridMusicProvider forwarding check
+    const mockGetArtistProfile = vi.fn(async () => ({ topTracks: [], albums: [] }));
+    const mockGetAlbumsForArtists = vi.fn(async () => albums);
+    const hybrid = new HybridMusicProvider({
+      metadataProvider: {
+        search: vi.fn(async () => []),
+        resolvePlaylist: vi.fn(async () => ({
+          playlistId: "PL",
+          title: "PL",
+          description: null,
+          entries: [],
+          truncated: false,
+        })),
+        getRelated: vi.fn(async () => []),
+        getArtistProfile: mockGetArtistProfile,
+        getAlbumsForArtists: mockGetAlbumsForArtists,
+      },
+      fallbackProvider: createFakeFallbackProvider(),
+    });
+
+    await hybrid.getArtistProfile("UC_mono_1", { artistName: "Mono", region: "VN" });
+    expect(mockGetArtistProfile).toHaveBeenCalledWith("UC_mono_1", {
+      artistName: "Mono",
+      region: "VN",
+    });
+
+    const forwardedAlbums = await hybrid.getAlbumsForArtists([], ["Mono"], ["UC_mono_1"]);
+    expect(forwardedAlbums).toEqual(albums);
+    expect(mockGetAlbumsForArtists).toHaveBeenCalledWith([], ["Mono"], ["UC_mono_1"]);
+  });
 });

@@ -16,6 +16,7 @@ import { recordTrackFeedback } from "../lib/api";
 import { primeAudioPlayback } from "../lib/audioGestureUnlock";
 import { getHomeGreeting } from "../lib/homeGreeting";
 import {
+  HOME_RECOMMENDATIONS_LIMIT,
   buildHomeFeedCacheKey,
   getCachedHomeFeed,
   getCachedHomeRecommendations,
@@ -181,7 +182,9 @@ export function HomeView({
   const [greeting] = useState(() => getHomeGreeting());
   const [loadingPlaylistId, setLoadingPlaylistId] = useState<string | null>(null);
   const [refreshingRecs, setRefreshingRecs] = useState(false);
+  const [refreshingHomeFeed, setRefreshingHomeFeed] = useState(false);
   const [loadingAlbumId, setLoadingAlbumId] = useState<string | null>(null);
+  const [loadingGenreTrackId, setLoadingGenreTrackId] = useState<string | null>(null);
   const [fetchedRecommendations, setFetchedRecommendations] = useState<{
     seedKey: string;
     tracks: Track[];
@@ -281,6 +284,24 @@ export function HomeView({
     homeFeed?.communityShelf && homeFeed.communityShelf.tracks.length > 0
       ? homeFeed.communityShelf
       : null;
+  const visiblePrimaryFeedTracks = useMemo(
+    () =>
+      (homeFeed?.primaryShelf.tracks ?? [])
+        .filter((track) => !dismissedRecIds.has(track.id))
+        .slice(0, MAX_SHELF_ITEMS),
+    [homeFeed, dismissedRecIds]
+  );
+  const showPrimaryFeedShelf = Boolean(homeFeed && homeFeed.primaryShelf.tracks.length > 0);
+  const visibleGenreShelves = useMemo(
+    () =>
+      homeFeed && homeFeed.stage !== "warm" ? homeFeed.genreShelves.slice(0, 2) : [],
+    [homeFeed]
+  );
+  const hasTasteProfile = tasteArtists.length > 0 || tasteGenres.length > 0;
+  const albumsShelfTitle =
+    homeFeed?.stage === "cold" && tasteArtists.length > 0
+      ? "Album từ nghệ sĩ bạn chọn"
+      : "Album từ nghệ sĩ bạn thích";
 
   useEffect(() => {
     if (!seedKey || cachedRecommendations !== undefined) {
@@ -328,21 +349,27 @@ export function HomeView({
   );
 
   useEffect(() => {
-    if (relatedTracks.length === 0) {
+    setDismissedRecIds(new Set());
+  }, [homeFeedCacheKey]);
+
+  useEffect(() => {
+    const activeBatch =
+      visiblePrimaryFeedTracks.length > 0 ? visiblePrimaryFeedTracks : relatedTracks;
+    if (activeBatch.length === 0) {
       return;
     }
-    const batchKey = `${seedKey}:${relatedTracks.map((t) => t.id).join(",")}`;
+    const batchKey = `${homeFeedCacheKey}:${seedKey}:${activeBatch.map((t) => t.id).join(",")}`;
     if (impressionsSentKeyRef.current === batchKey) {
       return;
     }
     impressionsSentKeyRef.current = batchKey;
-    const ignoredIds = recordRecommendationImpressions(relatedTracks.map((t) => t.id));
+    const ignoredIds = recordRecommendationImpressions(activeBatch.map((t) => t.id));
     for (const id of ignoredIds) {
       void recordTrackFeedback(id, "suggestion_ignored").catch(() => {
         // Non-blocking feedback
       });
     }
-  }, [seedKey, relatedTracks]);
+  }, [homeFeedCacheKey, seedKey, visiblePrimaryFeedTracks, relatedTracks]);
 
   const relatedLoading =
     Boolean(seedKey) &&
@@ -362,11 +389,41 @@ export function HomeView({
   const allLoaded = historyLoaded && likesLoaded && playlistsLoaded;
 
   useEffect(() => {
-    if (!hasAnyContent) {
+    if (!hasAnyContent && tasteArtists.length === 0) {
       return;
     }
     void loadHomeAlbums();
-  }, [hasAnyContent, loadHomeAlbums]);
+  }, [hasAnyContent, tasteArtists.length, loadHomeAlbums]);
+
+  async function handleRefreshHomeFeed() {
+    if (refreshingHomeFeed) {
+      return;
+    }
+    setRefreshingHomeFeed(true);
+    setDismissedRecIds(new Set());
+    try {
+      const feed = await loadHomeFeed(undefined, {
+        cacheKey: homeFeedCacheKey,
+        forceRefresh: true,
+        limit: HOME_RECOMMENDATIONS_LIMIT,
+        refresh: true,
+      });
+      setFetchedHomeFeed({ key: homeFeedCacheKey, feed });
+      setFailedHomeFeedKey(null);
+    } catch {
+      setFailedHomeFeedKey(homeFeedCacheKey);
+      showToast("Không thể làm mới gợi ý lúc này", { tone: "error" });
+    } finally {
+      setRefreshingHomeFeed(false);
+    }
+  }
+
+  async function handleRetryHomeFeed() {
+    await handleRefreshHomeFeed();
+    if (hasAnyContent || tasteArtists.length > 0) {
+      void loadHomeAlbums({ force: true });
+    }
+  }
 
   async function handleRefreshRecommendations() {
     if (!seedKey || refreshingRecs) {
@@ -385,16 +442,20 @@ export function HomeView({
     }
   }
 
-  async function handlePlayHomeAlbum(albumId: string) {
-    if (loadingAlbumId === albumId) {
+  async function handlePlayCollection(kind: ExternalCollectionKind, collectionId: string) {
+    if (loadingAlbumId === collectionId) {
       return;
     }
     primeAudioPlayback({ forceWhenPaused: true });
-    setLoadingAlbumId(albumId);
+    setLoadingAlbumId(collectionId);
     try {
-      const detail = await loadCollectionDetail("album", albumId);
+      const detail = await loadCollectionDetail(kind, collectionId);
       if (!detail || detail.tracks.length === 0) {
-        showToast("Album này chưa có bài hát nào để phát");
+        showToast(
+          kind === "album"
+            ? "Album này chưa có bài hát nào để phát"
+            : "Playlist này chưa có bài hát nào để phát"
+        );
         return;
       }
       const firstTrack = await resolveCandidate(detail.tracks[0]!);
@@ -408,9 +469,65 @@ export function HomeView({
         }
       }
     } catch {
-      showToast("Không thể phát album này lúc này", { tone: "error" });
+      showToast(
+        kind === "album"
+          ? "Không thể phát album này lúc này"
+          : "Không thể phát playlist này lúc này",
+        { tone: "error" }
+      );
     } finally {
-      setLoadingAlbumId((prev) => (prev === albumId ? null : prev));
+      setLoadingAlbumId((prev) => (prev === collectionId ? null : prev));
+    }
+  }
+
+  async function handlePlayGenreCandidate(candidate: {
+    sourceId: string;
+    title: string;
+    artist: string;
+    durationSec: number;
+    thumbnailUrl: string | null;
+    webpageUrl: string;
+  }) {
+    if (currentTrack?.sourceType === "youtube" && currentTrack.sourceId === candidate.sourceId) {
+      togglePlayPause();
+      return;
+    }
+    if (loadingGenreTrackId === candidate.sourceId) {
+      return;
+    }
+    primeAudioPlayback({ forceWhenPaused: true });
+    setLoadingGenreTrackId(candidate.sourceId);
+    try {
+      const track = await resolveCandidate(candidate);
+      playNow(track);
+    } catch {
+      showToast("Không thể phát bài hát này lúc này", { tone: "error" });
+    } finally {
+      setLoadingGenreTrackId((prev) => (prev === candidate.sourceId ? null : prev));
+    }
+  }
+
+  async function handleStartRadioFromCandidate(candidate: {
+    sourceId: string;
+    title: string;
+    artist: string;
+    durationSec: number;
+    thumbnailUrl: string | null;
+    webpageUrl: string;
+  }) {
+    if (loadingGenreTrackId === candidate.sourceId) {
+      return;
+    }
+    primeAudioPlayback({ forceWhenPaused: true });
+    setLoadingGenreTrackId(candidate.sourceId);
+    try {
+      const track = await resolveCandidate(candidate);
+      startRadio(track);
+      showToast(`Đã tạo Radio theo ${track.title}`, { tone: "success" });
+    } catch {
+      showToast("Không thể tạo Radio từ bài hát này", { tone: "error" });
+    } finally {
+      setLoadingGenreTrackId((prev) => (prev === candidate.sourceId ? null : prev));
     }
   }
 
@@ -556,6 +673,195 @@ export function HomeView({
     </HorizontalShelf>
   ) : null;
 
+  const primaryFeedShelfElement =
+    showPrimaryFeedShelf && homeFeed ? (
+      <HorizontalShelf
+        id="home-shelf-primary"
+        title={homeFeed.primaryShelf.title || "Dành cho gu nhạc của bạn"}
+        subtitle={homeFeed.primaryShelf.subtitle}
+        ariaBusy={homeFeedLoading || refreshingHomeFeed}
+        headerExtra={
+          <button
+            type="button"
+            disabled={refreshingHomeFeed || homeFeedLoading}
+            onClick={() => void handleRefreshHomeFeed()}
+            aria-label={`Làm mới ${homeFeed.primaryShelf.title || "Dành cho gu nhạc của bạn"}`}
+            className="apple-press inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-lg px-2 text-[13px] font-semibold text-[var(--accent-text)] hover:bg-[var(--fill-subtle)] disabled:opacity-50 min-[900px]:min-h-[28px]"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 ${refreshingHomeFeed ? "animate-spin" : ""}`}
+              aria-hidden="true"
+            />
+            <span>Làm mới</span>
+          </button>
+        }
+      >
+        {visiblePrimaryFeedTracks.map((track) => {
+          const isCurrent = currentTrack?.id === track.id;
+          const isItemPlaying = isCurrent && isPlaying;
+          const reasonLabel = homeFeed.primaryShelf.reasonByTrackId?.[track.id]?.label;
+          return (
+            <ShelfCard
+              key={track.id}
+              artwork={
+                <TrackArtwork
+                  track={track}
+                  isPlaying={isItemPlaying}
+                  sizeClass="h-full w-full"
+                  iconSizeClass="h-10 w-10"
+                  roundedClass="rounded-xl"
+                />
+              }
+              title={track.title}
+              subtitle={track.artist}
+              isCurrent={isCurrent}
+              isPlaying={isItemPlaying}
+              cardAriaLabel={isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
+              onCardClick={() => {
+                clearRecommendationImpression(track.id);
+                handlePlayTrack(track, visiblePrimaryFeedTracks, {
+                  origin: "suggestion",
+                  reasonTitle: reasonLabel,
+                });
+              }}
+              onStartRadio={() => {
+                startRadio(track);
+                showToast(`Đã tạo Radio theo ${track.title}`, { tone: "success" });
+              }}
+              onNotInterested={() => handleRecommendationNotInterested(track)}
+            />
+          );
+        })}
+      </HorizontalShelf>
+    ) : null;
+
+  const albumsShelfElement =
+    homeAlbums.length > 0 ? (
+      <HorizontalShelf
+        id="home-shelf-artist-albums"
+        title={albumsShelfTitle}
+        actionLabel="Khám phá"
+        onAction={onOpenExplore}
+      >
+        {homeAlbums.map((album) => (
+          <ShelfCard
+            key={`home-alb-${album.id}`}
+            artwork={
+              album.thumbnailUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={album.thumbnailUrl}
+                  alt={`Ảnh bìa ${album.title}`}
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-[var(--label-2)]">
+                  <Disc3 className="h-10 w-10" aria-hidden="true" />
+                </div>
+              )
+            }
+            title={album.title}
+            subtitle={album.subtitle}
+            isLoadingPlay={loadingAlbumId === album.id}
+            cardAriaLabel={`Mở album ${album.title}`}
+            playAriaLabel={`Phát album ${album.title}`}
+            onCardClick={() =>
+              onOpenCollection({ kind: "album", id: album.id, title: album.title })
+            }
+            onPlayClick={() => void handlePlayCollection("album", album.id)}
+          />
+        ))}
+      </HorizontalShelf>
+    ) : null;
+
+  const genreShelvesElements = visibleGenreShelves.map((shelf) => (
+    <HorizontalShelf
+      key={shelf.id}
+      id={`home-shelf-genre-${shelf.id}`}
+      title={shelf.title}
+      subtitle={shelf.subtitle}
+    >
+      {shelf.items.slice(0, MAX_SHELF_ITEMS).map((item) => {
+        if (item.kind === "track") {
+          const track = item.track;
+          const isCurrent =
+            currentTrack?.sourceType === "youtube" && currentTrack.sourceId === track.sourceId;
+          const isItemPlaying = isCurrent && isPlaying;
+          return (
+            <ShelfCard
+              key={`genre-tr-${shelf.id}-${track.sourceId}`}
+              artwork={
+                track.thumbnailUrl ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={track.thumbnailUrl}
+                    alt={`Ảnh bìa ${track.title}`}
+                    loading="lazy"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-[var(--label-2)]">
+                    <Disc3 className="h-10 w-10" aria-hidden="true" />
+                  </div>
+                )
+              }
+              title={track.title}
+              subtitle={track.artist}
+              isCurrent={isCurrent}
+              isPlaying={isItemPlaying}
+              isLoadingPlay={loadingGenreTrackId === track.sourceId}
+              cardAriaLabel={isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
+              onCardClick={() => void handlePlayGenreCandidate(track)}
+              onStartRadio={() => void handleStartRadioFromCandidate(track)}
+            />
+          );
+        }
+        const collection = item.collection;
+        return (
+          <ShelfCard
+            key={`genre-col-${shelf.id}-${collection.kind}-${collection.id}`}
+            artwork={
+              collection.thumbnailUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={collection.thumbnailUrl}
+                  alt={`Ảnh bìa ${collection.title}`}
+                  loading="lazy"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full items-center justify-center text-[var(--label-2)]">
+                  <Disc3 className="h-10 w-10" aria-hidden="true" />
+                </div>
+              )
+            }
+            title={collection.title}
+            subtitle={collection.subtitle}
+            isLoadingPlay={loadingAlbumId === collection.id}
+            cardAriaLabel={`Mở ${collection.kind === "album" ? "album" : "playlist"} ${collection.title}`}
+            playAriaLabel={`Phát ${collection.kind === "album" ? "album" : "playlist"} ${collection.title}`}
+            onCardClick={() =>
+              onOpenCollection({
+                kind: collection.kind,
+                id: collection.id,
+                title: collection.title,
+              })
+            }
+            onPlayClick={() => void handlePlayCollection(collection.kind, collection.id)}
+          />
+        );
+      })}
+    </HorizontalShelf>
+  ));
+
+  const hasColdStartShelves = Boolean(
+    primaryFeedShelfElement ||
+      albumsShelfElement ||
+      genreShelvesElements.length > 0 ||
+      communityShelfElement
+  );
+
   return (
     <div className="min-w-0 space-y-8">
       <header className="flex items-start justify-between gap-4">
@@ -573,10 +879,57 @@ export function HomeView({
 
       {!hasAnyContent && !allLoaded ? (
         <HomeSkeleton />
-      ) : !hasAnyContent && allLoaded && communityShelfElement ? (
-        communityShelfElement
-      ) : !hasAnyContent && allLoaded && homeFeedLoading ? (
+      ) : !hasAnyContent && allLoaded && homeFeedLoading && !hasColdStartShelves ? (
         <HomeSkeleton />
+      ) : !hasAnyContent && allLoaded && hasColdStartShelves ? (
+        <>
+          {primaryFeedShelfElement}
+          {albumsShelfElement}
+          {genreShelvesElements}
+          {communityShelfElement}
+        </>
+      ) : !hasAnyContent && allLoaded && hasTasteProfile && failedHomeFeedKey === homeFeedCacheKey ? (
+        <section
+          aria-label="Không thể tải gợi ý"
+          className="mx-auto max-w-xl rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-8 text-center"
+        >
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--fill-subtle)] text-[var(--accent-text)]">
+            <Disc3 className="h-7 w-7" aria-hidden="true" />
+          </div>
+          <h2 className="mt-4 text-[20px] font-bold tracking-tight text-[var(--label)]">
+            Chưa tải được gợi ý cho bạn
+          </h2>
+          <p className="mt-2 text-[14px] leading-relaxed text-[var(--label-2)]">
+            Kết nối tới nguồn nhạc tạm thời gián đoạn. Bạn có thể thử lại hoặc duyệt mục Khám phá và Tìm kiếm.
+          </p>
+          <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+            <button
+              type="button"
+              onClick={() => void handleRetryHomeFeed()}
+              className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold text-white hover:opacity-95 min-[900px]:min-h-[40px]"
+              style={{ backgroundColor: "var(--accent-fill)" }}
+            >
+              <RefreshCw className="h-4 w-4" aria-hidden="true" />
+              <span>Thử lại</span>
+            </button>
+            <button
+              type="button"
+              onClick={onOpenExplore}
+              className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--fill-subtle)] px-5 text-[15px] font-semibold text-[var(--label)] hover:opacity-90 min-[900px]:min-h-[40px]"
+            >
+              <Compass className="h-4 w-4" aria-hidden="true" />
+              <span>Khám phá</span>
+            </button>
+            <button
+              type="button"
+              onClick={onExploreSearch}
+              className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-5 text-[15px] font-semibold text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[40px]"
+            >
+              <Search className="h-4 w-4" aria-hidden="true" />
+              <span>Tìm kiếm</span>
+            </button>
+          </div>
+        </section>
       ) : !hasAnyContent && allLoaded ? (
         <section
           aria-label="Bắt đầu nghe nhạc"
@@ -794,7 +1147,9 @@ export function HomeView({
             </HorizontalShelf>
           ) : null}
 
-          {showRelatedShelf ? (
+          {primaryFeedShelfElement ? (
+            primaryFeedShelfElement
+          ) : showRelatedShelf ? (
             <HorizontalShelf
               id="home-shelf-recommended"
               title="Khám phá mới cho bạn"
@@ -872,44 +1227,9 @@ export function HomeView({
 
           {communityShelfElement}
 
-          {homeAlbums.length > 0 ? (
-            <HorizontalShelf
-              id="home-shelf-artist-albums"
-              title="Album từ nghệ sĩ bạn thích"
-              actionLabel="Khám phá"
-              onAction={onOpenExplore}
-            >
-              {homeAlbums.map((album) => (
-                <ShelfCard
-                  key={`home-alb-${album.id}`}
-                  artwork={
-                    album.thumbnailUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={album.thumbnailUrl}
-                        alt={`Ảnh bìa ${album.title}`}
-                        loading="lazy"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full items-center justify-center text-[var(--label-2)]">
-                        <Disc3 className="h-10 w-10" aria-hidden="true" />
-                      </div>
-                    )
-                  }
-                  title={album.title}
-                  subtitle={album.subtitle}
-                  isLoadingPlay={loadingAlbumId === album.id}
-                  cardAriaLabel={`Mở album ${album.title}`}
-                  playAriaLabel={`Phát album ${album.title}`}
-                  onCardClick={() =>
-                    onOpenCollection({ kind: "album", id: album.id, title: album.title })
-                  }
-                  onPlayClick={() => void handlePlayHomeAlbum(album.id)}
-                />
-              ))}
-            </HorizontalShelf>
-          ) : null}
+          {albumsShelfElement}
+
+          {genreShelvesElements}
 
           {visiblePlaylists.length > 0 ? (
             <HorizontalShelf

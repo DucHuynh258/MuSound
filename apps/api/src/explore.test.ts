@@ -136,15 +136,28 @@ function createMockExploreMusic(tag: string) {
   );
 
   const getAlbumsForArtists = vi.fn(
-    async (_seedSourceIds: readonly string[], artistNames: readonly string[]): Promise<SearchCollectionCandidate[]> =>
-      artistNames.map((name, i) => ({
-        kind: "album",
+    async (
+      _seedSourceIds: readonly string[],
+      artistNames: readonly string[],
+      artistIds?: readonly string[]
+    ): Promise<SearchCollectionCandidate[]> => [
+      ...(artistIds ?? []).map((id, i) => ({
+        kind: "album" as const,
+        id: `MPREb_id_${i}_${tag}`,
+        title: `Album by ID ${id}`,
+        subtitle: artistNames[i] ?? id,
+        thumbnailUrl: null,
+        year: "2026",
+      })),
+      ...artistNames.map((name, i) => ({
+        kind: "album" as const,
         id: `MPREb_home_${i}_${tag}`,
         title: `Album of ${name}`,
         subtitle: name,
         thumbnailUrl: null,
         year: "2026",
-      }))
+      })),
+    ]
   );
 
   const provider: MusicProvider = {
@@ -285,5 +298,33 @@ describe.skipIf(!db)("explore routes and import-collection", () => {
     const home = homeAlbumsResponseSchema.parse(homeRes.body);
     expect(home.albums.length).toBeGreaterThanOrEqual(1);
     expect(home.albums[0]?.subtitle).toBe("Wren Evans");
+  });
+
+  it("home-albums includes onboarding tasteArtists (UC channel IDs and names) when user has 0 history and 0 likes", async () => {
+    const tag = randomUUID().slice(0, 8);
+    const mock = createMockExploreMusic(tag);
+    const app = createApp({ storageProvider: new StubStorage(), musicProvider: mock.provider });
+    const { agent } = await registerUser(app, `taste-${tag}`);
+
+    const onboardRes = await agent.post("/api/onboarding/complete").send({
+      exploreRegion: "VN",
+      tasteArtists: [
+        { id: "UC_sontung_123", name: "Sơn Tùng M-TP", thumbnailUrl: null },
+        { id: "fallback:vn:den", name: "Đen", thumbnailUrl: null },
+      ],
+      tasteGenres: [],
+    });
+    expect(onboardRes.status).toBe(200);
+
+    const homeRes = await agent.get("/api/explore/home-albums");
+    expect(homeRes.status).toBe(200);
+    const home = homeAlbumsResponseSchema.parse(homeRes.body);
+    expect(home.albums.length).toBeGreaterThanOrEqual(2);
+    expect(mock.getAlbumsForArtists).toHaveBeenCalledWith(
+      [],
+      ["Sơn Tùng M-TP", "Đen"],
+      ["UC_sontung_123"]
+    );
+    expect(home.albums[0]?.id).toBe(`MPREb_id_0_${tag}`);
   });
 });
