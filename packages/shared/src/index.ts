@@ -232,8 +232,15 @@ export const recommendationReasonKindSchema = z.enum([
   "similar_artist",
   "radio",
   "familiar",
+  "taste_artist",
+  "taste_genre",
+  "community_trending",
+  "regional_chart",
 ]);
 export type RecommendationReasonKind = z.infer<typeof recommendationReasonKindSchema>;
+
+export const recommendationStageSchema = z.enum(["cold", "warming", "warm"]);
+export type RecommendationStage = z.infer<typeof recommendationStageSchema>;
 
 export const recommendationReasonSchema = z.object({
   kind: recommendationReasonKindSchema,
@@ -377,6 +384,32 @@ export const homeAlbumsResponseSchema = z.object({
   albums: z.array(searchCollectionCandidateSchema),
 });
 export type HomeAlbumsResponse = z.infer<typeof homeAlbumsResponseSchema>;
+
+export const homeFeedPrimaryShelfSchema = z.object({
+  title: z.string(),
+  subtitle: z.string().optional(),
+  seedTrackId: z.string().uuid().nullable().optional(),
+  tracks: z.array(trackSchema),
+  reasonByTrackId: z.record(z.string().uuid(), recommendationReasonSchema).optional(),
+});
+
+export const homeFeedCommunityShelfSchema = z.object({
+  title: z.string(),
+  subtitle: z.string().optional(),
+  tracks: z.array(trackSchema),
+});
+
+export const homeFeedResponseSchema = z.object({
+  stage: recommendationStageSchema,
+  activityScore: z.number().int().nonnegative(),
+  onboardingStatus: onboardingStatusSchema,
+  primaryShelf: homeFeedPrimaryShelfSchema,
+  genreShelves: z.array(exploreShelfSchema),
+  communityShelf: homeFeedCommunityShelfSchema.nullable(),
+  regionalShelf: exploreShelfSchema.nullable(),
+  moods: z.array(moodGenreItemSchema),
+});
+export type HomeFeedResponse = z.infer<typeof homeFeedResponseSchema>;
 
 export const externalCollectionDetailSchema = z.object({
   kind: externalCollectionKindSchema,

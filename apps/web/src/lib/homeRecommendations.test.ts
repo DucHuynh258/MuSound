@@ -1,11 +1,14 @@
-import type { RelatedTracksResponse, Track } from "@musound/shared";
+import type { HomeFeedResponse, RelatedTracksResponse, Track } from "@musound/shared";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PlayableTrack } from "./localLibrary";
 import {
   HOME_RECOMMENDATIONS_LIMIT,
+  buildHomeFeedCacheKey,
   clearHomeRecommendationsCache,
   getAllCachedHomeRecommendationIds,
+  getCachedHomeFeed,
   getCachedHomeRecommendations,
+  loadHomeFeed,
   loadHomeRecommendations,
   pickRecommendationSeedTrack,
   pickRecommendationSeedTracks,
@@ -174,5 +177,88 @@ describe("homeRecommendations", () => {
 
     clearHomeRecommendationsCache();
     expect(getAllCachedHomeRecommendationIds()).toEqual([]);
+  });
+
+  it("caches home feed by key, deduplicates in-flight calls, avoids caching errors, and clears with cache reset", async () => {
+    const sampleFeed: HomeFeedResponse = {
+      stage: "cold",
+      activityScore: 0,
+      onboardingStatus: "pending",
+      primaryShelf: { title: "", tracks: [] },
+      genreShelves: [],
+      communityShelf: {
+        title: "Đang thịnh hành trên MuSound",
+        subtitle: "Được nghe và yêu thích nhiều trong 30 ngày qua",
+        tracks: [trackA],
+      },
+      regionalShelf: null,
+      moods: [],
+    };
+
+    const keyA = buildHomeFeedCacheKey({
+      onboardingStatus: "completed",
+      exploreRegion: "VN",
+      tasteArtistIds: ["UC2", "UC1"],
+      tasteGenreParams: ["gB", "gA"],
+      seedIds: [trackA.id],
+    });
+    const keyASameOrderInsensitive = buildHomeFeedCacheKey({
+      onboardingStatus: "completed",
+      exploreRegion: "VN",
+      tasteArtistIds: ["UC1", "UC2"],
+      tasteGenreParams: ["gA", "gB"],
+      seedIds: [trackA.id],
+    });
+    const keyB = buildHomeFeedCacheKey({
+      onboardingStatus: "skipped",
+      exploreRegion: "US",
+    });
+    expect(keyA).toBe(keyASameOrderInsensitive);
+    expect(keyA).not.toBe(keyB);
+
+    let resolvePending!: (value: HomeFeedResponse) => void;
+    const dedupeFetcher = vi.fn(
+      () =>
+        new Promise<HomeFeedResponse>((resolve) => {
+          resolvePending = resolve;
+        })
+    );
+    const p1 = loadHomeFeed(dedupeFetcher, { cacheKey: keyA });
+    const p2 = loadHomeFeed(dedupeFetcher, { cacheKey: keyA });
+    expect(dedupeFetcher).toHaveBeenCalledTimes(1);
+
+    resolvePending(sampleFeed);
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toEqual(sampleFeed);
+    expect(r2).toEqual(sampleFeed);
+    expect(getCachedHomeFeed(keyA)).toEqual(sampleFeed);
+
+    // Subsequent call hits cache without invoking fetcher again.
+    expect(await loadHomeFeed(dedupeFetcher, { cacheKey: keyA })).toEqual(sampleFeed);
+    expect(dedupeFetcher).toHaveBeenCalledTimes(1);
+
+    // Rejected request is not cached.
+    const flakyFetcher = vi
+      .fn<() => Promise<HomeFeedResponse>>()
+      .mockRejectedValueOnce(new Error("boom"))
+      .mockResolvedValueOnce(sampleFeed);
+    await expect(loadHomeFeed(flakyFetcher, { cacheKey: keyB })).rejects.toThrow("boom");
+    expect(getCachedHomeFeed(keyB)).toBeUndefined();
+    expect(await loadHomeFeed(flakyFetcher, { cacheKey: keyB })).toEqual(sampleFeed);
+    expect(flakyFetcher).toHaveBeenCalledTimes(2);
+
+    // Force refresh bypasses cache.
+    const refreshFetcher = vi.fn(async (): Promise<HomeFeedResponse> => ({
+      ...sampleFeed,
+      activityScore: 1,
+    }));
+    const refreshed = await loadHomeFeed(refreshFetcher, { cacheKey: keyA, forceRefresh: true });
+    expect(refreshed.activityScore).toBe(1);
+    expect(refreshFetcher).toHaveBeenCalledTimes(1);
+
+    // Clearing home recommendations cache clears home feed cache too.
+    clearHomeRecommendationsCache();
+    expect(getCachedHomeFeed(keyA)).toBeUndefined();
+    expect(getCachedHomeFeed(keyB)).toBeUndefined();
   });
 });
