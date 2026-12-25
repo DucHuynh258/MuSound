@@ -240,6 +240,36 @@ describe.skipIf(!db)("communityTrending", () => {
     expect(fallbackIds).toContain(oldTrack.id);
   });
 
+  it("falls back to all-time when the 30-day window contains only junk tracks", async () => {
+    const listener = await createUser("junk-window-listener");
+    const recentJunk = await createYouTubeTrack("Nonstop 1 Hour Mix", { durationSec: 3600 });
+    const olderValid = await createYouTubeTrack("Bài Hợp Lệ Cũ Hơn 30 Ngày");
+
+    await db!.insert(playHistory).values([
+      {
+        userId: listener.id,
+        trackId: recentJunk.id,
+        playedAt: new Date("2031-05-25T00:00:00.000Z"),
+      },
+      {
+        userId: listener.id,
+        trackId: olderValid.id,
+        playedAt: new Date("2031-04-01T00:00:00.000Z"),
+      },
+    ]);
+
+    const result = await getCommunityTrending({
+      userId: listener.id,
+      limit: 100,
+      now: new Date("2031-06-01T00:00:00.000Z"),
+    });
+
+    expect(result.window).toBe("all_time");
+    const ids = result.entries.map((e) => e.track.id);
+    expect(ids).toContain(olderValid.id);
+    expect(ids).not.toContain(recentJunk.id);
+  });
+
   it("filters suppressed tracks per user and excludes junk candidates", async () => {
     const listener = await createUser("filter-listener");
     const userA = await createUser("filter-a");
