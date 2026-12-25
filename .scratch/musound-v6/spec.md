@@ -1,6 +1,6 @@
 # Đặc tả Kỹ thuật: MuSound v6.0 — Hệ thống Đề xuất Nhạc cho Người mới (Cold-Start & Warm-up)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## Problem Statement
 
