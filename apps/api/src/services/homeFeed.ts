@@ -1,8 +1,10 @@
 import {
+  type ExploreOverviewResponse,
   type ExploreRegion,
   type ExploreShelf,
   type ExploreShelfItem,
   type HomeFeedResponse,
+  type MoodGenreItem,
   type RecommendationReason,
   type SearchCandidate,
   type TasteArtist,
@@ -44,6 +46,19 @@ export const DEFAULT_HOME_FEED_LIMIT = 20;
 export const MAX_TASTE_ARTISTS_PER_FETCH = 4;
 export const MAX_TASTE_GENRES_PER_FETCH = 2;
 export const MAX_GENRE_SHELF_ITEMS = 20;
+const MIN_PRIMARY_TRACKS_FOR_SKIP_FALLBACK = 4;
+const COMMUNITY_FALLBACK_SHARE = 0.25;
+
+const REGION_DISPLAY_NAMES: Record<ExploreRegion, string> = {
+  VN: "Việt Nam",
+  US: "US-UK",
+  KR: "Hàn Quốc",
+  JP: "Nhật Bản",
+  GB: "Anh Quốc",
+};
+
+const CHART_SHELF_TITLE_PATTERN =
+  /chart|bảng xếp hạng|top|thịnh hành|trending|nổi bật|phổ biến/i;
 
 const ROTATION_CACHE_TTL_MS = 60 * 60 * 1000;
 const rotationOffsetByUser = new LRUCache<string, number>({
@@ -740,6 +755,272 @@ function interleaveByWeight(
   return { tracks: selected, reasonByTrackId };
 }
 
+function orderOverviewShelves(shelves: readonly ExploreShelf[]): ExploreShelf[] {
+  const preferred: ExploreShelf[] = [];
+  const rest: ExploreShelf[] = [];
+  for (const shelf of shelves) {
+    if (CHART_SHELF_TITLE_PATTERN.test(shelf.title)) {
+      preferred.push(shelf);
+    } else {
+      rest.push(shelf);
+    }
+  }
+  return [...preferred, ...rest];
+}
+
+async function fetchExploreOverviewSafe(
+  musicProvider: MusicProvider,
+  region: ExploreRegion
+): Promise<ExploreOverviewResponse | null> {
+  if (typeof musicProvider.getExploreOverview !== "function") {
+    return null;
+  }
+  try {
+    return await musicProvider.getExploreOverview(region);
+  } catch {
+    return null;
+  }
+}
+
+function buildRegionalShelf(
+  region: ExploreRegion,
+  overview: ExploreOverviewResponse | null
+): ExploreShelf | null {
+  if (!overview || overview.shelves.length === 0) {
+    return null;
+  }
+
+  const ordered = orderOverviewShelves(overview.shelves);
+  const items: ExploreShelfItem[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const shelf of ordered) {
+    for (const item of shelf.items) {
+      if (items.length >= MAX_GENRE_SHELF_ITEMS) {
+        break;
+      }
+      if (item.kind === "track") {
+        if (isJunkCandidate(item.track)) {
+          continue;
+        }
+        const key = `t:${item.track.sourceId}`;
+        if (seenKeys.has(key)) {
+          continue;
+        }
+        seenKeys.add(key);
+        items.push(item);
+      } else {
+        const key = `c:${item.collection.kind}:${item.collection.id}`;
+        if (seenKeys.has(key)) {
+          continue;
+        }
+        seenKeys.add(key);
+        items.push(item);
+      }
+    }
+    if (items.length >= MAX_GENRE_SHELF_ITEMS) {
+      break;
+    }
+  }
+
+  if (items.length === 0) {
+    return null;
+  }
+
+  return {
+    id: `home-regional-${region.toLowerCase()}`,
+    title: `Nổi bật tại ${REGION_DISPLAY_NAMES[region]}`,
+    subtitle: "Bảng xếp hạng và nội dung thịnh hành",
+    items,
+  };
+}
+
+function buildRegionalFallbackCandidates(
+  region: ExploreRegion,
+  overview: ExploreOverviewResponse | null
+): TasteCandidateItem[] {
+  if (!overview || overview.shelves.length === 0) {
+    return [];
+  }
+
+  const regionName = REGION_DISPLAY_NAMES[region];
+  const ordered = orderOverviewShelves(overview.shelves);
+  const seenSourceIds = new Set<string>();
+  const candidates: TasteCandidateItem[] = [];
+  let rank = 0;
+
+  for (const shelf of ordered) {
+    for (const item of shelf.items) {
+      if (item.kind !== "track") {
+        continue;
+      }
+      const sid = item.track.sourceId.trim();
+      if (!sid || seenSourceIds.has(sid) || isJunkCandidate(item.track)) {
+        continue;
+      }
+      seenSourceIds.add(sid);
+      candidates.push({
+        candidate: item.track,
+        baseScore: 1 / (1 + rank * 0.05),
+        rank,
+        reason: {
+          kind: "regional_chart",
+          label: `Nổi bật tại ${regionName}`,
+        },
+      });
+      rank += 1;
+    }
+  }
+
+  return candidates;
+}
+
+function buildCommunityFallbackCandidates(
+  entries: readonly CommunityTrendingEntry[],
+  tasteSignals: UserTasteSignals
+): TasteCandidateItem[] {
+  const candidates: TasteCandidateItem[] = [];
+  let rank = 0;
+
+  for (const entry of entries) {
+    if (
+      tasteSignals.suppressedTrackIds.has(entry.track.id) ||
+      tasteSignals.heardTrackIds.has(entry.track.id)
+    ) {
+      continue;
+    }
+    const sKey = songKey(entry.track.title, entry.track.artist);
+    if (sKey !== "|" && tasteSignals.heardSongKeys.has(sKey)) {
+      continue;
+    }
+    const candidate = candidateFromTrackRow(entry.track);
+    if (!candidate || isJunkCandidate(candidate)) {
+      continue;
+    }
+    candidates.push({
+      candidate,
+      baseScore: 1 / (1 + rank * 0.05),
+      rank,
+      reason: {
+        kind: "community_trending",
+        label: "Đang thịnh hành trên MuSound",
+      },
+    });
+    rank += 1;
+  }
+
+  return candidates;
+}
+
+function blendRegionalAndCommunity(input: {
+  regionalTracks: readonly TrackRow[];
+  regionalReasons: Record<string, RecommendationReason>;
+  communityTracks: readonly TrackRow[];
+  communityReasons: Record<string, RecommendationReason>;
+  limit: number;
+}): {
+  tracks: TrackRow[];
+  reasonByTrackId: Record<string, RecommendationReason>;
+  regionalCount: number;
+  communityCount: number;
+} {
+  const { regionalTracks, regionalReasons, communityTracks, communityReasons, limit } = input;
+  const maxCommunity =
+    regionalTracks.length === 0 ? limit : Math.floor(limit * COMMUNITY_FALLBACK_SHARE);
+
+  const selected: TrackRow[] = [];
+  const reasonByTrackId: Record<string, RecommendationReason> = {};
+  const seenTrackIds = new Set<string>();
+  const seenSongKeys = new Set<string>();
+  const artistCounts = new Map<string, number>();
+
+  let regIdx = 0;
+  let commIdx = 0;
+  let regionalCount = 0;
+  let communityCount = 0;
+
+  const tryPush = (row: TrackRow, reason: RecommendationReason): boolean => {
+    if (seenTrackIds.has(row.id)) {
+      return false;
+    }
+    const sKey = songKey(row.title, row.artist);
+    if (sKey !== "|" && seenSongKeys.has(sKey)) {
+      return false;
+    }
+    const artistKey = normalizeArtistKey(row.artist);
+    if (artistKey) {
+      const count = artistCounts.get(artistKey) ?? 0;
+      if (count >= MAX_TRACKS_PER_ARTIST_IN_BATCH) {
+        return false;
+      }
+      artistCounts.set(artistKey, count + 1);
+    }
+    seenTrackIds.add(row.id);
+    if (sKey !== "|") {
+      seenSongKeys.add(sKey);
+    }
+    selected.push(row);
+    reasonByTrackId[row.id] = reason;
+    return true;
+  };
+
+  const pullNextRegional = (): boolean => {
+    while (regIdx < regionalTracks.length) {
+      const row = regionalTracks[regIdx++]!;
+      const reason = regionalReasons[row.id] ?? {
+        kind: "regional_chart",
+        label: "Nổi bật theo khu vực",
+      };
+      if (tryPush(row, reason)) {
+        regionalCount += 1;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const pullNextCommunity = (): boolean => {
+    if (communityCount >= maxCommunity) {
+      return false;
+    }
+    while (commIdx < communityTracks.length) {
+      const row = communityTracks[commIdx++]!;
+      const reason = communityReasons[row.id] ?? {
+        kind: "community_trending",
+        label: "Đang thịnh hành trên MuSound",
+      };
+      if (tryPush(row, reason)) {
+        communityCount += 1;
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // Interleave ~3 regional tracks per 1 community track so both appear early.
+  while (selected.length < limit) {
+    let addedInRound = false;
+    for (let r = 0; r < 3 && selected.length < limit; r += 1) {
+      if (pullNextRegional()) {
+        addedInRound = true;
+      }
+    }
+    if (selected.length < limit && pullNextCommunity()) {
+      addedInRound = true;
+    }
+    if (!addedInRound) {
+      break;
+    }
+  }
+
+  // Top up remaining slots from regional if community cap stopped early.
+  while (selected.length < limit && pullNextRegional()) {
+    // Keep filling
+  }
+
+  return { tracks: selected, reasonByTrackId, regionalCount, communityCount };
+}
+
 export async function getHomeRecommendationsFeed(input: {
   musicProvider: MusicProvider;
   userId: string;
@@ -787,6 +1068,14 @@ export async function getHomeRecommendationsFeed(input: {
       limit: safeLimit,
     });
 
+    let regionalShelf: ExploreShelf | null = null;
+    let moods: MoodGenreItem[] = [];
+    if (guarded.tracks.length < MIN_PRIMARY_TRACKS_FOR_SKIP_FALLBACK) {
+      const overview = await fetchExploreOverviewSafe(input.musicProvider, prefs.exploreRegion);
+      regionalShelf = buildRegionalShelf(prefs.exploreRegion, overview);
+      moods = overview?.moods ?? [];
+    }
+
     return {
       stage,
       activityScore,
@@ -799,8 +1088,62 @@ export async function getHomeRecommendationsFeed(input: {
       },
       genreShelves,
       communityShelf,
-      regionalShelf: null,
-      moods: [],
+      regionalShelf,
+      moods,
+    };
+  }
+
+  if (stage === "cold" && !hasTasteProfile) {
+    const overview = await fetchExploreOverviewSafe(input.musicProvider, prefs.exploreRegion);
+    const regionalShelf = buildRegionalShelf(prefs.exploreRegion, overview);
+    const moods = overview?.moods ?? [];
+    const regionalCandidates = buildRegionalFallbackCandidates(prefs.exploreRegion, overview);
+    const communityCandidates = buildCommunityFallbackCandidates(community.entries, tasteSignals);
+
+    const [guardedRegional, guardedCommunity] = await Promise.all([
+      applyFeedQualityGuards({
+        candidates: regionalCandidates,
+        tasteSignals,
+        limit: Math.max(safeLimit, regionalCandidates.length),
+      }),
+      applyFeedQualityGuards({
+        candidates: communityCandidates,
+        tasteSignals,
+        limit: Math.max(safeLimit, communityCandidates.length),
+      }),
+    ]);
+
+    const blended = blendRegionalAndCommunity({
+      regionalTracks: guardedRegional.tracks,
+      regionalReasons: guardedRegional.reasonByTrackId,
+      communityTracks: guardedCommunity.tracks,
+      communityReasons: guardedCommunity.reasonByTrackId,
+      limit: safeLimit,
+    });
+
+    const subtitle =
+      blended.regionalCount > 0 && blended.communityCount > 0
+        ? "Kết hợp bảng xếp hạng khu vực và cộng đồng MuSound"
+        : blended.regionalCount > 0
+          ? `Bảng xếp hạng tại ${REGION_DISPLAY_NAMES[prefs.exploreRegion]}`
+          : blended.communityCount > 0
+            ? "Đang được cộng đồng MuSound nghe nhiều"
+            : undefined;
+
+    return {
+      stage,
+      activityScore,
+      onboardingStatus: prefs.onboardingStatus,
+      primaryShelf: {
+        title: blended.tracks.length > 0 ? "Gợi ý nổi bật hôm nay" : "",
+        subtitle,
+        tracks: blended.tracks.map(toPublicTrack),
+        reasonByTrackId: blended.reasonByTrackId,
+      },
+      genreShelves: [],
+      communityShelf,
+      regionalShelf,
+      moods,
     };
   }
 

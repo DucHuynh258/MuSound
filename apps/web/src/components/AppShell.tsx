@@ -138,7 +138,8 @@ export function AppShell() {
   const [selectedCollection, setSelectedCollection] = useState<SelectedCollection | null>(null);
   const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
   const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
-  const [showEditTasteWizard, setShowEditTasteWizard] = useState(false);
+  const [manualWizardMode, setManualWizardMode] = useState<"initial" | "edit" | null>(null);
+  const [skippedBannerDismissed, setSkippedBannerDismissed] = useState(false);
   const sidebarCreatePresence = useAnimatedPresence(showSidebarCreatePlaylist, { durationMs: 260 });
   const [loggingOut, setLoggingOut] = useState(false);
   const offlineInitializedRef = useRef(false);
@@ -234,7 +235,8 @@ export function AppShell() {
       resetPreferences();
       clearHomeRecommendationsCache();
       setSelectedCollection(null);
-      setShowEditTasteWizard(false);
+      setManualWizardMode(null);
+      setSkippedBannerDismissed(false);
       await logout();
       router.replace("/login");
     } finally {
@@ -311,8 +313,8 @@ export function AppShell() {
     likesCount: likedTracks.length,
     playlistsCount: playlists.length,
   });
-  const onboardingOpen = showEditTasteWizard || shouldAutoShowOnboarding;
-  const onboardingMode: "initial" | "edit" = showEditTasteWizard ? "edit" : "initial";
+  const onboardingOpen = manualWizardMode !== null || shouldAutoShowOnboarding;
+  const onboardingMode: "initial" | "edit" = manualWizardMode ?? "initial";
 
   return (
     <div className="flex min-h-dvh flex-col overflow-x-clip min-[900px]:flex-row">
@@ -795,7 +797,7 @@ export function AppShell() {
               <div className="mt-5 border-t border-[var(--separator)] pt-4">
                 <button
                   type="button"
-                  onClick={() => setShowEditTasteWizard(true)}
+                  onClick={() => setManualWizardMode("edit")}
                   className="apple-press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--fill-subtle)] px-4 text-[15px] font-semibold text-[var(--accent-text)] hover:opacity-85"
                 >
                   <Sparkles className="h-4 w-4" aria-hidden="true" />
@@ -846,6 +848,9 @@ export function AppShell() {
           <HomeView
             displayName={displayName}
             initial={initial}
+            skippedBannerDismissed={skippedBannerDismissed}
+            onDismissSkippedBanner={() => setSkippedBannerDismissed(true)}
+            onOpenOnboarding={() => setManualWizardMode("initial")}
             onOpenAccount={handleOpenAccount}
             onOpenExplore={() => handleNavigateTab("explore")}
             onExploreSearch={() => handleNavigateTab("search")}
@@ -892,7 +897,7 @@ export function AppShell() {
       <OnboardingWizard
         open={onboardingOpen}
         mode={onboardingMode}
-        onClose={() => setShowEditTasteWizard(false)}
+        onClose={() => setManualWizardMode(null)}
       />
       <ToastViewport />
 
