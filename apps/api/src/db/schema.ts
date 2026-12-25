@@ -5,6 +5,9 @@ import type {
   LyricsSource,
   LyricsStatus,
   NonMusicSegment,
+  OnboardingStatus,
+  TasteArtist,
+  TasteGenre,
   TrackSourceType,
 } from "@musound/shared";
 import {
@@ -166,6 +169,13 @@ export const userPreferences = pgTable("user_preferences", {
   discoveryMode: text("discovery_mode").$type<DiscoveryMode>().default("balanced").notNull(),
   exploreRegion: text("explore_region").$type<ExploreRegion>().default("VN").notNull(),
   recentSearches: jsonb("recent_searches").$type<string[]>().default([]).notNull(),
+  onboardingStatus: text("onboarding_status")
+    .$type<OnboardingStatus>()
+    .default("pending")
+    .notNull(),
+  onboardingCompletedAt: timestamp("onboarding_completed_at", { withTimezone: true }),
+  tasteArtists: jsonb("taste_artists").$type<TasteArtist[]>().default([]).notNull(),
+  tasteGenres: jsonb("taste_genres").$type<TasteGenre[]>().default([]).notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 

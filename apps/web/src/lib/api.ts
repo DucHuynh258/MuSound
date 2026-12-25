@@ -2,6 +2,7 @@ import {
   type ApiErrorResponse,
   type AuthResponse,
   type CacheTriggerResponse,
+  type CompleteOnboardingInput,
   type CreatePlaylistInput,
   DESKTOP_CLIENT_HEADER,
   DESKTOP_CLIENT_VALUE,
@@ -23,6 +24,8 @@ import {
   type LogoutResponse,
   type LyricsSearchCandidate,
   type LyricsSearchResponse,
+  type OnboardingArtistSearchResponse,
+  type OnboardingSuggestionsResponse,
   type Playlist,
   type PlaylistDetail,
   type PlaylistDetailResponse,
@@ -323,6 +326,55 @@ export async function updateUserPreferences(
   const res = await apiFetch<UserPreferencesResponse>("/api/preferences", {
     method: "PATCH",
     body: JSON.stringify(input),
+  });
+  return res.preferences;
+}
+
+export async function fetchOnboardingSuggestions(options?: {
+  region?: ExploreRegion;
+  genres?: readonly string[];
+}): Promise<OnboardingSuggestionsResponse> {
+  const params = new URLSearchParams();
+  if (options?.region) {
+    params.set("region", options.region);
+  }
+  if (options?.genres && options.genres.length > 0) {
+    params.set("genres", options.genres.slice(0, 2).join(","));
+  }
+  const suffix = params.toString();
+  return apiFetch<OnboardingSuggestionsResponse>(
+    `/api/onboarding/suggestions${suffix ? `?${suffix}` : ""}`,
+    { method: "GET" }
+  );
+}
+
+export async function searchOnboardingArtists(
+  query: string,
+  region?: ExploreRegion
+): Promise<OnboardingArtistSearchResponse> {
+  const params = new URLSearchParams({ q: query });
+  if (region) {
+    params.set("region", region);
+  }
+  return apiFetch<OnboardingArtistSearchResponse>(
+    `/api/onboarding/artists/search?${params.toString()}`,
+    { method: "GET" }
+  );
+}
+
+export async function completeOnboardingApi(
+  input: CompleteOnboardingInput
+): Promise<UserPreferences> {
+  const res = await apiFetch<UserPreferencesResponse>("/api/onboarding/complete", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+  return res.preferences;
+}
+
+export async function skipOnboardingApi(): Promise<UserPreferences> {
+  const res = await apiFetch<UserPreferencesResponse>("/api/onboarding/skip", {
+    method: "POST",
   });
   return res.preferences;
 }
