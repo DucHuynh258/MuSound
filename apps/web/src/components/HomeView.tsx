@@ -323,7 +323,7 @@ export function HomeView({
       : "Album từ nghệ sĩ bạn thích";
 
   useEffect(() => {
-    if (!seedKey || cachedRecommendations !== undefined) {
+    if (!seedKey || cachedRecommendations !== undefined || showPrimaryFeedShelf || homeFeedLoading) {
       return;
     }
 
@@ -344,7 +344,7 @@ export function HomeView({
     return () => {
       cancelled = true;
     };
-  }, [seedKey, seedIds, cachedRecommendations]);
+  }, [seedKey, seedIds, cachedRecommendations, showPrimaryFeedShelf, homeFeedLoading]);
 
   const rawRelatedTracks = useMemo(() => {
     if (!seedKey) {

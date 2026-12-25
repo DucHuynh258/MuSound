@@ -113,10 +113,8 @@ export function createRecommendationsRouter(musicProvider: MusicProvider): Route
 
     const rawMode = typeof req.query.mode === "string" ? req.query.mode.trim() : "";
     const parsedMode = rawMode ? discoveryModeSchema.safeParse(rawMode) : null;
-    const mode =
-      parsedMode && parsedMode.success
-        ? parsedMode.data
-        : (await getUserPreferences(userId)).discoveryMode;
+    const prefs = !parsedMode?.success || !radio ? await getUserPreferences(userId) : null;
+    const mode = parsedMode && parsedMode.success ? parsedMode.data : prefs!.discoveryMode;
 
     const result = await getRecommendations({
       database: db,
@@ -127,6 +125,12 @@ export function createRecommendationsRouter(musicProvider: MusicProvider): Route
       limit,
       mode,
       radio,
+      ...(radio || !prefs
+        ? {}
+        : {
+            tasteArtists: prefs.tasteArtists,
+            exploreRegion: prefs.exploreRegion,
+          }),
     });
 
     res.status(200).json(

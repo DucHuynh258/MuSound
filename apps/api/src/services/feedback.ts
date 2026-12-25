@@ -1,4 +1,8 @@
-import type { TrackFeedbackEvent } from "@musound/shared";
+import {
+  type RecommendationStage,
+  type TrackFeedbackEvent,
+  WARMUP_ACTIVITY_THRESHOLD,
+} from "@musound/shared";
 import { and, desc, eq, gt, notInArray, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { likes, playHistory, trackFeedback, tracks } from "../db/schema.js";
@@ -244,6 +248,16 @@ export function normalizeArtistKey(artist: string): string {
   return primary.replace(/\s+/g, " ").trim();
 }
 
+export function classifyRecommendationStage(activityScore: number): RecommendationStage {
+  if (activityScore <= 0) {
+    return "cold";
+  }
+  if (activityScore < WARMUP_ACTIVITY_THRESHOLD) {
+    return "warming";
+  }
+  return "warm";
+}
+
 export interface UserTasteSignals {
   suppressedTrackIds: Set<string>;
   trackScoreByTrackId: Map<string, number>;
@@ -256,6 +270,10 @@ export interface UserTasteSignals {
   recentCooldownSongKeys: Set<string>;
   recent3DayTrackIds: Set<string>;
   recentSessionArtistKeys: Set<string>;
+  positivePlayedTrackIds: Set<string>;
+  likedTrackCount: number;
+  activityScore: number;
+  stage: RecommendationStage;
 }
 
 export async function getUserTasteSignals(userId: string): Promise<UserTasteSignals> {
@@ -270,6 +288,7 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
   const recentCooldownSongKeys = new Set<string>();
   const recent3DayTrackIds = new Set<string>();
   const recentSessionArtistKeys = new Set<string>();
+  const positivePlayedTrackIds = new Set<string>();
 
   if (!db) {
     return {
@@ -284,6 +303,10 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
       recentCooldownSongKeys,
       recent3DayTrackIds,
       recentSessionArtistKeys,
+      positivePlayedTrackIds,
+      likedTrackCount: 0,
+      activityScore: 0,
+      stage: "cold",
     };
   }
 
@@ -366,6 +389,10 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
   for (let i = 0; i < historyRows.length; i += 1) {
     const row = historyRows[i]!;
     heardTrackIds.add(row.trackId);
+    const trackScore = trackScoreByTrackId.get(row.trackId) ?? 0;
+    if (trackScore >= -0.5 && !suppressedTrackIds.has(row.trackId)) {
+      positivePlayedTrackIds.add(row.trackId);
+    }
     const sKey = songKey(row.title, row.artist);
     if (sKey !== "|") {
       heardSongKeys.add(sKey);
@@ -391,6 +418,10 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
     }
   }
 
+  const likedTrackCount = likedTrackIds.size;
+  const activityScore = positivePlayedTrackIds.size + 2 * likedTrackCount;
+  const stage = classifyRecommendationStage(activityScore);
+
   return {
     suppressedTrackIds,
     trackScoreByTrackId,
@@ -403,6 +434,10 @@ export async function getUserTasteSignals(userId: string): Promise<UserTasteSign
     recentCooldownSongKeys,
     recent3DayTrackIds,
     recentSessionArtistKeys,
+    positivePlayedTrackIds,
+    likedTrackCount,
+    activityScore,
+    stage,
   };
 }
 
