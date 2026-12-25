@@ -389,6 +389,13 @@
   will-change: clip-path, transform, opacity;
 }
 
+.np-immersive.apple-transition-dock {
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
 .apple-transition-dock[data-state="closed"] {
   transform: translate3d(0px, 0px, 0) scale(1);
   clip-path: var(--np-dock-clip, inset(712px 16px 80px 16px round 36px));
@@ -463,6 +470,12 @@
   visibility: hidden;
   pointer-events: none;
   transition: none !important;
+}
+
+[data-player-artwork-target].apple-press,
+[data-player-play-target].apple-press,
+[data-player-next-target].apple-press {
+  transition-property: transform, background-color, color, border-color;
 }
 
 [data-player-artwork-target][data-artwork-flying="true"],
@@ -731,6 +744,16 @@
     box-shadow var(--duration-fast) var(--ease-apple);
 }
 
+.apple-dock-mini-inner {
+  padding-right: 6px;
+  transition: padding-right 330ms var(--ease-dock-snappy) 0ms;
+}
+
+.apple-dock-mini[data-collapsed="true"] .apple-dock-mini-inner {
+  padding-right: 4px;
+  transition: padding-right 330ms var(--ease-dock-snappy) 35ms;
+}
+
 .apple-dock-mini-subtitle {
   max-height: 18px;
   opacity: 1;
@@ -755,9 +778,9 @@
   overflow: hidden;
   flex-shrink: 0;
   transition:
-    width var(--duration-dock-morph) var(--ease-dock-morph),
+    width 330ms var(--ease-dock-snappy) 0ms,
     opacity 160ms ease-out 60ms,
-    transform 280ms var(--ease-dock-morph);
+    transform 280ms var(--ease-dock-morph) 0ms;
 }
 
 .apple-dock-mini[data-collapsed="true"] .apple-dock-skip-btn {
@@ -766,9 +789,9 @@
   transform: scale(0.55);
   pointer-events: none;
   transition:
-    width 300ms var(--ease-apple-exit),
-    opacity 100ms ease-out,
-    transform 180ms var(--ease-apple-exit);
+    width 330ms var(--ease-dock-snappy) 35ms,
+    opacity 100ms ease-out 35ms,
+    transform 180ms var(--ease-dock-snappy) 35ms;
 }
 
 .apple-dock-tabs-shell {

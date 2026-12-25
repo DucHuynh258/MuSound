@@ -419,6 +419,7 @@ export function setPlayerArtworkTargetHidden(
     el.setAttribute("data-artwork-flying", "true");
   } else {
     el.removeAttribute("data-artwork-flying");
+    el.removeAttribute("data-shared-flying");
   }
 }
 
@@ -580,23 +581,32 @@ export function measurePlayerSharedTarget(
 
 export function setPlayerSharedTargetsHidden(
   target: PlayerDockTarget,
-  hidden: boolean
+  hidden: boolean,
+  options?: {
+    artwork?: boolean;
+    title?: boolean;
+    play?: boolean;
+    next?: boolean;
+  }
 ): void {
   if (typeof document === "undefined") {
     return;
   }
-  const attrs = [
-    "data-player-artwork-target",
-    "data-player-title-target",
-    "data-player-play-target",
-    "data-player-next-target",
+  const entries: readonly {
+    attr: string;
+    enabled: boolean;
+  }[] = [
+    { attr: "data-player-artwork-target", enabled: options?.artwork ?? true },
+    { attr: "data-player-title-target", enabled: options?.title ?? true },
+    { attr: "data-player-play-target", enabled: options?.play ?? true },
+    { attr: "data-player-next-target", enabled: options?.next ?? true },
   ];
-  for (const attr of attrs) {
+  for (const { attr, enabled } of entries) {
     const el = document.querySelector<HTMLElement>(`[${attr}="${target}"]`);
     if (!el) {
       continue;
     }
-    if (hidden) {
+    if (hidden && enabled) {
       el.setAttribute("data-shared-flying", "true");
     } else {
       el.removeAttribute("data-shared-flying");

@@ -125,11 +125,11 @@ export function computeMusicLightEnergy(
     }
   }
 
-  const wave1 = 0.5 + 0.5 * Math.sin(safeElapsed * 2.15);
-  const wave2 = 0.5 + 0.5 * Math.sin(safeElapsed * 3.4 + 1.1);
-  const rhythm = wave1 * 0.62 + wave2 * 0.38;
+  const wave1 = 0.5 + 0.5 * Math.sin(safeElapsed * 1.65);
+  const wave2 = 0.5 + 0.5 * Math.sin(safeElapsed * 2.85 + 1.1);
+  const rhythm = wave1 * 0.65 + wave2 * 0.35;
 
-  return clamp(localEnergy * (0.42 + 0.58 * rhythm), 0.12, 0.85);
+  return clamp(localEnergy * (0.28 + 0.72 * rhythm), 0.12, 0.92);
 }
 
 export function computeBackdropLightFrame(
@@ -149,14 +149,14 @@ export function computeBackdropLightFrame(
 
   if (subdued) {
     return {
-      veilOpacity: roundTo(0.66 - e * 0.14, 3),
-      orbOpacity: roundTo(0.36 + e * 0.14, 3),
+      veilOpacity: roundTo(0.72 - e * 0.2, 3),
+      orbOpacity: roundTo(0.32 + e * 0.2, 3),
     };
   }
 
   return {
-    veilOpacity: roundTo(0.38 - e * 0.28, 3),
-    orbOpacity: roundTo(0.62 + e * 0.26, 3),
+    veilOpacity: roundTo(0.56 - e * 0.5, 3),
+    orbOpacity: roundTo(0.48 + e * 0.48, 3),
   };
 }
 
@@ -174,7 +174,7 @@ export function computeArtworkHaloFrame(
   }
 
   return {
-    opacity: roundTo(0.44 + e * 0.24, 3),
-    scale: roundTo(1.02 + e * 0.07, 4),
+    opacity: roundTo(0.38 + e * 0.4, 3),
+    scale: roundTo(1.01 + e * 0.12, 4),
   };
 }

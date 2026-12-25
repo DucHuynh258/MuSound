@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, importExternalCollection } from "../lib/api";
+import { primeAudioPlayback } from "../lib/audioGestureUnlock";
 import { formatDuration } from "../lib/format";
 import { useExploreStore } from "../store/exploreStore";
 import { useLibraryStore } from "../store/libraryStore";
@@ -113,6 +114,7 @@ export function ExternalCollectionDetailView({
     if (!detail || detail.tracks.length === 0 || startingPlayback) {
       return;
     }
+    primeAudioPlayback({ forceWhenPaused: true });
     const runId = ++playRunRef.current;
     const ordered = shuffle ? shuffleArray(detail.tracks) : detail.tracks;
     setStartingPlayback(true);
@@ -156,6 +158,7 @@ export function ExternalCollectionDetailView({
       togglePlayPause();
       return;
     }
+    primeAudioPlayback({ forceWhenPaused: true });
     const actionKey = `play:${candidate.sourceId}`;
     setPendingKey(actionKey);
     try {

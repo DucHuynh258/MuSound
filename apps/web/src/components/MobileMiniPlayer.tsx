@@ -47,11 +47,7 @@ export function MobileMiniPlayer({ isCollapsed = false }: MobileMiniPlayerProps)
         data-collapsed={isCollapsed ? "true" : "false"}
         className="apple-dock-glass apple-dock-mini pointer-events-auto overflow-hidden rounded-full"
       >
-        <div
-          className={`flex h-full items-center gap-1 transition-[padding] duration-300 ${
-            isCollapsed ? "pr-1" : "pr-1.5"
-          }`}
-        >
+        <div className="apple-dock-mini-inner flex h-full items-center gap-1">
           <button
             type="button"
             onClick={openPlayerSheet}
@@ -69,6 +65,8 @@ export function MobileMiniPlayer({ isCollapsed = false }: MobileMiniPlayerProps)
                 sizeClass="h-9 w-9"
                 iconSizeClass="h-4 w-4"
                 roundedClass="rounded-lg"
+                quality="high"
+                priority
               />
             </span>
             <div className="min-w-0 flex-1">

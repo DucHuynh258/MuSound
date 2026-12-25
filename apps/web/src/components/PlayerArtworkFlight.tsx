@@ -28,7 +28,9 @@ export interface ActiveArtworkFlight {
   geometry?: ArtworkFlightGeometry | null;
   title?: TitleFlightGeometry | null;
   playButton?: ButtonFlightGeometry | null;
+  playButtonColor?: string;
   nextButton?: ButtonFlightGeometry | null;
+  nextButtonColor?: string;
   titleText?: string;
   subdued?: boolean;
 }
@@ -58,7 +60,9 @@ function ArtworkFlightSurface({
   const artworkRef = useRef<HTMLDivElement | null>(null);
   const titleRef = useRef<HTMLDivElement | null>(null);
   const playRef = useRef<HTMLDivElement | null>(null);
+  const playIconRef = useRef<HTMLSpanElement | null>(null);
   const nextRef = useRef<HTMLDivElement | null>(null);
+  const nextIconRef = useRef<HTMLSpanElement | null>(null);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
@@ -168,6 +172,15 @@ function ArtworkFlightSurface({
         ])
       : null;
 
+    if (geometry && !isEnter) {
+      startAnimation(
+        artworkRef.current,
+        [{ opacity: 1 }, { opacity: 1, offset: 0.88 }, { opacity: 0 }],
+        duration,
+        "ease-out"
+      );
+    }
+
     const primaryAnimation = shellAnimation ?? artworkAnimation;
 
     if (title) {
@@ -178,30 +191,46 @@ function ArtworkFlightSurface({
     }
 
     if (playButton) {
+      const miniPlayColor = flight.playButtonColor || "#ffffff";
       startAnimation(playRef.current, [
         {
           transform: playButton.startTransform,
           backgroundColor: playButton.startBg,
+          color: isEnter ? miniPlayColor : "#ffffff",
           opacity: playButton.startOpacity,
         },
         {
           transform: playButton.endTransform,
           backgroundColor: playButton.endBg,
+          color: isEnter ? "#ffffff" : miniPlayColor,
           opacity: playButton.endOpacity,
         },
+      ]);
+      // Match mobile mini Play icon (19px) vs hero Play icon (32px * 44/64 = 22px).
+      startAnimation(playIconRef.current, [
+        { transform: isEnter ? "scale(0.8636)" : "scale(1)" },
+        { transform: isEnter ? "scale(1)" : "scale(0.8636)" },
       ]);
     }
 
     if (nextButton) {
+      const miniNextColor = flight.nextButtonColor || "#ffffff";
       startAnimation(nextRef.current, [
         {
           transform: nextButton.startTransform,
+          color: isEnter ? miniNextColor : "#ffffff",
           opacity: nextButton.startOpacity,
         },
         {
           transform: nextButton.endTransform,
+          color: isEnter ? "#ffffff" : miniNextColor,
           opacity: nextButton.endOpacity,
         },
+      ]);
+      // Match mobile mini Next icon (18px) vs hero Next icon (32px * 40/48 = 26.67px).
+      startAnimation(nextIconRef.current, [
+        { transform: isEnter ? "scale(0.675)" : "scale(1)" },
+        { transform: isEnter ? "scale(1)" : "scale(0.675)" },
       ]);
     }
 
@@ -331,25 +360,35 @@ function ArtworkFlightSurface({
         <div
           ref={playRef}
           aria-hidden="true"
-          className="pointer-events-none fixed left-0 top-0 z-50 flex items-center justify-center rounded-full text-white"
+          className="pointer-events-none fixed left-0 top-0 z-50 flex items-center justify-center rounded-full"
           style={{
             width: `${playButton.width}px`,
             height: `${playButton.height}px`,
             transformOrigin: "center center",
             transform: playButton.startTransform,
             backgroundColor: playButton.startBg,
+            color: isEnter ? flight.playButtonColor || "#ffffff" : "#ffffff",
             opacity: playButton.startOpacity,
-            willChange: "transform, background-color",
+            willChange: "transform, background-color, color",
           }}
         >
-          {isPlaying ? (
-            <Pause className="h-8 w-8 fill-current" aria-hidden="true" />
-          ) : (
-            <Play
-              className="h-8 w-8 translate-x-[1px] fill-current"
-              aria-hidden="true"
-            />
-          )}
+          <span
+            ref={playIconRef}
+            className="inline-flex items-center justify-center"
+            style={{
+              transform: isEnter ? "scale(0.8636)" : "scale(1)",
+              willChange: "transform",
+            }}
+          >
+            {isPlaying ? (
+              <Pause className="h-8 w-8 fill-current" aria-hidden="true" />
+            ) : (
+              <Play
+                className="h-8 w-8 translate-x-[1px] fill-current"
+                aria-hidden="true"
+              />
+            )}
+          </span>
         </div>
       ) : null}
 
@@ -357,17 +396,27 @@ function ArtworkFlightSurface({
         <div
           ref={nextRef}
           aria-hidden="true"
-          className="pointer-events-none fixed left-0 top-0 z-50 flex items-center justify-center text-white"
+          className="pointer-events-none fixed left-0 top-0 z-50 flex items-center justify-center"
           style={{
             width: `${nextButton.width}px`,
             height: `${nextButton.height}px`,
             transformOrigin: "center center",
             transform: nextButton.startTransform,
+            color: isEnter ? flight.nextButtonColor || "#ffffff" : "#ffffff",
             opacity: nextButton.startOpacity,
-            willChange: "transform",
+            willChange: "transform, color",
           }}
         >
-          <SkipForward className="h-8 w-8 fill-current" aria-hidden="true" />
+          <span
+            ref={nextIconRef}
+            className="inline-flex items-center justify-center"
+            style={{
+              transform: isEnter ? "scale(0.675)" : "scale(1)",
+              willChange: "transform",
+            }}
+          >
+            <SkipForward className="h-8 w-8 fill-current" aria-hidden="true" />
+          </span>
         </div>
       ) : null}
     </>

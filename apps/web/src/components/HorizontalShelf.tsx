@@ -204,7 +204,7 @@ export function ShelfCard({
     };
   }, [menuOpen]);
 
-  const playBadgeClass = `apple-press absolute bottom-2 right-2 z-10 flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white shadow-md min-[900px]:h-10 min-[900px]:w-10 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
+  const playBadgeClass = `apple-press absolute bottom-2 right-2 z-10 hidden h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-full text-white shadow-md min-[900px]:flex min-[900px]:h-10 min-[900px]:w-10 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px] ${
     isCurrent || isLoadingPlay
       ? "opacity-100 min-[900px]:translate-y-0"
       : "opacity-100 min-[900px]:translate-y-1 min-[900px]:opacity-0 min-[900px]:group-hover:translate-y-0 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:translate-y-0 min-[900px]:group-focus-within:opacity-100"

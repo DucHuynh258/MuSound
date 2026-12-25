@@ -62,12 +62,12 @@ describe("computeMusicLightEnergy", () => {
 
     expect(a1).toBe(a2);
     expect(a1).toBeGreaterThanOrEqual(0.12);
-    expect(a1).toBeLessThanOrEqual(0.85);
+    expect(a1).toBeLessThanOrEqual(0.92);
     expect(b).toBeGreaterThanOrEqual(0.12);
-    expect(b).toBeLessThanOrEqual(0.85);
+    expect(b).toBeLessThanOrEqual(0.92);
     expect(b).not.toBe(a1);
     expect(noDuration).toBeGreaterThanOrEqual(0.12);
-    expect(noDuration).toBeLessThanOrEqual(0.85);
+    expect(noDuration).toBeLessThanOrEqual(0.92);
   });
 });
 
@@ -90,12 +90,12 @@ describe("computeBackdropLightFrame", () => {
     const playingPeak = computeBackdropLightFrame(1, { isPlaying: true });
 
     expect(playingRest).toEqual({
-      veilOpacity: 0.38,
-      orbOpacity: 0.62,
+      veilOpacity: 0.56,
+      orbOpacity: 0.48,
     });
     expect(playingPeak).toEqual({
-      veilOpacity: 0.1,
-      orbOpacity: 0.88,
+      veilOpacity: 0.06,
+      orbOpacity: 0.96,
     });
   });
 
@@ -107,7 +107,7 @@ describe("computeBackdropLightFrame", () => {
 
     expect(subduedPeak).toEqual({
       veilOpacity: 0.52,
-      orbOpacity: 0.5,
+      orbOpacity: 0.52,
     });
   });
 });
@@ -122,12 +122,12 @@ describe("computeArtworkHaloFrame", () => {
 
   it("expands and glows gently with music energy while playing", () => {
     expect(computeArtworkHaloFrame(0, true)).toEqual({
-      opacity: 0.44,
-      scale: 1.02,
+      opacity: 0.38,
+      scale: 1.01,
     });
     expect(computeArtworkHaloFrame(1, true)).toEqual({
-      opacity: 0.68,
-      scale: 1.09,
+      opacity: 0.78,
+      scale: 1.13,
     });
   });
 });

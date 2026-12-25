@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
 import { ApiError, importExternalCollection } from "../lib/api";
+import { primeAudioPlayback } from "../lib/audioGestureUnlock";
 import { desktopBridge } from "../lib/desktopBridge";
 import { formatDuration } from "../lib/format";
 import { useExploreStore } from "../store/exploreStore";
@@ -309,6 +310,7 @@ export function YouTubeSearchView({
     }
 
     if (extractYouTubeVideoId(trimmed)) {
+      primeAudioPlayback({ forceWhenPaused: true });
       try {
         const track = await resolveUrl(trimmed, null);
         playTrack(track);
@@ -366,6 +368,7 @@ export function YouTubeSearchView({
       return;
     }
 
+    primeAudioPlayback({ forceWhenPaused: true });
     setActionPending(candidate.sourceId, "play", true);
     try {
       const track = await resolveCandidate(candidate);
@@ -380,6 +383,7 @@ export function YouTubeSearchView({
   }
 
   async function handleStartRadioCandidate(candidate: SearchCandidate) {
+    primeAudioPlayback({ forceWhenPaused: true });
     setActionPending(candidate.sourceId, "radio", true);
     try {
       const track = await resolveCandidate(candidate);

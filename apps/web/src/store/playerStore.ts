@@ -17,6 +17,7 @@ import {
   recordTrackFeedback,
   triggerTrackCache,
 } from "../lib/api";
+import { primeAudioPlayback } from "../lib/audioGestureUnlock";
 import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
 import { usePreferencesStore } from "./preferencesStore";
 
@@ -690,6 +691,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
   autoplayEnabled: readPersistedAutoplay(),
 
   playTrack: (track) => {
+    primeAudioPlayback();
     cancelInFlightAutoplay();
     const {
       currentTrack,
@@ -755,6 +757,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
   },
 
   playNow: (track, list, options) => {
+    primeAudioPlayback();
     cancelInFlightAutoplay();
     const { currentTrack, historyStack, recentlyPlayedTrackIds } = get();
     const nextCompleted =
@@ -1417,6 +1420,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     if (!currentTrack) {
       return;
     }
+    if (!isPlaying) {
+      primeAudioPlayback();
+    }
     set({ isPlaying: !isPlaying, playbackError: null });
   },
 
@@ -1426,6 +1432,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     if (!get().currentTrack) {
       return;
     }
+    primeAudioPlayback();
     set({ isPlaying: true, playbackError: null });
   },
 

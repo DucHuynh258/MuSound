@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { getArtworkCandidates, isYouTubePlaceholderDimensions } from "./artworkUrl";
+import {
+  getArtworkCandidates,
+  getMediaSessionArtwork,
+  isYouTubePlaceholderDimensions,
+} from "./artworkUrl";
 
 describe("getArtworkCandidates", () => {
   it("returns empty array for empty, null, or undefined URLs", () => {
@@ -95,5 +99,74 @@ describe("isYouTubePlaceholderDimensions", () => {
     expect(isYouTubePlaceholderDimensions(480, 360)).toBe(false);
     expect(isYouTubePlaceholderDimensions(640, 480)).toBe(false);
     expect(isYouTubePlaceholderDimensions(1280, 720)).toBe(false);
+  });
+});
+
+describe("getMediaSessionArtwork", () => {
+  it("returns empty array for missing URLs", () => {
+    expect(getMediaSessionArtwork(null, "https://api.musound.test")).toEqual([]);
+    expect(getMediaSessionArtwork("", "https://api.musound.test")).toEqual([]);
+  });
+
+  it("upgrades Google/YT Music thumbnails with center-crop (-c) for square 800x800 lock screen art", () => {
+    expect(
+      getMediaSessionArtwork(
+        "https://lh3.googleusercontent.com/abc123=w544-h306-l90-rj",
+        "https://api.musound.test"
+      )
+    ).toEqual([
+      {
+        src: "https://lh3.googleusercontent.com/abc123=w800-h800-c-l90-rj",
+        sizes: "800x800",
+        type: "image/jpeg",
+      },
+    ]);
+
+    expect(
+      getMediaSessionArtwork(
+        "https://yt3.ggpht.com/avatar=s120-c-k-c0x00ffffff-no-rj",
+        "https://api.musound.test"
+      )
+    ).toEqual([
+      {
+        src: "https://yt3.ggpht.com/avatar=s800-c",
+        sizes: "800x800",
+        type: "image/jpeg",
+      },
+    ]);
+  });
+
+  it("routes YouTube thumbnails through the API square-crop endpoint", () => {
+    const ytThumb = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg";
+    expect(getMediaSessionArtwork(ytThumb, "https://api.musound.test/")).toEqual([
+      {
+        src: `https://api.musound.test/api/artwork?url=${encodeURIComponent(ytThumb)}&size=800`,
+        sizes: "800x800",
+        type: "image/jpeg",
+      },
+    ]);
+  });
+
+  it("falls back to high-res YouTube candidate when no API base URL is provided", () => {
+    const ytThumb = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg";
+    expect(getMediaSessionArtwork(ytThumb, "")).toEqual([
+      {
+        src: "https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg",
+        sizes: "800x800",
+        type: "image/jpeg",
+      },
+    ]);
+  });
+
+  it("keeps non-YouTube custom artwork URLs unchanged", () => {
+    expect(
+      getMediaSessionArtwork("https://example.com/lac-troi.jpg", "https://api.musound.test")
+    ).toEqual([
+      {
+        src: "https://example.com/lac-troi.jpg",
+        sizes: "512x512",
+        type: "image/jpeg",
+      },
+    ]);
   });
 });

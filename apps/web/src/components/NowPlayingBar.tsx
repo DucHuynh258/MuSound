@@ -131,7 +131,12 @@ export function NowPlayingBar() {
                   className={`transition-[scale,transform,opacity] duration-300 ease-[var(--ease-apple)] group-hover:scale-105 group-focus-visible:scale-105 motion-reduce:transition-none ${currentTrack && !isPlaying ? "scale-[0.94] opacity-90" : "scale-100 opacity-100"
                     }`}
                 >
-                  <TrackArtwork track={currentTrack} isPlaying={isPlaying} />
+                  <TrackArtwork
+                    track={currentTrack}
+                    isPlaying={isPlaying}
+                    quality="high"
+                    priority
+                  />
                 </div>
                 {currentTrack ? (
                   <span

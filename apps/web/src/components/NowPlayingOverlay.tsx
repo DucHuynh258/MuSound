@@ -134,17 +134,6 @@ export function NowPlayingOverlay() {
     initialFocusRef: closeButtonRef,
   });
 
-  if (!dialogPresence.shouldRender) {
-    return dialogPresence.artworkFlight ? (
-      <PlayerArtworkFlight
-        flight={dialogPresence.artworkFlight}
-        track={currentTrack}
-        isPlaying={isPlaying}
-        onComplete={dialogPresence.handleArtworkFlightComplete}
-      />
-    ) : null;
-  }
-
   const togglePanel = (panel: "queue" | "lyrics") => {
     if (panel === "lyrics" && currentIsLocal) {
       return;
@@ -162,7 +151,7 @@ export function NowPlayingOverlay() {
     setActivePanel(panel);
   };
 
-  const dialogContent = (
+  const dialogContent = dialogPresence.shouldRender ? (
       <div
         ref={dialogRef}
         role="dialog"
@@ -497,11 +486,13 @@ export function NowPlayingOverlay() {
           </div>
         </div>
       </div>
-  );
+  ) : null;
 
   return (
     <>
-      {typeof document !== "undefined" ? createPortal(dialogContent, document.body) : null}
+      {dialogContent && typeof document !== "undefined"
+        ? createPortal(dialogContent, document.body)
+        : null}
       <PlayerArtworkFlight
         flight={dialogPresence.artworkFlight}
         track={currentTrack}

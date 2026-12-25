@@ -5,7 +5,6 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import {
@@ -38,8 +37,21 @@ const RELATED_CACHE_MAX_ITEMS = 200;
 const RELATED_CACHE_TTL_MS = 30 * 60 * 1000;
 const IOS_STREAM_CACHE_MAX_ITEMS = 15;
 const IOS_STREAM_CACHE_TTL_MS = 20 * 60 * 1000;
+const DIRECT_DOWNLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
 const RELATED_FETCH_COUNT = 25;
 const DEFAULT_RELATED_LIMIT = 10;
+
+function parseContentRangeTotal(header: string | null): number | undefined {
+  if (!header) {
+    return undefined;
+  }
+  const match = /^bytes\s+\d+-\d+\/(\d+)$/i.exec(header.trim());
+  if (!match) {
+    return undefined;
+  }
+  const total = Number(match[1]);
+  return Number.isSafeInteger(total) && total > 0 ? total : undefined;
+}
 
 export const DIRECT_AUDIO_FORMAT_SELECTOR =
   "bestaudio[ext=m4a][protocol=https][format_id!*=drc][abr>=96]/bestaudio[ext=m4a][protocol=https][abr>=96]/bestaudio[ext=webm][protocol=https][format_id!*=drc][abr>=96]/bestaudio[ext=webm][protocol=https][abr>=96]/bestaudio[ext=m4a][protocol=https]/bestaudio[ext=webm][protocol=https]/bestaudio[ext=m4a]/bestaudio";
@@ -1100,32 +1112,109 @@ export class YouTubeMusicProvider implements MusicProvider {
     baseTarget: string,
     options?: { skipRemux?: boolean }
   ): Promise<DownloadedAudioResult | null> {
-    const controller = new AbortController();
-    const connectTimer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const maxChunks = 256;
+    let offset = 0;
+    let totalSize =
+      typeof direct.contentLength === "number" &&
+      Number.isFinite(direct.contentLength) &&
+      direct.contentLength > 0
+        ? Math.floor(direct.contentLength)
+        : undefined;
+    let mimeType = direct.contentType;
     let candidatePath: string | null = null;
+    let fileHandle: fsp.FileHandle | null = null;
+
     try {
-      const response = await fetch(direct.url, {
-        headers: { ...direct.httpHeaders },
-        signal: controller.signal,
-      });
-      clearTimeout(connectTimer);
-      if (!response.ok || !response.body) {
-        response.body?.cancel().catch(() => {});
+      for (let chunkCount = 0; chunkCount < maxChunks; chunkCount += 1) {
+        const rangeEnd =
+          totalSize !== undefined
+            ? Math.min(totalSize - 1, offset + DIRECT_DOWNLOAD_CHUNK_BYTES - 1)
+            : offset + DIRECT_DOWNLOAD_CHUNK_BYTES - 1;
+        const expectedChunkBytes = rangeEnd - offset + 1;
+
+        const controller = new AbortController();
+        const connectTimer = setTimeout(() => controller.abort(), this.timeoutMs);
+        let response: Response;
+        try {
+          response = await fetch(direct.url, {
+            headers: {
+              ...direct.httpHeaders,
+              Range: `bytes=${offset}-${rangeEnd}`,
+            },
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(connectTimer);
+        }
+
+        if (!response.ok || !response.body) {
+          response.body?.cancel().catch(() => {});
+          await fileHandle?.close().catch(() => {});
+          fileHandle = null;
+          if (candidatePath) {
+            await fsp.rm(candidatePath, { force: true }).catch(() => {});
+          }
+          return null;
+        }
+
+        if (offset === 0) {
+          mimeType = normalizeAudioMime(response.headers.get("content-type"), direct.contentType);
+          const ext = mimeTypeToExt(mimeType);
+          candidatePath = `${baseTarget}${ext}`;
+          fileHandle = await fsp.open(candidatePath, "w");
+        }
+
+        if (!fileHandle || !candidatePath) {
+          response.body?.cancel().catch(() => {});
+          return null;
+        }
+
+        let bytesWritten = 0;
+        const nodeStream = Readable.fromWeb(response.body as unknown as WebReadableStream<Uint8Array>);
+        for await (const chunk of nodeStream) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          if (buf.length > 0) {
+            await fileHandle.write(buf);
+            bytesWritten += buf.length;
+          }
+        }
+
+        if (response.status === 200) {
+          break;
+        }
+
+        if (response.status === 206) {
+          const parsedTotal = parseContentRangeTotal(response.headers.get("content-range"));
+          if (parsedTotal !== undefined) {
+            totalSize = parsedTotal;
+          }
+          offset += bytesWritten;
+          if (
+            bytesWritten <= 0 ||
+            (totalSize !== undefined && offset >= totalSize) ||
+            (totalSize === undefined && bytesWritten < expectedChunkBytes)
+          ) {
+            break;
+          }
+          continue;
+        }
+
+        break;
+      }
+
+      await fileHandle?.close().catch(() => {});
+      fileHandle = null;
+
+      if (!candidatePath) {
         return null;
       }
 
-      const mimeType = normalizeAudioMime(response.headers.get("content-type"), direct.contentType);
-      const ext = mimeTypeToExt(mimeType);
-      candidatePath = `${baseTarget}${ext}`;
-
-      const writeStream = fs.createWriteStream(candidatePath);
-      await pipeline(
-        Readable.fromWeb(response.body as unknown as WebReadableStream<Uint8Array>),
-        writeStream
-      );
-
       let stat = await fsp.stat(candidatePath);
-      if (!stat.isFile() || stat.size <= 0) {
+      if (
+        !stat.isFile() ||
+        stat.size <= 0 ||
+        (totalSize !== undefined && stat.size < totalSize)
+      ) {
         await fsp.rm(candidatePath, { force: true }).catch(() => {});
         return null;
       }
@@ -1162,11 +1251,16 @@ export class YouTubeMusicProvider implements MusicProvider {
         filePath: candidatePath,
       };
     } catch {
-      clearTimeout(connectTimer);
+      await fileHandle?.close().catch(() => {});
+      fileHandle = null;
       if (candidatePath) {
         await fsp.rm(candidatePath, { force: true }).catch(() => {});
       }
       return null;
+    } finally {
+      if (fileHandle) {
+        await fileHandle.close().catch(() => {});
+      }
     }
   }
 }

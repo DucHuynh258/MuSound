@@ -72,10 +72,10 @@ const libraryNav: {
   label: string;
   icon: typeof Heart;
 }[] = [
-  { id: "library", section: "likes", label: "Yêu thích", icon: Heart },
-  { id: "library", section: "history", label: "Nghe gần đây", icon: Disc3 },
-  { id: "library", section: "playlists", label: "Playlist của tôi", icon: ListMusic },
-];
+    { id: "library", section: "likes", label: "Yêu thích", icon: Heart },
+    { id: "library", section: "history", label: "Nghe gần đây", icon: Disc3 },
+    { id: "library", section: "playlists", label: "Playlist của tôi", icon: ListMusic },
+  ];
 
 function subscribeDesktopListener(setup: () => Promise<() => void>): () => void {
   let disposed = false;
@@ -249,7 +249,7 @@ export function AppShell() {
           >
             <Disc3 className="h-5 w-5 animate-spin" aria-hidden="true" />
           </div>
-          <p className="text-[15px] text-[var(--label-2)]">Đang khôi phục phiên đăng nhập...</p>
+          <p className="text-[15px] text-[var(--label-2)]">Đang đăng nhập...</p>
         </div>
       </main>
     );
@@ -282,15 +282,16 @@ export function AppShell() {
   return (
     <div className="flex min-h-dvh flex-col overflow-x-clip min-[900px]:flex-row">
       {/* Sidebar Desktop (>= 900px) — Floating functional layer (Liquid Glass) */}
-      <aside className="apple-glass hidden w-64 shrink-0 flex-col justify-between border-r border-[var(--separator)] p-4 min-[900px]:flex">
-        <div className="space-y-6">
+      <aside className="apple-glass sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-[var(--separator)] p-4 min-[900px]:flex">
+        <div className="-mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 pb-3">
           <div className="flex items-center gap-2.5 px-2 pt-1">
-            <span
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-white"
-              style={{ backgroundColor: "var(--accent)" }}
-            >
-              <Disc3 className="h-4 w-4" aria-hidden="true" />
-            </span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icons/icon.svg"
+              alt=""
+              aria-hidden="true"
+              className="h-8 w-8 shrink-0"
+            />
             <span className="text-[17px] font-semibold tracking-tight text-[var(--label)]">
               MuSound
             </span>
@@ -530,7 +531,7 @@ export function AppShell() {
         </div>
 
         {/* Account footer inside Desktop Sidebar */}
-        <div className="space-y-2 border-t border-[var(--separator)] pt-3">
+        <div className="shrink-0 space-y-2 border-t border-[var(--separator)] pt-3">
           <div className="flex items-center gap-2.5 px-1.5">
             <span
               aria-hidden="true"
@@ -577,10 +578,10 @@ export function AppShell() {
         style={
           ambientTint
             ? ({
-                "--ambient-tint": ambientTint,
-                backgroundImage:
-                  "radial-gradient(ellipse 85% 42% at 50% 0%, var(--ambient-tint), transparent 72%)",
-              } as CSSProperties)
+              "--ambient-tint": ambientTint,
+              backgroundImage:
+                "radial-gradient(ellipse 85% 42% at 50% 0%, var(--ambient-tint), transparent 72%)",
+            } as CSSProperties)
             : undefined
         }
       >

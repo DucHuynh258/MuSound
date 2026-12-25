@@ -63,13 +63,21 @@ export function TrackArtwork({
     attempt.key === sourceKey ? attempt.index : getCachedCandidateIndex(sourceKey);
   const activeSrc = candidates[activeIndex] ?? null;
 
-  const advanceCandidate = () => {
+  const advanceCandidate = (failedIndex: number) => {
+    const nextIndex = failedIndex + 1;
+    if (
+      nextIndex < candidates.length &&
+      nextIndex > getCachedCandidateIndex(sourceKey)
+    ) {
+      setCachedCandidateIndex(sourceKey, nextIndex);
+    }
     setAttempt((prev) => {
       const currentIndex =
         prev.key === sourceKey ? prev.index : getCachedCandidateIndex(sourceKey);
-      const nextIndex = currentIndex + 1;
-      if (nextIndex < candidates.length) {
-        setCachedCandidateIndex(sourceKey, nextIndex);
+      if (currentIndex >= nextIndex) {
+        return prev.key === sourceKey
+          ? prev
+          : { key: sourceKey, index: currentIndex };
       }
       return {
         key: sourceKey,
@@ -91,7 +99,7 @@ export function TrackArtwork({
           loading={priority ? "eager" : "lazy"}
           decoding="async"
           fetchPriority={priority ? "high" : undefined}
-          onError={advanceCandidate}
+          onError={() => advanceCandidate(activeIndex)}
           onLoad={(event) => {
             if (
               activeIndex < candidates.length - 1 &&
@@ -100,7 +108,7 @@ export function TrackArtwork({
                 event.currentTarget.naturalHeight
               )
             ) {
-              advanceCandidate();
+              advanceCandidate(activeIndex);
             }
           }}
         />

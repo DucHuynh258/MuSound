@@ -26,9 +26,9 @@ import {
   measurePlayerDockTarget,
   measurePlayerDockTargetRect,
   measurePlayerSharedTarget,
+  setPlayerArtworkTargetHidden,
   setPlayerDockTargetHidden,
   setPlayerSharedTargetsHidden,
-  triggerPlayerDockLandingPulse,
 } from "../lib/playerDockAnimation";
 import { useAnimatedPresence } from "./useAnimatedPresence";
 
@@ -91,11 +91,23 @@ export function usePlayerDockTransition(
   const pendingEnterFlightRef = useRef(false);
   const prevOpenRef = useRef(open);
   const pulseTimerRef = useRef<number | null>(null);
+  const sharedRevealTimerRef = useRef<number | null>(null);
 
   const handleArtworkFlightComplete = useCallback(
     (flightId: number) => {
       if (flightId !== flightIdRef.current) {
         return;
+      }
+      if (pulseTimerRef.current !== null) {
+        window.clearTimeout(pulseTimerRef.current);
+        pulseTimerRef.current = null;
+      }
+      if (sharedRevealTimerRef.current !== null) {
+        window.clearTimeout(sharedRevealTimerRef.current);
+        sharedRevealTimerRef.current = null;
+      }
+      if (!prevOpenRef.current) {
+        setPlayerDockTargetHidden(target, false);
       }
       setPlayerSharedTargetsHidden(target, false);
       setArtworkFlight(null);
@@ -108,6 +120,10 @@ export function usePlayerDockTransition(
     if (pulseTimerRef.current !== null) {
       window.clearTimeout(pulseTimerRef.current);
       pulseTimerRef.current = null;
+    }
+    if (sharedRevealTimerRef.current !== null) {
+      window.clearTimeout(sharedRevealTimerRef.current);
+      sharedRevealTimerRef.current = null;
     }
 
     if (open) {
@@ -211,7 +227,12 @@ export function usePlayerDockTransition(
 
           const id = ++flightIdRef.current;
           setExitShellActive(Boolean(shell));
-          setPlayerSharedTargetsHidden(target, Boolean(geometry));
+          setPlayerSharedTargetsHidden(target, Boolean(geometry), {
+            artwork: Boolean(geometry),
+            title: Boolean(title),
+            play: Boolean(playButton),
+            next: Boolean(nextButton),
+          });
           setIsArtworkFlying(Boolean(geometry));
           setArtworkFlight({
             id,
@@ -221,7 +242,9 @@ export function usePlayerDockTransition(
             geometry,
             title,
             playButton,
+            playButtonColor: miniPlay?.color,
             nextButton,
+            nextButtonColor: miniNext?.color,
             titleText: title ? opts?.getTitleText?.() : undefined,
             subdued: opts?.getSubdued?.() ?? false,
           });
@@ -233,11 +256,22 @@ export function usePlayerDockTransition(
           setIsArtworkFlying(false);
         }
 
+        // Reveal the real dock bar at full opacity while the flying shell is still
+        // 100% opaque and covering it (before shell fade-out starts at 76% ≈ 289ms).
+        // Avoid running a WAAPI opacity/scale pulse on the glass dock bar, which
+        // causes a backdrop-filter compositor flash when the pulse ends after exit.
         pulseTimerRef.current = window.setTimeout(() => {
           pulseTimerRef.current = null;
           setPlayerDockTargetHidden(target, false);
-          triggerPlayerDockLandingPulse(target);
-        }, PLAYER_DOCK_PULSE_DELAY_MS);
+        }, Math.min(PLAYER_DOCK_PULSE_DELAY_MS, 240));
+
+        // Reveal only the opaque dock artwork just before the flying artwork
+        // cross-dissolves out (88% ≈ 334ms). Keep transparent-bg title/play/next
+        // hidden until onfinish so they never double-expose with the flying icons.
+        sharedRevealTimerRef.current = window.setTimeout(() => {
+          sharedRevealTimerRef.current = null;
+          setPlayerArtworkTargetHidden(target, false);
+        }, Math.round(PLAYER_DOCK_EXIT_MS * 0.86));
       }
     }
 
@@ -247,6 +281,10 @@ export function usePlayerDockTransition(
       if (pulseTimerRef.current !== null) {
         window.clearTimeout(pulseTimerRef.current);
         pulseTimerRef.current = null;
+      }
+      if (sharedRevealTimerRef.current !== null) {
+        window.clearTimeout(sharedRevealTimerRef.current);
+        sharedRevealTimerRef.current = null;
       }
     };
   }, [open, target]);
@@ -322,7 +360,12 @@ export function usePlayerDockTransition(
 
       setPlayerDockTargetHidden(target, true);
       const id = ++flightIdRef.current;
-      setPlayerSharedTargetsHidden(target, Boolean(geometry));
+      setPlayerSharedTargetsHidden(target, Boolean(geometry), {
+        artwork: Boolean(geometry),
+        title: Boolean(title),
+        play: Boolean(playButton),
+        next: Boolean(nextButton),
+      });
       setIsArtworkFlying(Boolean(geometry));
       setArtworkFlight({
         id,
@@ -332,7 +375,9 @@ export function usePlayerDockTransition(
         geometry,
         title,
         playButton,
+        playButtonColor: miniPlay?.color,
         nextButton,
+        nextButtonColor: miniNext?.color,
         titleText: title ? opts?.getTitleText?.() : undefined,
         subdued: opts?.getSubdued?.() ?? false,
       });

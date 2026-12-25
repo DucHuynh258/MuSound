@@ -253,17 +253,6 @@ export function MobilePlayerSheet() {
     onDismiss: closePlayerSheet,
   });
 
-  if (!sheetPresence.shouldRender) {
-    return sheetPresence.artworkFlight ? (
-      <PlayerArtworkFlight
-        flight={sheetPresence.artworkFlight}
-        track={currentTrack}
-        isPlaying={isPlaying}
-        onComplete={sheetPresence.handleArtworkFlightComplete}
-      />
-    ) : null;
-  }
-
   const openSubTab = (tab: "lyrics" | "queue") => {
     if ((tab === "lyrics" && currentIsLocal) || activeTab === tab) {
       return;
@@ -289,6 +278,7 @@ export function MobilePlayerSheet() {
 
   return (
     <>
+      {sheetPresence.shouldRender ? (
       <section
       ref={dialogRef}
       role="dialog"
@@ -621,9 +611,6 @@ export function MobilePlayerSheet() {
               className="apple-play-btn flex h-16 w-16 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
               style={{
                 backgroundColor: "var(--accent-fill)",
-                ...(sheetPresence.isArtworkFlying
-                  ? { opacity: 0, transition: "none" }
-                  : null),
               }}
             >
               <PlayPauseMorphIcon isPlaying={isPlaying} iconClassName="h-8 w-8" />
@@ -637,11 +624,6 @@ export function MobilePlayerSheet() {
               data-shared-flying={sheetPresence.isArtworkFlying ? "true" : undefined}
               aria-label="Bài tiếp theo"
               className="apple-press flex h-12 w-12 min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center rounded-full text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85 disabled:cursor-not-allowed disabled:opacity-40"
-              style={
-                sheetPresence.isArtworkFlying
-                  ? { opacity: 0, transition: "none" }
-                  : undefined
-              }
             >
               <SkipForward className="h-8 w-8 fill-current" aria-hidden="true" />
             </button>
@@ -744,6 +726,7 @@ export function MobilePlayerSheet() {
         </div>
       </div>
     </section>
+      ) : null}
       <PlayerArtworkFlight
         flight={sheetPresence.artworkFlight}
         track={currentTrack}

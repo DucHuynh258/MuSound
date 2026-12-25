@@ -9,6 +9,7 @@ import type {
 import { AlertCircle, Disc3, LayoutGrid, RefreshCw, Search, WifiOff, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDialogA11y } from "../hooks/useDialogA11y";
+import { primeAudioPlayback } from "../lib/audioGestureUnlock";
 import { useExploreStore } from "../store/exploreStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePreferencesStore } from "../store/preferencesStore";
@@ -131,6 +132,7 @@ export function ExploreView({
       togglePlayPause();
       return;
     }
+    primeAudioPlayback({ forceWhenPaused: true });
     setPendingTrackId(candidate.sourceId);
     try {
       const track = await resolveCandidate(candidate);
@@ -143,6 +145,7 @@ export function ExploreView({
   }
 
   async function handleStartRadio(candidate: SearchCandidate) {
+    primeAudioPlayback({ forceWhenPaused: true });
     setPendingTrackId(candidate.sourceId);
     try {
       const track = await resolveCandidate(candidate);

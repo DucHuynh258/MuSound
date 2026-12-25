@@ -374,7 +374,7 @@ export function NowPlayingBackdrop({
         style={{
           opacity: initialFrame.veilOpacity,
           backgroundImage:
-            "linear-gradient(180deg, rgba(10, 10, 12, 0.28) 0%, rgba(10, 10, 12, 0.32) 52%, rgba(10, 10, 12, 0.36) 100%)",
+            "linear-gradient(180deg, rgba(10, 10, 12, 0.42) 0%, rgba(10, 10, 12, 0.46) 52%, rgba(10, 10, 12, 0.48) 100%)",
         }}
       />
     </div>

@@ -6,6 +6,11 @@ export const metadata: Metadata = {
   title: "MuSound",
   description: "Ứng dụng nghe nhạc cá nhân tối giản theo phong cách Apple HIG",
   manifest: "/manifest.json",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "MuSound",
+  },
   icons: {
     icon: [
       { url: "/icons/icon.svg", type: "image/svg+xml" },

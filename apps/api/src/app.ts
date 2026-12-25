@@ -4,6 +4,7 @@ import cors from "cors";
 import express from "express";
 import { checkDatabaseConnection } from "./db/index.js";
 import { env, resolveAllowedOrigins } from "./lib/env.js";
+import { createArtworkRouter } from "./routes/artwork.js";
 import { createAuthRouter } from "./routes/auth.js";
 import { createExploreRouter } from "./routes/explore.js";
 import { createLibraryRouter } from "./routes/library.js";
@@ -12,6 +13,7 @@ import { createPreferencesRouter } from "./routes/preferences.js";
 import { createRecommendationsRouter } from "./routes/recommendations.js";
 import { createSearchRouter } from "./routes/search.js";
 import { createTracksRouter } from "./routes/tracks.js";
+import { type ArtworkService, createArtworkService } from "./services/artwork.js";
 import { type CacheManager, createCacheManager } from "./services/cacheManager.js";
 import { type LyricsProvider, createLyricsProvider } from "./services/lyrics.js";
 import { type MusicProvider, createMusicProvider } from "./services/music.js";
@@ -24,6 +26,7 @@ export interface AppDependencies {
   cacheManager?: CacheManager;
   lyricsProvider?: LyricsProvider;
   sponsorBlockProvider?: SponsorBlockProvider;
+  artworkService?: ArtworkService;
   allowedOrigins?: string[];
 }
 
@@ -48,6 +51,8 @@ export function createApp(deps: AppDependencies = {}) {
         : undefined
     );
   const sponsorBlockProvider = deps.sponsorBlockProvider ?? createSponsorBlockProvider();
+  const artworkService =
+    deps.artworkService ?? createArtworkService({ ffmpegPath: env.FFMPEG_PATH });
   const allowedOrigins = new Set(
     (deps.allowedOrigins ?? resolveAllowedOrigins(env.WEB_ORIGIN)).map((origin) =>
       origin.trim().replace(/\/+$/, "")
@@ -93,6 +98,7 @@ export function createApp(deps: AppDependencies = {}) {
     res.json(payload);
   });
 
+  app.use("/api/artwork", createArtworkRouter(artworkService));
   app.use("/api/auth", createAuthRouter());
   app.use("/api/explore", createExploreRouter(musicProvider));
   app.use("/api/search", createSearchRouter(musicProvider));

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { recordTrackFeedback } from "../lib/api";
+import { primeAudioPlayback } from "../lib/audioGestureUnlock";
 import { getHomeGreeting } from "../lib/homeGreeting";
 import {
   getCachedHomeRecommendations,
@@ -326,6 +327,7 @@ export function HomeView({
     if (loadingAlbumId === albumId) {
       return;
     }
+    primeAudioPlayback({ forceWhenPaused: true });
     setLoadingAlbumId(albumId);
     try {
       const detail = await loadCollectionDetail("album", albumId);

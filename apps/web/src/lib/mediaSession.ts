@@ -1,3 +1,5 @@
+import { resolveApiBaseUrl } from "./api";
+import { getMediaSessionArtwork } from "./artworkUrl";
 import type { PlayableTrack } from "./localLibrary";
 
 export interface MediaMetadataInitLike {
@@ -39,7 +41,8 @@ export function getBrowserMediaSession(): MediaSessionLike | null {
 export function syncMediaSessionMetadata(
   track: PlayableTrack | null,
   session: MediaSessionLike | null = getBrowserMediaSession(),
-  createMetadata?: (init: MediaMetadataInitLike) => unknown
+  createMetadata?: (init: MediaMetadataInitLike) => unknown,
+  apiBaseUrl: string = resolveApiBaseUrl()
 ): void {
   if (!session) {
     return;
@@ -54,9 +57,7 @@ export function syncMediaSessionMetadata(
     title: track.title,
     artist: track.artist,
     album: "MuSound",
-    artwork: track.thumbnailUrl
-      ? [{ src: track.thumbnailUrl, sizes: "512x512", type: "image/jpeg" }]
-      : [],
+    artwork: getMediaSessionArtwork(track.thumbnailUrl, apiBaseUrl),
   };
 
   if (createMetadata) {
