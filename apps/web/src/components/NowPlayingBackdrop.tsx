@@ -47,6 +47,7 @@ function BackdropArtworkScene({
             src={artworkUrl}
             alt=""
             aria-hidden="true"
+            referrerPolicy="no-referrer"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
             className="h-full w-full scale-125 object-cover blur-2xl saturate-150 transform-gpu"
           />
@@ -70,6 +71,7 @@ function BackdropArtworkScene({
             src={artworkUrl}
             alt=""
             aria-hidden="true"
+            referrerPolicy="no-referrer"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
             className="h-full w-full scale-[1.7] object-cover object-[30%_35%] blur-2xl saturate-[1.85] transform-gpu"
           />
@@ -92,6 +94,7 @@ function BackdropArtworkScene({
             src={artworkUrl}
             alt=""
             aria-hidden="true"
+            referrerPolicy="no-referrer"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
             className="h-full w-full scale-[1.7] object-cover object-[70%_65%] blur-2xl saturate-[1.85] transform-gpu"
           />

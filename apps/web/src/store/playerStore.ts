@@ -18,6 +18,7 @@ import {
   triggerTrackCache,
 } from "../lib/api";
 import { primeAudioPlayback } from "../lib/audioGestureUnlock";
+import { getAllCachedHomeRecommendationIds } from "../lib/homeRecommendations";
 import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
 import { usePreferencesStore } from "./preferencesStore";
 
@@ -28,6 +29,7 @@ export const AUTOPLAY_REFILL_THRESHOLD = 3;
 const MAX_RECENTLY_PLAYED_IDS = 50;
 const MAX_HISTORY_STACK = 50;
 const MAX_COMPLETED_SEEDS = 5;
+const MAX_REFRESHED_AUTOPLAY_EXCLUDES = 48;
 const MAX_PREFETCHED_IDS = 20;
 export const PREFETCH_REMAINING_SEC = 20;
 const SKIP_MAX_LISTENED_SEC = 30;
@@ -68,7 +70,27 @@ let customPrefetchClient: PlayerPrefetchClient | null = null;
 let autoplayRequestSeq = 0;
 let pendingAutoAdvance = false;
 const dismissedTrackIds = new Set<string>();
+let refreshedAutoplayTrackIds: string[] = [];
 const pendingRefreshTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function recordRefreshedAutoplayIds(ids: readonly string[]): void {
+  if (ids.length === 0) {
+    return;
+  }
+  const merged = new Set(refreshedAutoplayTrackIds);
+  for (const id of ids) {
+    if (!id) {
+      continue;
+    }
+    merged.delete(id);
+    merged.add(id);
+  }
+  const next = Array.from(merged);
+  refreshedAutoplayTrackIds =
+    next.length > MAX_REFRESHED_AUTOPLAY_EXCLUDES
+      ? next.slice(next.length - MAX_REFRESHED_AUTOPLAY_EXCLUDES)
+      : next;
+}
 
 export function setPlayerCacheClient(client: PlayerCacheClient | null): void {
   customCacheClient = client;
@@ -490,7 +512,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     return nextCompleted;
   }
 
-  function maybeRefillAutoplay(options?: { advanceWhenReady?: boolean }): void {
+  function maybeRefillAutoplay(options?: {
+    advanceWhenReady?: boolean;
+    force?: boolean;
+    fromRefresh?: boolean;
+    skipHomeExclude?: boolean;
+    lastStrippedIds?: string[];
+  }): void {
     const state = get();
     if (
       !state.autoplayEnabled ||
@@ -513,7 +541,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     }
 
     const upcoming = Math.max(0, state.queue.length - 1);
-    if (!options?.advanceWhenReady && (upcoming > AUTOPLAY_REFILL_THRESHOLD || upcoming >= AUTOPLAY_MAX_UPCOMING)) {
+    if (
+      !options?.advanceWhenReady &&
+      ((!options?.force && upcoming > AUTOPLAY_REFILL_THRESHOLD) ||
+        upcoming >= AUTOPLAY_MAX_UPCOMING)
+    ) {
       return;
     }
 
@@ -545,12 +577,15 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       seeds.push(...seedSet);
     }
 
+    const homeCachedIds = options?.skipHomeExclude ? [] : getAllCachedHomeRecommendationIds();
     const exclude = Array.from(
       new Set([
         ...state.queue.filter((item) => !isLocalTrack(item)).map((item) => item.id),
         ...state.historyStack.filter((item) => !isLocalTrack(item)).map((item) => item.id),
         ...state.recentlyPlayedTrackIds,
         ...Array.from(dismissedTrackIds),
+        ...refreshedAutoplayTrackIds,
+        ...homeCachedIds,
       ])
     );
 
@@ -663,6 +698,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         }
 
         if (suggestions.length === 0) {
+          if (
+            !options?.skipHomeExclude &&
+            (refreshedAutoplayTrackIds.length > 0 || homeCachedIds.length > 0)
+          ) {
+            refreshedAutoplayTrackIds =
+              options?.lastStrippedIds &&
+              options.lastStrippedIds.length > 0 &&
+              refreshedAutoplayTrackIds.length > options.lastStrippedIds.length
+                ? [...options.lastStrippedIds]
+                : [];
+            set({ isFetchingAutoplay: false });
+            maybeRefillAutoplay({ force: options?.force, fromRefresh: false, skipHomeExclude: true });
+            return;
+          }
           set({ isFetchingAutoplay: false });
           return;
         }
@@ -1059,6 +1108,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
   refreshAutoplay: () => {
     cancelInFlightAutoplay();
+    const current = get();
+    const currentSuggestedSet = new Set(current.suggestedTrackIds);
+    const strippedIds = current.queue
+      .slice(1)
+      .filter((item) => !isLocalTrack(item) && currentSuggestedSet.has(item.id))
+      .map((item) => item.id);
+    recordRefreshedAutoplayIds(strippedIds);
+
     set((state) => {
       const suggestedSet = new Set(state.suggestedTrackIds);
       const keptUpcoming = state.queue.slice(1).filter((item) => !suggestedSet.has(item.id));
@@ -1078,7 +1135,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         isFetchingAutoplay: false,
       };
     });
-    maybeRefillAutoplay();
+    maybeRefillAutoplay({ force: true, fromRefresh: true, lastStrippedIds: strippedIds });
   },
 
   startRadio: (track) => {
@@ -1562,6 +1619,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     clearPendingRefreshTimers();
     cancelInFlightAutoplay();
     dismissedTrackIds.clear();
+    refreshedAutoplayTrackIds = [];
     set({ ...initialState, autoplayEnabled: readPersistedAutoplay() });
   },
 };

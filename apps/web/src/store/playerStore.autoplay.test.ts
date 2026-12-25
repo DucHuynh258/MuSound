@@ -1,6 +1,10 @@
 import type { RelatedTracksResponse, Track } from "@musound/shared";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  clearHomeRecommendationsCache,
+  loadHomeRecommendations,
+} from "../lib/homeRecommendations";
+import {
   AUTOPLAY_MAX_UPCOMING,
   AUTOPLAY_STORAGE_KEY,
   setPlayerAutoplayClient,
@@ -81,11 +85,13 @@ describe("playerStore two-zone Queue & proactive Autoplay (max 8)", () => {
   beforeEach(() => {
     vi.unstubAllGlobals();
     setPlayerAutoplayClient(null);
+    clearHomeRecommendationsCache();
     usePlayerStore.getState().reset();
   });
 
   afterEach(() => {
     setPlayerAutoplayClient(null);
+    clearHomeRecommendationsCache();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -399,5 +405,120 @@ describe("playerStore two-zone Queue & proactive Autoplay (max 8)", () => {
     expect(usePlayerStore.getState().radioSeedTrack?.id).toBe(trackB.id);
     usePlayerStore.getState().playNow(trackA, [trackA]);
     expect(usePlayerStore.getState().radioSeedTrack).toBeNull();
+  });
+
+  it("accumulates refreshed auto-zone track IDs in exclude across consecutive refreshes", async () => {
+    const trackE = makeTrack(makeUuid(101), "Gợi ý E");
+    const fetchRecommendations = vi
+      .fn<
+        (
+          seeds: string[],
+          options?: { exclude?: string[]; limit?: number }
+        ) => Promise<RelatedTracksResponse>
+      >()
+      .mockResolvedValueOnce({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [trackC],
+      })
+      .mockResolvedValueOnce({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [trackD],
+      })
+      .mockResolvedValueOnce({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [trackE],
+      });
+    setPlayerAutoplayClient({ fetchRecommendations });
+
+    usePlayerStore.getState().playNow(trackA, [trackA]);
+    await flushMicrotasks();
+
+    usePlayerStore.getState().refreshAutoplay();
+    await flushMicrotasks();
+    expect(fetchRecommendations.mock.calls[1]?.[1]?.exclude).toContain(trackC.id);
+
+    usePlayerStore.getState().refreshAutoplay();
+    await flushMicrotasks();
+    const thirdExclude = fetchRecommendations.mock.calls[2]?.[1]?.exclude ?? [];
+    expect(thirdExclude).toContain(trackC.id);
+    expect(thirdExclude).toContain(trackD.id);
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackA.id, trackE.id]);
+  });
+
+  it("excludes Home-cached recommendation track IDs when Autoplay fetches", async () => {
+    const homeRec = makeTrack(makeUuid(201), "Gợi ý Trang chủ");
+    const freshRec = makeTrack(makeUuid(202), "Gợi ý Mới");
+    await loadHomeRecommendations([trackA.id], async () => ({
+      seedTrackId: trackA.id,
+      source: "youtube_radio",
+      tracks: [homeRec],
+    }));
+
+    const fetchRecommendations = vi.fn(
+      async (
+        _seeds: string[],
+        _options?: { exclude?: string[]; limit?: number }
+      ): Promise<RelatedTracksResponse> => ({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [freshRec],
+      })
+    );
+    setPlayerAutoplayClient({ fetchRecommendations });
+
+    usePlayerStore.getState().playNow(trackA, [trackA]);
+    await flushMicrotasks();
+
+    expect(fetchRecommendations.mock.calls[0]?.[1]?.exclude).toContain(homeRec.id);
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackA.id, freshRec.id]);
+  });
+
+  it("clears accumulated refresh exclusions and retries once when refresh returns empty", async () => {
+    const homeRec = makeTrack(makeUuid(301), "Gợi ý Trang chủ");
+    await loadHomeRecommendations([trackA.id], async () => ({
+      seedTrackId: trackA.id,
+      source: "youtube_radio",
+      tracks: [homeRec],
+    }));
+
+    const fetchRecommendations = vi
+      .fn<
+        (
+          seeds: string[],
+          options?: { exclude?: string[]; limit?: number }
+        ) => Promise<RelatedTracksResponse>
+      >()
+      .mockResolvedValueOnce({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [trackC],
+      })
+      .mockResolvedValueOnce({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [],
+      })
+      .mockResolvedValueOnce({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [trackD],
+      });
+    setPlayerAutoplayClient({ fetchRecommendations });
+
+    usePlayerStore.getState().playNow(trackA, [trackA]);
+    await flushMicrotasks();
+
+    usePlayerStore.getState().refreshAutoplay();
+    await flushMicrotasks();
+
+    expect(fetchRecommendations).toHaveBeenCalledTimes(3);
+    expect(fetchRecommendations.mock.calls[1]?.[1]?.exclude).toContain(trackC.id);
+    expect(fetchRecommendations.mock.calls[1]?.[1]?.exclude).toContain(homeRec.id);
+    expect(fetchRecommendations.mock.calls[2]?.[1]?.exclude).not.toContain(trackC.id);
+    expect(fetchRecommendations.mock.calls[2]?.[1]?.exclude).not.toContain(homeRec.id);
+    expect(usePlayerStore.getState().queue.map((t) => t.id)).toEqual([trackA.id, trackD.id]);
   });
 });

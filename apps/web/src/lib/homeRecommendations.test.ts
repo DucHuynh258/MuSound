@@ -4,6 +4,7 @@ import type { PlayableTrack } from "./localLibrary";
 import {
   HOME_RECOMMENDATIONS_LIMIT,
   clearHomeRecommendationsCache,
+  getAllCachedHomeRecommendationIds,
   getCachedHomeRecommendations,
   loadHomeRecommendations,
   pickRecommendationSeedTrack,
@@ -147,5 +148,31 @@ describe("homeRecommendations", () => {
 
     await loadHomeRecommendations(trackA.id, fetcher, { forceRefresh: true });
     expect(fetcher).toHaveBeenCalledTimes(3);
+  });
+
+  it("collects unique cached track IDs across seed entries and clears them on cache reset", async () => {
+    expect(getAllCachedHomeRecommendationIds()).toEqual([]);
+
+    const fetcherA = vi.fn(
+      async (): Promise<RelatedTracksResponse> => ({
+        seedTrackId: trackA.id,
+        source: "youtube_radio",
+        tracks: [trackB, trackC],
+      })
+    );
+    const fetcherB = vi.fn(
+      async (): Promise<RelatedTracksResponse> => ({
+        seedTrackId: trackB.id,
+        source: "youtube_radio",
+        tracks: [trackC, trackA],
+      })
+    );
+
+    await loadHomeRecommendations(trackA.id, fetcherA);
+    await loadHomeRecommendations(trackB.id, fetcherB);
+    expect(getAllCachedHomeRecommendationIds()).toEqual([trackB.id, trackC.id, trackA.id]);
+
+    clearHomeRecommendationsCache();
+    expect(getAllCachedHomeRecommendationIds()).toEqual([]);
   });
 });

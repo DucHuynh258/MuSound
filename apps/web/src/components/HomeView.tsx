@@ -20,13 +20,14 @@ import {
   loadHomeRecommendations,
   pickRecommendationSeedTracks,
 } from "../lib/homeRecommendations";
+import { capHomeContextQueue } from "../lib/homeQueue";
 import {
   clearRecommendationImpression,
   recordRecommendationImpressions,
 } from "../lib/recommendationImpressions";
 import { useExploreStore } from "../store/exploreStore";
 import { useLibraryStore } from "../store/libraryStore";
-import { usePlayerStore } from "../store/playerStore";
+import { AUTOPLAY_MAX_UPCOMING, usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { useSearchStore } from "../store/searchStore";
 import { useToastStore } from "../store/toastStore";
@@ -337,7 +338,7 @@ export function HomeView({
       }
       const firstTrack = await resolveCandidate(detail.tracks[0]!);
       playNow(firstTrack);
-      for (const candidate of detail.tracks.slice(1, 10)) {
+      for (const candidate of detail.tracks.slice(1, 1 + AUTOPLAY_MAX_UPCOMING)) {
         try {
           const next = await resolveCandidate(candidate);
           enqueue(next);
@@ -366,7 +367,7 @@ export function HomeView({
       togglePlayPause();
       return;
     }
-    playNow(track, contextQueue, options);
+    playNow(track, capHomeContextQueue(track, contextQueue, AUTOPLAY_MAX_UPCOMING), options);
   }
 
   function handleRecommendationNotInterested(track: Track) {
@@ -400,7 +401,7 @@ export function HomeView({
       togglePlayPause();
       return;
     }
-    playNow(likedTracks[0]!, likedTracks);
+    playNow(likedTracks[0]!, capHomeContextQueue(likedTracks[0]!, likedTracks, AUTOPLAY_MAX_UPCOMING));
   }
 
   function isPlaylistActive(playlistId: string): boolean {
@@ -426,7 +427,10 @@ export function HomeView({
         togglePlayPause();
         return;
       }
-      playNow(cached.tracks[0]!, cached.tracks);
+      playNow(
+        cached.tracks[0]!,
+        capHomeContextQueue(cached.tracks[0]!, cached.tracks, AUTOPLAY_MAX_UPCOMING)
+      );
       return;
     }
 
@@ -441,7 +445,10 @@ export function HomeView({
         showToast("Playlist này chưa có bài hát nào");
         return;
       }
-      playNow(detail.tracks[0]!, detail.tracks);
+      playNow(
+        detail.tracks[0]!,
+        capHomeContextQueue(detail.tracks[0]!, detail.tracks, AUTOPLAY_MAX_UPCOMING)
+      );
     } finally {
       setLoadingPlaylistId((prev) => (prev === playlistId ? null : prev));
     }

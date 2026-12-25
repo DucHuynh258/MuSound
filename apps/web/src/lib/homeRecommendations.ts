@@ -69,6 +69,18 @@ export function getCachedHomeRecommendations(
   return recommendationsCache.get(cacheKey);
 }
 
+export function getAllCachedHomeRecommendationIds(): string[] {
+  const ids = new Set<string>();
+  for (const tracks of recommendationsCache.values()) {
+    for (const track of tracks) {
+      if (track?.id) {
+        ids.add(track.id);
+      }
+    }
+  }
+  return Array.from(ids);
+}
+
 export function loadHomeRecommendations(
   seedInput: string | readonly string[],
   fetcher: RecommendationsFetcher = fetchRecommendations,

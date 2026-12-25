@@ -215,6 +215,7 @@ export function ArtworkHalo({ track, active = true }: ArtworkHaloProps) {
           src={resolvedArtworkUrl}
           alt=""
           aria-hidden="true"
+          referrerPolicy="no-referrer"
           onError={() => setFailedSrc(resolvedArtworkUrl)}
           className="h-full w-full rounded-[2.5rem] object-cover blur-3xl saturate-[1.9]"
         />
@@ -233,6 +234,7 @@ export function ArtworkHalo({ track, active = true }: ArtworkHaloProps) {
           src={exitingArtworkUrl}
           alt=""
           aria-hidden="true"
+          referrerPolicy="no-referrer"
           className="pointer-events-none absolute inset-0 h-full w-full rounded-[2.5rem] object-cover blur-3xl saturate-[1.9] transition-opacity duration-[650ms] ease-[var(--ease-apple)]"
           style={{ opacity: exitingVisible ? 1 : 0 }}
         />

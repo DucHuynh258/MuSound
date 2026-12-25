@@ -95,9 +95,11 @@ export function NowPlayingBar() {
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
+                    key={resolvedArtworkUrl}
                     src={resolvedArtworkUrl}
                     alt=""
                     aria-hidden="true"
+                    referrerPolicy="no-referrer"
                     onError={() => setFailedArtworkUrl(resolvedArtworkUrl)}
                     className="h-full w-full scale-150 rounded-full object-cover blur-2xl saturate-[1.85] brightness-110 transform-gpu dark:mix-blend-screen"
                   />
