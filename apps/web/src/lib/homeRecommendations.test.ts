@@ -261,4 +261,61 @@ describe("homeRecommendations", () => {
     expect(getCachedHomeFeed(keyA)).toBeUndefined();
     expect(getCachedHomeFeed(keyB)).toBeUndefined();
   });
+
+  it("forwards limit and refresh flags to loadHomeFeed fetcher and differentiates taste changes in cache key", async () => {
+    const sampleFeed: HomeFeedResponse = {
+      stage: "cold",
+      activityScore: 0,
+      onboardingStatus: "completed",
+      primaryShelf: {
+        title: "Dành cho gu nhạc của bạn",
+        subtitle: "Dựa trên nghệ sĩ bạn đã chọn",
+        tracks: [trackA],
+      },
+      genreShelves: [],
+      communityShelf: null,
+      regionalShelf: null,
+      moods: [],
+    };
+
+    const keyBeforeEdit = buildHomeFeedCacheKey({
+      onboardingStatus: "completed",
+      exploreRegion: "VN",
+      tasteArtistIds: ["UC_a"],
+      tasteGenreParams: ["g1"],
+    });
+    const keyAfterEdit = buildHomeFeedCacheKey({
+      onboardingStatus: "completed",
+      exploreRegion: "VN",
+      tasteArtistIds: ["UC_a", "UC_b"],
+      tasteGenreParams: ["g1"],
+    });
+    const keyAfterRegion = buildHomeFeedCacheKey({
+      onboardingStatus: "completed",
+      exploreRegion: "KR",
+      tasteArtistIds: ["UC_a", "UC_b"],
+      tasteGenreParams: ["g1"],
+    });
+    expect(keyBeforeEdit).not.toBe(keyAfterEdit);
+    expect(keyAfterEdit).not.toBe(keyAfterRegion);
+
+    const fetcher = vi.fn(
+      async (_options?: { limit?: number; refresh?: boolean }): Promise<HomeFeedResponse> =>
+        sampleFeed
+    );
+
+    await loadHomeFeed(fetcher, { cacheKey: keyBeforeEdit, limit: HOME_RECOMMENDATIONS_LIMIT });
+    expect(fetcher).toHaveBeenCalledWith({ limit: 20, refresh: undefined });
+
+    await loadHomeFeed(fetcher, {
+      cacheKey: keyBeforeEdit,
+      forceRefresh: true,
+      limit: HOME_RECOMMENDATIONS_LIMIT,
+      refresh: true,
+    });
+    expect(fetcher).toHaveBeenLastCalledWith({ limit: 20, refresh: true });
+
+    await loadHomeFeed(fetcher, { cacheKey: keyAfterEdit, limit: HOME_RECOMMENDATIONS_LIMIT });
+    expect(fetcher).toHaveBeenCalledTimes(3);
+  });
 });

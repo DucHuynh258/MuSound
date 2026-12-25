@@ -11,9 +11,9 @@ import { type TrackRow, tracks } from "../db/schema.js";
 import { toPublicTrack } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
 import {
-  DEFAULT_COMMUNITY_TRENDING_LIMIT,
-  getCommunityTrending,
-} from "../services/communityTrending.js";
+  DEFAULT_HOME_FEED_LIMIT,
+  getHomeRecommendationsFeed,
+} from "../services/homeFeed.js";
 import type { MusicProvider } from "../services/music.js";
 import { getUserPreferences } from "../services/preferences.js";
 import {
@@ -63,39 +63,17 @@ export function createRecommendationsRouter(musicProvider: MusicProvider): Route
     }
 
     const userId = req.user!.id;
-    const limit = parseLimit(req.query.limit, DEFAULT_COMMUNITY_TRENDING_LIMIT);
-    const [prefs, community] = await Promise.all([
-      getUserPreferences(userId),
-      getCommunityTrending({ userId, limit }),
-    ]);
+    const limit = parseLimit(req.query.limit, DEFAULT_HOME_FEED_LIMIT);
+    const refresh = req.query.refresh === "1" || req.query.refresh === "true";
 
-    const communityShelf =
-      community.entries.length > 0
-        ? {
-            title: "Đang thịnh hành trên MuSound",
-            subtitle:
-              community.window === "30d"
-                ? "Được nghe và yêu thích nhiều trong 30 ngày qua"
-                : "Những bài hát được cộng đồng MuSound yêu thích",
-            tracks: community.entries.map((entry) => toPublicTrack(entry.track)),
-          }
-        : null;
+    const feed = await getHomeRecommendationsFeed({
+      musicProvider,
+      userId,
+      limit,
+      refresh,
+    });
 
-    res.status(200).json(
-      homeFeedResponseSchema.parse({
-        stage: "cold",
-        activityScore: 0,
-        onboardingStatus: prefs.onboardingStatus,
-        primaryShelf: {
-          title: "",
-          tracks: [],
-        },
-        genreShelves: [],
-        communityShelf,
-        regionalShelf: null,
-        moods: [],
-      })
-    );
+    res.status(200).json(homeFeedResponseSchema.parse(feed));
   });
 
   router.get("/", requireAuth, async (req, res) => {

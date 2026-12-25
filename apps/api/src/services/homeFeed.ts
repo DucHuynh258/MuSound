@@ -1,0 +1,711 @@
+import {
+  type ExploreRegion,
+  type ExploreShelf,
+  type ExploreShelfItem,
+  type HomeFeedResponse,
+  type RecommendationReason,
+  type RecommendationStage,
+  type SearchCandidate,
+  type TasteArtist,
+  type TasteGenre,
+  type UserPreferences,
+  WARMUP_ACTIVITY_THRESHOLD,
+} from "@musound/shared";
+import { eq, inArray } from "drizzle-orm";
+import { LRUCache } from "lru-cache";
+import { db } from "../db/index.js";
+import { type TrackRow, likes, playHistory, tracks } from "../db/schema.js";
+import { toPublicTrack, upsertYouTubeTracks } from "../lib/tracks.js";
+import {
+  type CommunityTrendingEntry,
+  getCommunityTrending,
+} from "./communityTrending.js";
+import {
+  type UserTasteSignals,
+  getUserTasteSignals,
+  normalizeArtistKey,
+  songKey,
+} from "./feedback.js";
+import type { MusicProvider } from "./music.js";
+import { getUserPreferences } from "./preferences.js";
+import {
+  MAX_RECOMMENDATION_LIMIT,
+  MAX_TRACKS_PER_ARTIST_IN_BATCH,
+  type TrackLanguageScript,
+  detectTrackLanguage,
+  isJunkCandidate,
+} from "./recommendations.js";
+
+export const DEFAULT_HOME_FEED_LIMIT = 20;
+export const MAX_TASTE_ARTISTS_PER_FETCH = 4;
+export const MAX_TASTE_GENRES_PER_FETCH = 2;
+export const MAX_GENRE_SHELF_ITEMS = 20;
+
+const ROTATION_CACHE_TTL_MS = 60 * 60 * 1000;
+const rotationOffsetByUser = new LRUCache<string, number>({
+  max: 500,
+  ttl: ROTATION_CACHE_TTL_MS,
+});
+
+export function clearHomeFeedRotationCache(): void {
+  rotationOffsetByUser.clear();
+}
+
+export function classifyRecommendationStage(activityScore: number): RecommendationStage {
+  if (activityScore <= 0) {
+    return "cold";
+  }
+  if (activityScore < WARMUP_ACTIVITY_THRESHOLD) {
+    return "warming";
+  }
+  return "warm";
+}
+
+export async function getActivitySnapshot(
+  userId: string,
+  tasteSignals: UserTasteSignals
+): Promise<{ activityScore: number; stage: RecommendationStage }> {
+  if (!db) {
+    return { activityScore: 0, stage: "cold" };
+  }
+
+  const [historyRows, likedRows] = await Promise.all([
+    db
+      .select({ trackId: playHistory.trackId })
+      .from(playHistory)
+      .where(eq(playHistory.userId, userId)),
+    db
+      .select({ trackId: likes.trackId })
+      .from(likes)
+      .where(eq(likes.userId, userId)),
+  ]);
+
+  const positivePlayedTrackIds = new Set<string>();
+  for (const row of historyRows) {
+    const score = tasteSignals.trackScoreByTrackId.get(row.trackId) ?? 0;
+    if (score < -0.5 || tasteSignals.suppressedTrackIds.has(row.trackId)) {
+      continue;
+    }
+    positivePlayedTrackIds.add(row.trackId);
+  }
+
+  const likedTrackCount = new Set(likedRows.map((row) => row.trackId)).size;
+  const activityScore = positivePlayedTrackIds.size + 2 * likedTrackCount;
+  return {
+    activityScore,
+    stage: classifyRecommendationStage(activityScore),
+  };
+}
+
+/**
+ * Infers distinctive non-latin Unicode scripts from candidate/profile text.
+ * Excludes "latin" so generic ASCII titles do not leak unrelated tracks into
+ * an onboarded user's primary shelf.
+ */
+export function inferredScript(
+  items: readonly { title: string; artist: string }[]
+): Set<TrackLanguageScript> {
+  const scripts = new Set<TrackLanguageScript>();
+  for (const item of items) {
+    const lang = detectTrackLanguage(item.title, item.artist);
+    if (lang !== "latin") {
+      scripts.add(lang);
+    }
+  }
+  return scripts;
+}
+
+function rotateSlice<T>(items: readonly T[], offset: number, maxCount: number): T[] {
+  if (items.length === 0) {
+    return [];
+  }
+  const start = ((offset % items.length) + items.length) % items.length;
+  const result: T[] = [];
+  const limit = Math.min(maxCount, items.length);
+  for (let i = 0; i < limit; i += 1) {
+    result.push(items[(start + i) % items.length]!);
+  }
+  return result;
+}
+
+function nextRotationOffset(userId: string, artistCount: number, refresh: boolean): number {
+  const current = rotationOffsetByUser.get(userId) ?? 0;
+  if (!refresh || artistCount <= 1) {
+    return current;
+  }
+  const step = artistCount > MAX_TASTE_ARTISTS_PER_FETCH ? MAX_TASTE_ARTISTS_PER_FETCH : 1;
+  const next = (current + step) % artistCount;
+  rotationOffsetByUser.set(userId, next);
+  return next;
+}
+
+export interface TasteCandidateItem {
+  candidate: SearchCandidate;
+  baseScore: number;
+  rank: number;
+  reason: RecommendationReason;
+}
+
+function candidateFromTrackRow(row: TrackRow): SearchCandidate | null {
+  if (row.sourceType !== "youtube" || !row.sourceId) {
+    return null;
+  }
+  return {
+    sourceId: row.sourceId,
+    title: row.title,
+    artist: row.artist,
+    durationSec: row.durationSec,
+    thumbnailUrl: row.thumbnailUrl,
+    webpageUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(row.sourceId)}`,
+  };
+}
+
+function buildGenreShelf(
+  genre: TasteGenre,
+  rawShelves: readonly ExploreShelf[],
+  fallbackTracks: readonly SearchCandidate[]
+): ExploreShelf | null {
+  const items: ExploreShelfItem[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const shelf of rawShelves) {
+    for (const item of shelf.items) {
+      if (items.length >= MAX_GENRE_SHELF_ITEMS) {
+        break;
+      }
+      if (item.kind === "track") {
+        if (isJunkCandidate(item.track)) {
+          continue;
+        }
+        const key = `t:${item.track.sourceId}`;
+        if (seenKeys.has(key)) {
+          continue;
+        }
+        seenKeys.add(key);
+        items.push(item);
+      } else {
+        const key = `c:${item.collection.kind}:${item.collection.id}`;
+        if (seenKeys.has(key)) {
+          continue;
+        }
+        seenKeys.add(key);
+        items.push(item);
+      }
+    }
+    if (items.length >= MAX_GENRE_SHELF_ITEMS) {
+      break;
+    }
+  }
+
+  if (items.length === 0 && fallbackTracks.length > 0) {
+    for (const track of fallbackTracks) {
+      if (items.length >= MAX_GENRE_SHELF_ITEMS) {
+        break;
+      }
+      if (isJunkCandidate(track)) {
+        continue;
+      }
+      const key = `t:${track.sourceId}`;
+      if (seenKeys.has(key)) {
+        continue;
+      }
+      seenKeys.add(key);
+      items.push({ kind: "track", track });
+    }
+  }
+
+  if (items.length === 0) {
+    return null;
+  }
+
+  return {
+    id: `home-genre-${genre.id}`,
+    title: `Tuyển chọn · ${genre.title}`,
+    subtitle: "Theo thể loại bạn thích",
+    items,
+  };
+}
+
+async function fetchArtistTopTracks(
+  musicProvider: MusicProvider,
+  artist: TasteArtist,
+  region: ExploreRegion
+): Promise<SearchCandidate[]> {
+  if (typeof musicProvider.getArtistProfile === "function") {
+    try {
+      const profile = await musicProvider.getArtistProfile(artist.id, {
+        artistName: artist.name,
+        region,
+      });
+      if (profile.topTracks.length > 0) {
+        return profile.topTracks;
+      }
+    } catch {
+      // Fall through to catalog search
+    }
+  }
+
+  if (typeof musicProvider.searchCatalog === "function") {
+    try {
+      const result = await musicProvider.searchCatalog(artist.name, {
+        source: "ytmusic",
+        type: "song",
+      });
+      if (result.candidates.length > 0) {
+        return result.candidates;
+      }
+    } catch {
+      // Fall through to search
+    }
+  }
+
+  try {
+    return await musicProvider.search(artist.name);
+  } catch {
+    return [];
+  }
+}
+
+async function fetchGenreData(
+  musicProvider: MusicProvider,
+  genre: TasteGenre,
+  region: ExploreRegion
+): Promise<{ shelves: ExploreShelf[]; tracks: SearchCandidate[] }> {
+  let shelves: ExploreShelf[] = [];
+  if (typeof musicProvider.getMoodCategory === "function") {
+    try {
+      const response = await musicProvider.getMoodCategory(genre.params, region);
+      shelves = response.shelves ?? [];
+    } catch {
+      shelves = [];
+    }
+  }
+
+  const tracksFromShelves: SearchCandidate[] = [];
+  for (const shelf of shelves) {
+    for (const item of shelf.items) {
+      if (item.kind === "track") {
+        tracksFromShelves.push(item.track);
+      }
+    }
+  }
+
+  if (tracksFromShelves.length > 0) {
+    return { shelves, tracks: tracksFromShelves };
+  }
+
+  if (typeof musicProvider.searchCatalog === "function") {
+    try {
+      const result = await musicProvider.searchCatalog(genre.title, {
+        source: "ytmusic",
+        type: "song",
+      });
+      if (result.candidates.length > 0) {
+        return { shelves, tracks: result.candidates };
+      }
+    } catch {
+      // Fall through to search
+    }
+  }
+
+  try {
+    const fallback = await musicProvider.search(genre.title);
+    return { shelves, tracks: fallback };
+  } catch {
+    return { shelves, tracks: [] };
+  }
+}
+
+export async function buildTasteCandidates(input: {
+  musicProvider: MusicProvider;
+  prefs: Pick<UserPreferences, "exploreRegion" | "tasteArtists" | "tasteGenres">;
+  userId: string;
+  communityEntries: readonly CommunityTrendingEntry[];
+  refresh?: boolean;
+}): Promise<{
+  candidates: TasteCandidateItem[];
+  genreShelves: ExploreShelf[];
+}> {
+  const { musicProvider, prefs, userId, communityEntries, refresh = false } = input;
+  const offset = nextRotationOffset(userId, prefs.tasteArtists.length, refresh);
+  const selectedArtists = rotateSlice(prefs.tasteArtists, offset, MAX_TASTE_ARTISTS_PER_FETCH);
+  const selectedGenres = rotateSlice(prefs.tasteGenres, refresh ? offset : 0, MAX_TASTE_GENRES_PER_FETCH);
+
+  const [artistOutcomes, genreOutcomes] = await Promise.all([
+    Promise.allSettled(
+      selectedArtists.map((artist) => fetchArtistTopTracks(musicProvider, artist, prefs.exploreRegion))
+    ),
+    Promise.allSettled(
+      selectedGenres.map((genre) => fetchGenreData(musicProvider, genre, prefs.exploreRegion))
+    ),
+  ]);
+
+  const bySourceId = new Map<string, TasteCandidateItem>();
+  let rankCursor = 0;
+
+  const pushCandidate = (
+    candidate: SearchCandidate,
+    baseScore: number,
+    reason: RecommendationReason
+  ) => {
+    const sid = candidate.sourceId.trim();
+    if (!sid || isJunkCandidate(candidate)) {
+      return;
+    }
+    const existing = bySourceId.get(sid);
+    if (!existing) {
+      bySourceId.set(sid, {
+        candidate,
+        baseScore,
+        rank: rankCursor++,
+        reason,
+      });
+    } else if (baseScore > existing.baseScore) {
+      existing.baseScore = baseScore;
+      existing.reason = reason;
+    }
+  };
+
+  const representativeSeeds: Array<{ sourceId: string; artistName: string }> = [];
+  for (let i = 0; i < selectedArtists.length; i += 1) {
+    const artist = selectedArtists[i]!;
+    const outcome = artistOutcomes[i];
+    if (!outcome || outcome.status !== "fulfilled") {
+      continue;
+    }
+    const artistTracks = outcome.value;
+    let pickedSeed = false;
+    for (let j = 0; j < artistTracks.length; j += 1) {
+      const candidate = artistTracks[j]!;
+      const posScore = 1 / (1 + j * 0.15);
+      pushCandidate(candidate, 1.0 + posScore, {
+        kind: "taste_artist",
+        label: `Từ nghệ sĩ bạn chọn · ${artist.name}`,
+      });
+      if (!pickedSeed && !isJunkCandidate(candidate) && candidate.sourceId.trim()) {
+        pickedSeed = true;
+        if (representativeSeeds.length < 2) {
+          representativeSeeds.push({
+            sourceId: candidate.sourceId.trim(),
+            artistName: artist.name,
+          });
+        }
+      }
+    }
+  }
+
+  if (representativeSeeds.length > 0 && typeof musicProvider.getDiscoveryPool === "function") {
+    const poolOutcomes = await Promise.allSettled(
+      representativeSeeds.map((seed) => musicProvider.getDiscoveryPool!(seed.sourceId))
+    );
+    for (let i = 0; i < poolOutcomes.length; i += 1) {
+      const outcome = poolOutcomes[i];
+      if (!outcome || outcome.status !== "fulfilled") {
+        continue;
+      }
+      const fallbackArtistName = representativeSeeds[i]!.artistName;
+      const similar = outcome.value.similarArtistTracks ?? [];
+      for (let j = 0; j < similar.length; j += 1) {
+        const entry = similar[j]!;
+        const viaName = entry.viaArtistName?.trim() || fallbackArtistName;
+        const posScore = 1 / (1 + j * 0.15);
+        pushCandidate(entry.candidate, 0.75 + posScore * 0.85, {
+          kind: "similar_artist",
+          label: `Tương tự ${viaName}`,
+        });
+      }
+    }
+  }
+
+  const genreShelves: ExploreShelf[] = [];
+  for (let i = 0; i < selectedGenres.length; i += 1) {
+    const genre = selectedGenres[i]!;
+    const outcome = genreOutcomes[i];
+    if (!outcome || outcome.status !== "fulfilled") {
+      continue;
+    }
+    const { shelves, tracks: genreTracks } = outcome.value;
+    for (let j = 0; j < genreTracks.length; j += 1) {
+      const candidate = genreTracks[j]!;
+      const posScore = 1 / (1 + j * 0.15);
+      pushCandidate(candidate, 0.65 + posScore * 0.75, {
+        kind: "taste_genre",
+        label: `Thể loại ${genre.title}`,
+      });
+    }
+    const builtShelf = buildGenreShelf(genre, shelves, genreTracks);
+    if (builtShelf) {
+      genreShelves.push(builtShelf);
+    }
+  }
+
+  const scriptSeedItems =
+    bySourceId.size > 0
+      ? Array.from(bySourceId.values()).map((item) => ({
+          title: item.candidate.title,
+          artist: item.candidate.artist,
+        }))
+      : prefs.tasteArtists.map((artist) => ({ title: "", artist: artist.name }));
+  const inferredScripts = inferredScript(scriptSeedItems);
+
+  const selectedArtistKeys = new Set(
+    prefs.tasteArtists.map((artist) => normalizeArtistKey(artist.name)).filter(Boolean)
+  );
+
+  for (const entry of communityEntries) {
+    const candidate = candidateFromTrackRow(entry.track);
+    if (!candidate || isJunkCandidate(candidate)) {
+      continue;
+    }
+    const artistKey = normalizeArtistKey(candidate.artist);
+    const matchesArtist = Boolean(artistKey && selectedArtistKeys.has(artistKey));
+    const matchesScript = inferredScripts.has(
+      detectTrackLanguage(candidate.title, candidate.artist)
+    );
+
+    if (!matchesArtist && !matchesScript) {
+      continue;
+    }
+
+    const logBonus = Math.min(0.4, Math.log1p(Math.max(0, entry.score)) * 0.1);
+    const boost = matchesArtist ? 0.95 + logBonus : 0.35 + logBonus * 0.75;
+    const sid = candidate.sourceId.trim();
+    const existing = bySourceId.get(sid);
+    if (existing) {
+      existing.baseScore += boost;
+      if (matchesArtist) {
+        existing.reason = {
+          kind: "community_trending",
+          label: "Đang thịnh hành trên MuSound",
+        };
+      }
+    } else {
+      bySourceId.set(sid, {
+        candidate,
+        baseScore: matchesArtist ? 1.0 + boost : 0.55 + boost,
+        rank: rankCursor++,
+        reason: {
+          kind: "community_trending",
+          label: "Đang thịnh hành trên MuSound",
+        },
+      });
+    }
+  }
+
+  return {
+    candidates: Array.from(bySourceId.values()),
+    genreShelves: genreShelves.slice(0, MAX_TASTE_GENRES_PER_FETCH),
+  };
+}
+
+export async function applyFeedQualityGuards(input: {
+  candidates: readonly TasteCandidateItem[];
+  tasteSignals: UserTasteSignals;
+  limit: number;
+}): Promise<{
+  tracks: TrackRow[];
+  reasonByTrackId: Record<string, RecommendationReason>;
+}> {
+  if (!db || input.candidates.length === 0) {
+    return { tracks: [], reasonByTrackId: {} };
+  }
+
+  const nonJunk = input.candidates.filter((item) => !isJunkCandidate(item.candidate));
+  if (nonJunk.length === 0) {
+    return { tracks: [], reasonByTrackId: {} };
+  }
+
+  const upsertedRows = await upsertYouTubeTracks(
+    db,
+    nonJunk.map((item) => item.candidate)
+  );
+  const rowBySourceId = new Map<string, TrackRow>();
+  for (const row of upsertedRows) {
+    if (row.sourceId) {
+      rowBySourceId.set(row.sourceId.trim(), row);
+    }
+  }
+
+  const suppressedSongKeys = new Set<string>();
+  if (input.tasteSignals.suppressedTrackIds.size > 0) {
+    const suppressedRows = await db
+      .select({ title: tracks.title, artist: tracks.artist })
+      .from(tracks)
+      .where(inArray(tracks.id, Array.from(input.tasteSignals.suppressedTrackIds)));
+    for (const row of suppressedRows) {
+      const sKey = songKey(row.title, row.artist);
+      if (sKey !== "|") {
+        suppressedSongKeys.add(sKey);
+      }
+    }
+  }
+
+  const scored: Array<{
+    row: TrackRow;
+    score: number;
+    rank: number;
+    reason: RecommendationReason;
+  }> = [];
+
+  for (const item of nonJunk) {
+    const row = rowBySourceId.get(item.candidate.sourceId.trim());
+    if (!row) {
+      continue;
+    }
+    if (input.tasteSignals.suppressedTrackIds.has(row.id)) {
+      continue;
+    }
+    const sKey = songKey(row.title, row.artist);
+    if (sKey !== "|" && suppressedSongKeys.has(sKey)) {
+      continue;
+    }
+
+    const trackScore = input.tasteSignals.trackScoreByTrackId.get(row.id) ?? 0;
+    const trackAdj = Math.max(-1.8, Math.min(1.0, trackScore * 0.35));
+    const artistKey = normalizeArtistKey(row.artist);
+    const artistScore = artistKey
+      ? (input.tasteSignals.artistFeedbackScore.get(artistKey) ?? 0)
+      : 0;
+    const artistAdj = Math.max(-1.8, Math.min(1.0, artistScore * 0.35));
+
+    scored.push({
+      row,
+      score: item.baseScore + trackAdj + artistAdj,
+      rank: item.rank,
+      reason: item.reason,
+    });
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) {
+      return b.score - a.score;
+    }
+    return a.rank - b.rank;
+  });
+
+  const seenTrackIds = new Set<string>();
+  const seenSongKeys = new Set<string>();
+  const artistCounts = new Map<string, number>();
+  const selectedRows: TrackRow[] = [];
+  const reasonByTrackId: Record<string, RecommendationReason> = {};
+
+  for (const entry of scored) {
+    if (selectedRows.length >= input.limit) {
+      break;
+    }
+    if (seenTrackIds.has(entry.row.id)) {
+      continue;
+    }
+    const sKey = songKey(entry.row.title, entry.row.artist);
+    if (sKey !== "|" && seenSongKeys.has(sKey)) {
+      continue;
+    }
+    const artistKey = normalizeArtistKey(entry.row.artist);
+    if (artistKey) {
+      const count = artistCounts.get(artistKey) ?? 0;
+      if (count >= MAX_TRACKS_PER_ARTIST_IN_BATCH) {
+        continue;
+      }
+      artistCounts.set(artistKey, count + 1);
+    }
+    seenTrackIds.add(entry.row.id);
+    if (sKey !== "|") {
+      seenSongKeys.add(sKey);
+    }
+    selectedRows.push(entry.row);
+    reasonByTrackId[entry.row.id] = entry.reason;
+  }
+
+  return { tracks: selectedRows, reasonByTrackId };
+}
+
+function buildColdPrimarySubtitle(prefs: Pick<UserPreferences, "tasteArtists" | "tasteGenres">): string {
+  const hasArtists = prefs.tasteArtists.length > 0;
+  const hasGenres = prefs.tasteGenres.length > 0;
+  if (hasArtists && hasGenres) {
+    return "Dựa trên nghệ sĩ và thể loại bạn đã chọn";
+  }
+  if (hasArtists) {
+    return "Dựa trên nghệ sĩ bạn đã chọn";
+  }
+  return "Dựa trên thể loại bạn đã chọn";
+}
+
+export async function getHomeRecommendationsFeed(input: {
+  musicProvider: MusicProvider;
+  userId: string;
+  limit?: number;
+  refresh?: boolean;
+}): Promise<HomeFeedResponse> {
+  const safeLimit =
+    typeof input.limit === "number" && Number.isFinite(input.limit) && input.limit > 0
+      ? Math.min(MAX_RECOMMENDATION_LIMIT, Math.max(1, Math.floor(input.limit)))
+      : DEFAULT_HOME_FEED_LIMIT;
+
+  const [prefs, tasteSignals, community] = await Promise.all([
+    getUserPreferences(input.userId),
+    getUserTasteSignals(input.userId),
+    getCommunityTrending({ userId: input.userId, limit: safeLimit }),
+  ]);
+
+  const { activityScore, stage } = await getActivitySnapshot(input.userId, tasteSignals);
+
+  const communityShelf =
+    community.entries.length > 0
+      ? {
+          title: "Đang thịnh hành trên MuSound",
+          subtitle:
+            community.window === "30d"
+              ? "Được nghe và yêu thích nhiều trong 30 ngày qua"
+              : "Những bài hát được cộng đồng MuSound yêu thích",
+          tracks: community.entries.map((entry) => toPublicTrack(entry.track)),
+        }
+      : null;
+
+  const hasTasteProfile = prefs.tasteArtists.length > 0 || prefs.tasteGenres.length > 0;
+  if (stage === "cold" && hasTasteProfile) {
+    const { candidates, genreShelves } = await buildTasteCandidates({
+      musicProvider: input.musicProvider,
+      prefs,
+      userId: input.userId,
+      communityEntries: community.entries,
+      refresh: input.refresh,
+    });
+
+    const guarded = await applyFeedQualityGuards({
+      candidates,
+      tasteSignals,
+      limit: safeLimit,
+    });
+
+    return {
+      stage,
+      activityScore,
+      onboardingStatus: prefs.onboardingStatus,
+      primaryShelf: {
+        title: "Dành cho gu nhạc của bạn",
+        subtitle: buildColdPrimarySubtitle(prefs),
+        tracks: guarded.tracks.map(toPublicTrack),
+        reasonByTrackId: guarded.reasonByTrackId,
+      },
+      genreShelves,
+      communityShelf,
+      regionalShelf: null,
+      moods: [],
+    };
+  }
+
+  return {
+    stage,
+    activityScore,
+    onboardingStatus: prefs.onboardingStatus,
+    primaryShelf: {
+      title: "",
+      tracks: [],
+    },
+    genreShelves: [],
+    communityShelf,
+    regionalShelf: null,
+    moods: [],
+  };
+}

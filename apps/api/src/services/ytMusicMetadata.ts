@@ -313,8 +313,13 @@ export interface MetadataProvider {
   ): Promise<ExternalCollectionDetail>;
   getAlbumsForArtists?(
     seedSourceIds: readonly string[],
-    artistNames: readonly string[]
+    artistNames: readonly string[],
+    artistIds?: readonly string[]
   ): Promise<SearchCollectionCandidate[]>;
+  getArtistProfile?(
+    artistId: string,
+    options?: { artistName?: string; region?: ExploreRegion }
+  ): Promise<ArtistProfile>;
   searchArtists?(query: string, region?: ExploreRegion): Promise<ArtistCandidate[]>;
   getSuggestedArtists?(
     region: ExploreRegion,
@@ -2012,20 +2017,77 @@ export class YouTubeMusicInnerTubeClient implements MetadataProvider {
     }
   }
 
-  private async getArtistProfile(artistId: string): Promise<ArtistProfile> {
+  async getArtistProfile(
+    artistId: string,
+    options?: { artistName?: string; region?: ExploreRegion }
+  ): Promise<ArtistProfile> {
     const normalizedId = artistId.trim();
-    const cached = this.artistProfileCache.get(normalizedId);
-    if (cached) {
-      return cached;
+    if (!normalizedId && !options?.artistName?.trim()) {
+      return { topTracks: [], albums: [] };
     }
 
-    const yt = await this.getClient();
+    if (normalizedId) {
+      const cached = this.artistProfileCache.get(normalizedId);
+      if (cached) {
+        return cached;
+      }
+    }
+
+    const region = options?.region ?? "VN";
+    if (!normalizedId.startsWith("UC")) {
+      const lookupName =
+        options?.artistName?.trim() ||
+        Object.values(FALLBACK_SUGGESTED_ARTISTS)
+          .flat()
+          .find((item) => item.id === normalizedId)?.name;
+      if (!lookupName) {
+        return { topTracks: [], albums: [] };
+      }
+
+      const targetKey = normalizeArtistKeyUnicode(lookupName);
+      try {
+        const matches = await this.searchArtists(lookupName, region);
+        const exact = matches.find(
+          (m) => m.id.startsWith("UC") && normalizeArtistKeyUnicode(m.name) === targetKey
+        );
+        const resolvedArtist = exact ?? matches.find((m) => m.id.startsWith("UC"));
+        if (resolvedArtist) {
+          const resolvedProfile = await this.getArtistProfile(resolvedArtist.id, { region });
+          if (resolvedProfile.topTracks.length > 0 || resolvedProfile.albums.length > 0) {
+            if (normalizedId) {
+              this.artistProfileCache.set(normalizedId, resolvedProfile);
+            }
+            return resolvedProfile;
+          }
+        }
+      } catch {
+        // Fall through to song catalog search
+      }
+
+      try {
+        const songResult = await this.searchCatalog(lookupName, { source: "ytmusic", type: "song" });
+        const matchedTracks = songResult.candidates.filter((c) => {
+          const artistKey = normalizeArtistKeyUnicode(c.artist);
+          return !targetKey || !artistKey || artistKey.includes(targetKey) || targetKey.includes(artistKey);
+        });
+        const topTracks = matchedTracks.length > 0 ? matchedTracks : songResult.candidates;
+        const profile: ArtistProfile = { topTracks, albums: [] };
+        if (normalizedId && topTracks.length > 0) {
+          this.artistProfileCache.set(normalizedId, profile);
+        }
+        return profile;
+      } catch {
+        return { topTracks: [], albums: [] };
+      }
+    }
+
+    const yt = options?.region ? await this.getClientForRegion(options.region) : await this.getClient();
     if (typeof yt.music.getArtist !== "function") {
       return { topTracks: [], albums: [] };
     }
 
     const artistData = await yt.music.getArtist(normalizedId);
-    const artistName = toCleanText(artistData?.header?.title) || undefined;
+    const artistName = toCleanText(artistData?.header?.title) || options?.artistName?.trim() || undefined;
     const topTracks: SearchCandidate[] = [];
     const albums: SearchCollectionCandidate[] = [];
     const seenTracks = new Set<string>();
@@ -2740,18 +2802,26 @@ export class YouTubeMusicInnerTubeClient implements MetadataProvider {
 
   async getAlbumsForArtists(
     seedSourceIds: readonly string[],
-    artistNames: readonly string[]
+    artistNames: readonly string[],
+    artistIds: readonly string[] = []
   ): Promise<SearchCollectionCandidate[]> {
     const cleanSeeds = seedSourceIds.map((s) => s.trim()).filter(Boolean).slice(0, 3);
     const cleanArtists = Array.from(
       new Set(artistNames.map((a) => a.trim()).filter(Boolean))
     ).slice(0, 4);
+    const cleanArtistIds = Array.from(
+      new Set(
+        artistIds
+          .map((id) => id.trim())
+          .filter((id) => id.startsWith("UC"))
+      )
+    ).slice(0, 4);
 
-    if (cleanSeeds.length === 0 && cleanArtists.length === 0) {
+    if (cleanSeeds.length === 0 && cleanArtists.length === 0 && cleanArtistIds.length === 0) {
       return [];
     }
 
-    const cacheKey = `${cleanSeeds.join(",")}|${cleanArtists.map(normalizeArtistKeyLoose).join(",")}`;
+    const cacheKey = `${cleanSeeds.join(",")}|${cleanArtists.map(normalizeArtistKeyLoose).join(",")}|${cleanArtistIds.join(",")}`;
     const cached = this.homeAlbumsCache.get(cacheKey);
     if (cached) {
       return cached;
@@ -2767,7 +2837,20 @@ export class YouTubeMusicInnerTubeClient implements MetadataProvider {
       albums.push(album);
     };
 
-    if (cleanSeeds.length > 0) {
+    if (cleanArtistIds.length > 0) {
+      const profiles = await Promise.allSettled(
+        cleanArtistIds.map((artistId) => this.getArtistProfile(artistId))
+      );
+      for (const outcome of profiles) {
+        if (outcome.status === "fulfilled") {
+          for (const album of outcome.value.albums) {
+            pushAlbum(album);
+          }
+        }
+      }
+    }
+
+    if (cleanSeeds.length > 0 && albums.length < 16) {
       const pools = await Promise.allSettled(
         cleanSeeds.map((seedId) => this.getDiscoveryPool(seedId))
       );
