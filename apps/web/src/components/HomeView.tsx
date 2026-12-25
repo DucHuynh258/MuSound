@@ -1,6 +1,6 @@
 "use client";
 
-import type { ExternalCollectionKind, Playlist, Track } from "@musound/shared";
+import type { ExternalCollectionKind, HomeFeedResponse, Playlist, Track } from "@musound/shared";
 import {
   Compass,
   Disc3,
@@ -16,7 +16,10 @@ import { recordTrackFeedback } from "../lib/api";
 import { primeAudioPlayback } from "../lib/audioGestureUnlock";
 import { getHomeGreeting } from "../lib/homeGreeting";
 import {
+  buildHomeFeedCacheKey,
+  getCachedHomeFeed,
   getCachedHomeRecommendations,
+  loadHomeFeed,
   loadHomeRecommendations,
   pickRecommendationSeedTracks,
 } from "../lib/homeRecommendations";
@@ -29,6 +32,7 @@ import { useExploreStore } from "../store/exploreStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { AUTOPLAY_MAX_UPCOMING, usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
+import { usePreferencesStore } from "../store/preferencesStore";
 import { useSearchStore } from "../store/searchStore";
 import { useToastStore } from "../store/toastStore";
 import { HorizontalShelf, ShelfCard, ShelfSkeletonRow } from "./HorizontalShelf";
@@ -183,8 +187,18 @@ export function HomeView({
     tracks: Track[];
   } | null>(null);
   const [failedSeedKey, setFailedSeedKey] = useState<string | null>(null);
+  const [fetchedHomeFeed, setFetchedHomeFeed] = useState<{
+    key: string;
+    feed: HomeFeedResponse;
+  } | null>(null);
+  const [failedHomeFeedKey, setFailedHomeFeedKey] = useState<string | null>(null);
   const [dismissedRecIds, setDismissedRecIds] = useState<Set<string>>(() => new Set());
   const impressionsSentKeyRef = useRef<string | null>(null);
+
+  const onboardingStatus = usePreferencesStore((state) => state.onboardingStatus);
+  const exploreRegion = usePreferencesStore((state) => state.exploreRegion);
+  const tasteArtists = usePreferencesStore((state) => state.tasteArtists);
+  const tasteGenres = usePreferencesStore((state) => state.tasteGenres);
 
   const historyTracks = useLibraryStore((state) => state.historyTracks);
   const likedTracks = useLibraryStore((state) => state.likedTracks);
@@ -220,6 +234,53 @@ export function HomeView({
   const seedKey = seedIds.join(",");
 
   const cachedRecommendations = seedKey ? getCachedHomeRecommendations(seedIds) : undefined;
+  const homeFeedCacheKey = useMemo(
+    () =>
+      buildHomeFeedCacheKey({
+        onboardingStatus,
+        exploreRegion,
+        tasteArtistIds: tasteArtists.map((artist) => artist.id),
+        tasteGenreParams: tasteGenres.map((genre) => genre.params),
+        seedIds,
+      }),
+    [onboardingStatus, exploreRegion, tasteArtists, tasteGenres, seedIds]
+  );
+  const cachedHomeFeed = getCachedHomeFeed(homeFeedCacheKey);
+
+  useEffect(() => {
+    if (cachedHomeFeed !== undefined) {
+      return;
+    }
+
+    let cancelled = false;
+    loadHomeFeed(undefined, { cacheKey: homeFeedCacheKey })
+      .then((feed) => {
+        if (!cancelled) {
+          setFetchedHomeFeed({ key: homeFeedCacheKey, feed });
+          setFailedHomeFeedKey((prev) => (prev === homeFeedCacheKey ? null : prev));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFailedHomeFeedKey(homeFeedCacheKey);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [homeFeedCacheKey, cachedHomeFeed]);
+
+  const homeFeed =
+    cachedHomeFeed ?? (fetchedHomeFeed?.key === homeFeedCacheKey ? fetchedHomeFeed.feed : null);
+  const homeFeedLoading =
+    cachedHomeFeed === undefined &&
+    fetchedHomeFeed?.key !== homeFeedCacheKey &&
+    failedHomeFeedKey !== homeFeedCacheKey;
+  const communityShelf =
+    homeFeed?.communityShelf && homeFeed.communityShelf.tracks.length > 0
+      ? homeFeed.communityShelf
+      : null;
 
   useEffect(() => {
     if (!seedKey || cachedRecommendations !== undefined) {
@@ -458,6 +519,42 @@ export function HomeView({
   const visibleLikes = likedTracks.slice(0, MAX_SHELF_ITEMS);
   const visiblePlaylists = playlists.slice(0, MAX_SHELF_ITEMS);
   const showRelatedShelf = relatedLoading || relatedTracks.length > 0;
+  const communityShelfElement = communityShelf ? (
+    <HorizontalShelf
+      id="home-shelf-community-trending"
+      title={communityShelf.title}
+      subtitle={communityShelf.subtitle}
+    >
+      {communityShelf.tracks.slice(0, MAX_SHELF_ITEMS).map((track) => {
+        const isCurrent = currentTrack?.id === track.id;
+        const isItemPlaying = isCurrent && isPlaying;
+        return (
+          <ShelfCard
+            key={track.id}
+            artwork={
+              <TrackArtwork
+                track={track}
+                isPlaying={isItemPlaying}
+                sizeClass="h-full w-full"
+                iconSizeClass="h-10 w-10"
+                roundedClass="rounded-xl"
+              />
+            }
+            title={track.title}
+            subtitle={track.artist}
+            isCurrent={isCurrent}
+            isPlaying={isItemPlaying}
+            cardAriaLabel={isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
+            onCardClick={() => handlePlayTrack(track, communityShelf.tracks)}
+            onStartRadio={() => {
+              startRadio(track);
+              showToast(`Đã tạo Radio theo ${track.title}`, { tone: "success" });
+            }}
+          />
+        );
+      })}
+    </HorizontalShelf>
+  ) : null;
 
   return (
     <div className="min-w-0 space-y-8">
@@ -475,6 +572,10 @@ export function HomeView({
       </header>
 
       {!hasAnyContent && !allLoaded ? (
+        <HomeSkeleton />
+      ) : !hasAnyContent && allLoaded && communityShelfElement ? (
+        communityShelfElement
+      ) : !hasAnyContent && allLoaded && homeFeedLoading ? (
         <HomeSkeleton />
       ) : !hasAnyContent && allLoaded ? (
         <section
@@ -768,6 +869,8 @@ export function HomeView({
                   })}
             </HorizontalShelf>
           ) : null}
+
+          {communityShelfElement}
 
           {homeAlbums.length > 0 ? (
             <HorizontalShelf

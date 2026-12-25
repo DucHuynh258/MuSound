@@ -114,7 +114,10 @@ export const playHistory = pgTable(
       .references(() => tracks.id, { onDelete: "cascade" }),
     playedAt: timestamp("played_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("play_history_user_played_at_idx").on(table.userId, table.playedAt.desc())]
+  (table) => [
+    index("play_history_user_played_at_idx").on(table.userId, table.playedAt.desc()),
+    index("play_history_played_at_idx").on(table.playedAt.desc()),
+  ]
 );
 
 export type PlayHistoryRow = typeof playHistory.$inferSelect;

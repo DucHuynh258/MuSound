@@ -1,4 +1,8 @@
-import { discoveryModeSchema, relatedTracksResponseSchema } from "@musound/shared";
+import {
+  discoveryModeSchema,
+  homeFeedResponseSchema,
+  relatedTracksResponseSchema,
+} from "@musound/shared";
 import { inArray } from "drizzle-orm";
 import { Router } from "express";
 import { z } from "zod";
@@ -6,6 +10,10 @@ import { db } from "../db/index.js";
 import { type TrackRow, tracks } from "../db/schema.js";
 import { toPublicTrack } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
+import {
+  DEFAULT_COMMUNITY_TRENDING_LIMIT,
+  getCommunityTrending,
+} from "../services/communityTrending.js";
 import type { MusicProvider } from "../services/music.js";
 import { getUserPreferences } from "../services/preferences.js";
 import {
@@ -36,17 +44,59 @@ function parseUuidList(raw: unknown): string[] {
   return ids;
 }
 
-function parseLimit(raw: unknown): number {
+function parseLimit(raw: unknown, fallback = DEFAULT_RECOMMENDATION_LIMIT): number {
   const first = Array.isArray(raw) ? raw[0] : raw;
   const num = Number(first);
   if (!Number.isFinite(num) || num <= 0) {
-    return DEFAULT_RECOMMENDATION_LIMIT;
+    return fallback;
   }
   return Math.min(MAX_RECOMMENDATION_LIMIT, Math.max(1, Math.floor(num)));
 }
 
 export function createRecommendationsRouter(musicProvider: MusicProvider): Router {
   const router = Router();
+
+  router.get("/home", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const userId = req.user!.id;
+    const limit = parseLimit(req.query.limit, DEFAULT_COMMUNITY_TRENDING_LIMIT);
+    const [prefs, community] = await Promise.all([
+      getUserPreferences(userId),
+      getCommunityTrending({ userId, limit }),
+    ]);
+
+    const communityShelf =
+      community.entries.length > 0
+        ? {
+            title: "Đang thịnh hành trên MuSound",
+            subtitle:
+              community.window === "30d"
+                ? "Được nghe và yêu thích nhiều trong 30 ngày qua"
+                : "Những bài hát được cộng đồng MuSound yêu thích",
+            tracks: community.entries.map((entry) => toPublicTrack(entry.track)),
+          }
+        : null;
+
+    res.status(200).json(
+      homeFeedResponseSchema.parse({
+        stage: "cold",
+        activityScore: 0,
+        onboardingStatus: prefs.onboardingStatus,
+        primaryShelf: {
+          title: "",
+          tracks: [],
+        },
+        genreShelves: [],
+        communityShelf,
+        regionalShelf: null,
+        moods: [],
+      })
+    );
+  });
 
   router.get("/", requireAuth, async (req, res) => {
     if (!db) {

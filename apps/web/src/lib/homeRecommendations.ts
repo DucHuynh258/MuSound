@@ -1,5 +1,5 @@
-import type { DiscoveryMode, RelatedTracksResponse, Track } from "@musound/shared";
-import { fetchRecommendations } from "./api";
+import type { DiscoveryMode, HomeFeedResponse, RelatedTracksResponse, Track } from "@musound/shared";
+import { fetchHomeFeed, fetchRecommendations } from "./api";
 import { type PlayableTrack, isLocalTrack } from "./localLibrary";
 
 export const HOME_RECOMMENDATIONS_LIMIT = 20;
@@ -10,8 +10,15 @@ export type RecommendationsFetcher = (
   options?: { limit?: number; mode?: DiscoveryMode }
 ) => Promise<RelatedTracksResponse>;
 
+export type HomeFeedFetcher = (options?: {
+  limit?: number;
+  refresh?: boolean;
+}) => Promise<HomeFeedResponse>;
+
 const recommendationsCache = new Map<string, Track[]>();
 const inFlightRequests = new Map<string, Promise<Track[]>>();
+const homeFeedCache = new Map<string, HomeFeedResponse>();
+const inFlightHomeFeedRequests = new Map<string, Promise<HomeFeedResponse>>();
 let cacheGeneration = 0;
 
 export function pickRecommendationSeedTracks(
@@ -122,8 +129,72 @@ export function loadHomeRecommendations(
   return promise;
 }
 
+export function buildHomeFeedCacheKey(input: {
+  onboardingStatus?: string;
+  exploreRegion?: string;
+  tasteArtistIds?: readonly string[];
+  tasteGenreParams?: readonly string[];
+  seedIds?: readonly string[];
+}): string {
+  const status = input.onboardingStatus?.trim() || "pending";
+  const region = input.exploreRegion?.trim() || "VN";
+  const artists = Array.from(new Set((input.tasteArtistIds ?? []).filter(Boolean))).sort();
+  const genres = Array.from(new Set((input.tasteGenreParams ?? []).filter(Boolean))).sort();
+  const seeds = Array.from(new Set((input.seedIds ?? []).filter(Boolean))).slice(
+    0,
+    MAX_HOME_SEED_TRACKS
+  );
+  return `${status}|${region}|a:${artists.join(",")}|g:${genres.join(",")}|s:${seeds.join(",")}`;
+}
+
+export function getCachedHomeFeed(cacheKey = "default"): HomeFeedResponse | undefined {
+  return homeFeedCache.get(cacheKey);
+}
+
+export function loadHomeFeed(
+  fetcher: HomeFeedFetcher = fetchHomeFeed,
+  options?: { cacheKey?: string; forceRefresh?: boolean; limit?: number; refresh?: boolean }
+): Promise<HomeFeedResponse> {
+  const cacheKey = options?.cacheKey ?? "default";
+  if (options?.forceRefresh) {
+    homeFeedCache.delete(cacheKey);
+    inFlightHomeFeedRequests.delete(cacheKey);
+  }
+  if (homeFeedCache.has(cacheKey)) {
+    return Promise.resolve(homeFeedCache.get(cacheKey)!);
+  }
+
+  const existing = inFlightHomeFeedRequests.get(cacheKey);
+  if (existing) {
+    return existing;
+  }
+
+  const generation = cacheGeneration;
+  const fetchOptions =
+    options?.limit !== undefined || options?.refresh !== undefined
+      ? { limit: options.limit, refresh: options.refresh }
+      : undefined;
+  const promise = fetcher(fetchOptions)
+    .then((response) => {
+      if (generation === cacheGeneration) {
+        homeFeedCache.set(cacheKey, response);
+      }
+      return response;
+    })
+    .finally(() => {
+      if (generation === cacheGeneration) {
+        inFlightHomeFeedRequests.delete(cacheKey);
+      }
+    });
+
+  inFlightHomeFeedRequests.set(cacheKey, promise);
+  return promise;
+}
+
 export function clearHomeRecommendationsCache(): void {
   cacheGeneration += 1;
   recommendationsCache.clear();
   inFlightRequests.clear();
+  homeFeedCache.clear();
+  inFlightHomeFeedRequests.clear();
 }

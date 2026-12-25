@@ -64,6 +64,13 @@
       "when": 1798226400000,
       "tag": "0008_user_preferences_taste_profile",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798230000000,
+      "tag": "0009_play_history_played_at_idx",
+      "breakpoints": true
     }
   ]
 }

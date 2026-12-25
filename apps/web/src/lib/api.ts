@@ -16,6 +16,7 @@ import {
   type ExternalCollectionKind,
   type HistoryListResponse,
   type HomeAlbumsResponse,
+  type HomeFeedResponse,
   type ImportCollectionInput,
   type ImportYouTubePlaylistInput,
   type ImportYouTubePlaylistResponse,
@@ -299,6 +300,23 @@ export async function fetchRecommendations(
   }
   const query = params.toString();
   return apiFetch<RelatedTracksResponse>(`/api/recommendations${query ? `?${query}` : ""}`, {
+    method: "GET",
+  });
+}
+
+export async function fetchHomeFeed(options?: {
+  limit?: number;
+  refresh?: boolean;
+}): Promise<HomeFeedResponse> {
+  const params = new URLSearchParams();
+  if (typeof options?.limit === "number" && Number.isFinite(options.limit)) {
+    params.set("limit", String(Math.max(1, Math.floor(options.limit))));
+  }
+  if (options?.refresh) {
+    params.set("refresh", "1");
+  }
+  const query = params.toString();
+  return apiFetch<HomeFeedResponse>(`/api/recommendations/home${query ? `?${query}` : ""}`, {
     method: "GET",
   });
 }
