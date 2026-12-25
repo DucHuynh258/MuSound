@@ -1,6 +1,12 @@
 "use client";
 
-import type { ExternalCollectionKind, HomeFeedResponse, Playlist, Track } from "@musound/shared";
+import type {
+  ExploreShelf,
+  ExternalCollectionKind,
+  HomeFeedResponse,
+  Playlist,
+  Track,
+} from "@musound/shared";
 import {
   Compass,
   Disc3,
@@ -10,6 +16,8 @@ import {
   Play,
   RefreshCw,
   Search,
+  Sparkles,
+  X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { recordTrackFeedback } from "../lib/api";
@@ -25,6 +33,11 @@ import {
   pickRecommendationSeedTracks,
 } from "../lib/homeRecommendations";
 import { capHomeContextQueue } from "../lib/homeQueue";
+import {
+  handleSkippedBannerAction,
+  shouldShowColdStartErrorFallback,
+  shouldShowSkippedBanner,
+} from "../lib/onboarding";
 import {
   clearRecommendationImpression,
   recordRecommendationImpressions,
@@ -45,6 +58,9 @@ import { TrackArtwork } from "./TrackArtwork";
 export interface HomeViewProps {
   displayName: string;
   initial: string;
+  skippedBannerDismissed?: boolean;
+  onDismissSkippedBanner?: () => void;
+  onOpenOnboarding?: () => void;
   onOpenAccount: () => void;
   onOpenExplore: () => void;
   onExploreSearch: () => void;
@@ -169,6 +185,9 @@ function HomeSkeleton() {
 export function HomeView({
   displayName,
   initial,
+  skippedBannerDismissed = false,
+  onDismissSkippedBanner,
+  onOpenOnboarding,
   onOpenAccount,
   onOpenExplore,
   onExploreSearch,
@@ -775,58 +794,22 @@ export function HomeView({
       </HorizontalShelf>
     ) : null;
 
-  const genreShelvesElements = visibleGenreShelves.map((shelf) => (
-    <HorizontalShelf
-      key={shelf.id}
-      id={`home-shelf-genre-${shelf.id}`}
-      title={shelf.title}
-      subtitle={shelf.subtitle}
-    >
-      {shelf.items.slice(0, MAX_SHELF_ITEMS).map((item) => {
-        if (item.kind === "track") {
-          const track = item.track;
-          const isCurrent =
-            currentTrack?.sourceType === "youtube" && currentTrack.sourceId === track.sourceId;
-          const isItemPlaying = isCurrent && isPlaying;
-          return (
-            <ShelfCard
-              key={`genre-tr-${shelf.id}-${track.sourceId}`}
-              artwork={
-                track.thumbnailUrl ? (
-                  // eslint-disable-next-line @next/next/no-img-element
-                  <img
-                    src={track.thumbnailUrl}
-                    alt={`Ảnh bìa ${track.title}`}
-                    loading="lazy"
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full items-center justify-center text-[var(--label-2)]">
-                    <Disc3 className="h-10 w-10" aria-hidden="true" />
-                  </div>
-                )
-              }
-              title={track.title}
-              subtitle={track.artist}
-              isCurrent={isCurrent}
-              isPlaying={isItemPlaying}
-              isLoadingPlay={loadingGenreTrackId === track.sourceId}
-              cardAriaLabel={isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
-              onCardClick={() => void handlePlayGenreCandidate(track)}
-              onStartRadio={() => void handleStartRadioFromCandidate(track)}
-            />
-          );
-        }
-        const collection = item.collection;
+  const renderExploreShelfItems = (shelf: ExploreShelf, keyPrefix: string) =>
+    shelf.items.slice(0, MAX_SHELF_ITEMS).map((item) => {
+      if (item.kind === "track") {
+        const track = item.track;
+        const isCurrent =
+          currentTrack?.sourceType === "youtube" && currentTrack.sourceId === track.sourceId;
+        const isItemPlaying = isCurrent && isPlaying;
         return (
           <ShelfCard
-            key={`genre-col-${shelf.id}-${collection.kind}-${collection.id}`}
+            key={`${keyPrefix}-tr-${shelf.id}-${track.sourceId}`}
             artwork={
-              collection.thumbnailUrl ? (
+              track.thumbnailUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={collection.thumbnailUrl}
-                  alt={`Ảnh bìa ${collection.title}`}
+                  src={track.thumbnailUrl}
+                  alt={`Ảnh bìa ${track.title}`}
                   loading="lazy"
                   className="h-full w-full object-cover"
                 />
@@ -836,31 +819,176 @@ export function HomeView({
                 </div>
               )
             }
-            title={collection.title}
-            subtitle={collection.subtitle}
-            isLoadingPlay={loadingAlbumId === collection.id}
-            cardAriaLabel={`Mở ${collection.kind === "album" ? "album" : "playlist"} ${collection.title}`}
-            playAriaLabel={`Phát ${collection.kind === "album" ? "album" : "playlist"} ${collection.title}`}
-            onCardClick={() =>
-              onOpenCollection({
-                kind: collection.kind,
-                id: collection.id,
-                title: collection.title,
-              })
-            }
-            onPlayClick={() => void handlePlayCollection(collection.kind, collection.id)}
+            title={track.title}
+            subtitle={track.artist}
+            isCurrent={isCurrent}
+            isPlaying={isItemPlaying}
+            isLoadingPlay={loadingGenreTrackId === track.sourceId}
+            cardAriaLabel={isItemPlaying ? `Tạm dừng ${track.title}` : `Phát ${track.title}`}
+            onCardClick={() => void handlePlayGenreCandidate(track)}
+            onStartRadio={() => void handleStartRadioFromCandidate(track)}
           />
         );
-      })}
+      }
+      const collection = item.collection;
+      return (
+        <ShelfCard
+          key={`${keyPrefix}-col-${shelf.id}-${collection.kind}-${collection.id}`}
+          artwork={
+            collection.thumbnailUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={collection.thumbnailUrl}
+                alt={`Ảnh bìa ${collection.title}`}
+                loading="lazy"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-[var(--label-2)]">
+                <Disc3 className="h-10 w-10" aria-hidden="true" />
+              </div>
+            )
+          }
+          title={collection.title}
+          subtitle={collection.subtitle}
+          isLoadingPlay={loadingAlbumId === collection.id}
+          cardAriaLabel={`Mở ${collection.kind === "album" ? "album" : "playlist"} ${collection.title}`}
+          playAriaLabel={`Phát ${collection.kind === "album" ? "album" : "playlist"} ${collection.title}`}
+          onCardClick={() =>
+            onOpenCollection({
+              kind: collection.kind,
+              id: collection.id,
+              title: collection.title,
+            })
+          }
+          onPlayClick={() => void handlePlayCollection(collection.kind, collection.id)}
+        />
+      );
+    });
+
+  const genreShelvesElements = visibleGenreShelves.map((shelf) => (
+    <HorizontalShelf
+      key={shelf.id}
+      id={`home-shelf-genre-${shelf.id}`}
+      title={shelf.title}
+      subtitle={shelf.subtitle}
+    >
+      {renderExploreShelfItems(shelf, "genre")}
     </HorizontalShelf>
   ));
+
+  const regionalShelfElement =
+    homeFeed?.regionalShelf && homeFeed.regionalShelf.items.length > 0 ? (
+      <HorizontalShelf
+        id="home-shelf-regional"
+        title={homeFeed.regionalShelf.title}
+        subtitle={homeFeed.regionalShelf.subtitle}
+        actionLabel="Khám phá"
+        onAction={onOpenExplore}
+      >
+        {renderExploreShelfItems(homeFeed.regionalShelf, "regional")}
+      </HorizontalShelf>
+    ) : null;
+
+  const visibleMoods = (homeFeed?.moods ?? []).slice(0, 10);
+  const moodChipsElement =
+    visibleMoods.length > 0 ? (
+      <section aria-label="Tâm trạng và thể loại" className="min-w-0 space-y-2.5">
+        <h2 className="text-[15px] font-semibold tracking-tight text-[var(--label)]">
+          Tâm trạng &amp; thể loại
+        </h2>
+        <div className="flex flex-wrap gap-2">
+          {visibleMoods.map((mood) => (
+            <button
+              key={`${mood.id}-${mood.params}`}
+              type="button"
+              onClick={() => {
+                useExploreStore.getState().setSelectedMoodParams(mood.params);
+                onOpenExplore();
+              }}
+              className="apple-press inline-flex min-h-[44px] items-center rounded-full border border-[var(--separator)] bg-[var(--bg-cell)] px-4 text-[13px] font-semibold text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[36px]"
+            >
+              {mood.title}
+            </button>
+          ))}
+        </div>
+      </section>
+    ) : null;
+
+  const showSkippedBanner = shouldShowSkippedBanner({
+    onboardingStatus,
+    activityScore: homeFeed ? homeFeed.activityScore : hasAnyContent ? 1 : 0,
+    dismissed: skippedBannerDismissed,
+  });
+
+  const skippedBannerElement = showSkippedBanner ? (
+    <section
+      aria-label="Nhắc chọn gu âm nhạc"
+      className="flex flex-col justify-between gap-3 rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-4 sm:flex-row sm:items-center sm:p-5"
+    >
+      <div className="flex min-w-0 items-start gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--fill-subtle)] text-[var(--accent-text)]">
+          <Sparkles className="h-5 w-5" aria-hidden="true" />
+        </div>
+        <div className="min-w-0">
+          <p className="text-[15px] font-semibold text-[var(--label)]">
+            Cá nhân hóa Trang chủ theo gu của bạn
+          </p>
+          <p className="mt-0.5 text-[13px] leading-relaxed text-[var(--label-2)]">
+            Chọn vài nghệ sĩ hoặc thể loại yêu thích để MuSound gợi ý nhạc sát gu hơn ngay từ hôm nay.
+          </p>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            handleSkippedBannerAction("open_wizard", {
+              onDismiss: onDismissSkippedBanner,
+              onOpenWizard: onOpenOnboarding,
+            })
+          }
+          className="apple-press inline-flex min-h-[44px] items-center justify-center rounded-xl px-4 text-[14px] font-semibold text-white hover:opacity-95 min-[900px]:min-h-[36px]"
+          style={{ backgroundColor: "var(--accent-fill)" }}
+        >
+          Chọn gu ngay
+        </button>
+        <button
+          type="button"
+          aria-label="Đóng nhắc chọn gu"
+          onClick={() =>
+            handleSkippedBannerAction("dismiss", {
+              onDismiss: onDismissSkippedBanner,
+              onOpenWizard: onOpenOnboarding,
+            })
+          }
+          className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:h-9 min-[900px]:w-9 min-[900px]:min-h-[36px] min-[900px]:min-w-[36px]"
+        >
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>
+    </section>
+  ) : null;
 
   const hasColdStartShelves = Boolean(
     primaryFeedShelfElement ||
       albumsShelfElement ||
       genreShelvesElements.length > 0 ||
-      communityShelfElement
+      communityShelfElement ||
+      regionalShelfElement
   );
+  const homeFeedEmpty = Boolean(
+    homeFeed && !hasColdStartShelves && visibleMoods.length === 0
+  );
+  const showErrorFallback = shouldShowColdStartErrorFallback({
+    hasAnyContent,
+    allLoaded,
+    homeFeedLoading,
+    hasColdStartShelves,
+    failedHomeFeed: failedHomeFeedKey === homeFeedCacheKey,
+    homeFeedEmpty,
+  });
 
   return (
     <div className="min-w-0 space-y-8">
@@ -881,55 +1009,64 @@ export function HomeView({
         <HomeSkeleton />
       ) : !hasAnyContent && allLoaded && homeFeedLoading && !hasColdStartShelves ? (
         <HomeSkeleton />
-      ) : !hasAnyContent && allLoaded && hasColdStartShelves ? (
+      ) : !hasAnyContent && allLoaded && (hasColdStartShelves || visibleMoods.length > 0) ? (
         <>
+          {skippedBannerElement}
+          {!hasTasteProfile ? moodChipsElement : null}
           {primaryFeedShelfElement}
+          {!hasTasteProfile ? communityShelfElement : null}
+          {!hasTasteProfile ? regionalShelfElement : null}
           {albumsShelfElement}
           {genreShelvesElements}
-          {communityShelfElement}
+          {hasTasteProfile ? communityShelfElement : null}
+          {hasTasteProfile ? regionalShelfElement : null}
+          {hasTasteProfile ? moodChipsElement : null}
         </>
-      ) : !hasAnyContent && allLoaded && hasTasteProfile && failedHomeFeedKey === homeFeedCacheKey ? (
-        <section
-          aria-label="Không thể tải gợi ý"
-          className="mx-auto max-w-xl rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-8 text-center"
-        >
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--fill-subtle)] text-[var(--accent-text)]">
-            <Disc3 className="h-7 w-7" aria-hidden="true" />
-          </div>
-          <h2 className="mt-4 text-[20px] font-bold tracking-tight text-[var(--label)]">
-            Chưa tải được gợi ý cho bạn
-          </h2>
-          <p className="mt-2 text-[14px] leading-relaxed text-[var(--label-2)]">
-            Kết nối tới nguồn nhạc tạm thời gián đoạn. Bạn có thể thử lại hoặc duyệt mục Khám phá và Tìm kiếm.
-          </p>
-          <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
-            <button
-              type="button"
-              onClick={() => void handleRetryHomeFeed()}
-              className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold text-white hover:opacity-95 min-[900px]:min-h-[40px]"
-              style={{ backgroundColor: "var(--accent-fill)" }}
-            >
-              <RefreshCw className="h-4 w-4" aria-hidden="true" />
-              <span>Thử lại</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenExplore}
-              className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--fill-subtle)] px-5 text-[15px] font-semibold text-[var(--label)] hover:opacity-90 min-[900px]:min-h-[40px]"
-            >
-              <Compass className="h-4 w-4" aria-hidden="true" />
-              <span>Khám phá</span>
-            </button>
-            <button
-              type="button"
-              onClick={onExploreSearch}
-              className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-5 text-[15px] font-semibold text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[40px]"
-            >
-              <Search className="h-4 w-4" aria-hidden="true" />
-              <span>Tìm kiếm</span>
-            </button>
-          </div>
-        </section>
+      ) : showErrorFallback ? (
+        <>
+          {skippedBannerElement}
+          <section
+            aria-label="Không thể tải gợi ý"
+            className="mx-auto max-w-xl rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-8 text-center"
+          >
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--fill-subtle)] text-[var(--accent-text)]">
+              <Disc3 className="h-7 w-7" aria-hidden="true" />
+            </div>
+            <h2 className="mt-4 text-[20px] font-bold tracking-tight text-[var(--label)]">
+              Chưa tải được gợi ý cho bạn
+            </h2>
+            <p className="mt-2 text-[14px] leading-relaxed text-[var(--label-2)]">
+              Kết nối tới nguồn nhạc tạm thời gián đoạn. Bạn có thể thử lại hoặc duyệt mục Khám phá và Tìm kiếm.
+            </p>
+            <div className="mt-6 flex flex-col justify-center gap-3 sm:flex-row">
+              <button
+                type="button"
+                onClick={() => void handleRetryHomeFeed()}
+                className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 text-[15px] font-semibold text-white hover:opacity-95 min-[900px]:min-h-[40px]"
+                style={{ backgroundColor: "var(--accent-fill)" }}
+              >
+                <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                <span>Thử lại</span>
+              </button>
+              <button
+                type="button"
+                onClick={onOpenExplore}
+                className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--fill-subtle)] px-5 text-[15px] font-semibold text-[var(--label)] hover:opacity-90 min-[900px]:min-h-[40px]"
+              >
+                <Compass className="h-4 w-4" aria-hidden="true" />
+                <span>Khám phá</span>
+              </button>
+              <button
+                type="button"
+                onClick={onExploreSearch}
+                className="apple-press inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-5 text-[15px] font-semibold text-[var(--label)] hover:bg-[var(--fill-subtle)] min-[900px]:min-h-[40px]"
+              >
+                <Search className="h-4 w-4" aria-hidden="true" />
+                <span>Tìm kiếm</span>
+              </button>
+            </div>
+          </section>
+        </>
       ) : !hasAnyContent && allLoaded ? (
         <section
           aria-label="Bắt đầu nghe nhạc"
@@ -974,6 +1111,7 @@ export function HomeView({
         </section>
       ) : (
         <>
+          {skippedBannerElement}
           {quickPicks.length > 0 ? (
             <section aria-label="Truy cập nhanh">
               <div className="grid grid-cols-2 gap-2.5 min-[1180px]:grid-cols-4">
@@ -1230,6 +1368,10 @@ export function HomeView({
           {albumsShelfElement}
 
           {genreShelvesElements}
+
+          {regionalShelfElement}
+
+          {moodChipsElement}
 
           {visiblePlaylists.length > 0 ? (
             <HorizontalShelf
