@@ -471,6 +471,7 @@ export class YouTubeMusicProvider implements MusicProvider {
     const extra: string[] = [];
     if (this.cookiesFile) {
       extra.push("--cookies", this.cookiesFile);
+      extra.push("--extractor-args", "youtubetab:skip=authcheck");
     }
     if (this.playerClients) {
       extra.push("--extractor-args", `youtube:player_client=${this.playerClients}`);
@@ -1678,7 +1679,10 @@ export function resolveCookiesFilePath(
 export function createMusicProvider(appEnv: Env): MusicProvider {
   const cookiesFile = resolveCookiesFilePath(appEnv);
   const fastDirectStreamResolver = appEnv.YTMUSIC_INNERTUBE_ENABLED
-    ? createFastInnerTubeStreamResolver({ cookiesFile })
+    ? createFastInnerTubeStreamResolver({
+        cookiesFile,
+        potProviderUrl: appEnv.YTDLP_POT_PROVIDER_URL,
+      })
     : undefined;
   const ytDlpProvider = new YouTubeMusicProvider({
     ytdlpPath: appEnv.YTDLP_PATH,

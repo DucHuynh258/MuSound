@@ -6,10 +6,22 @@ import { Innertube, Log, Platform, UniversalCache } from "youtubei.js";
 import type { DirectStreamInfo } from "./music.js";
 
 export const MIN_FAST_STREAM_ABR_KBPS = 96;
-const DEFAULT_FAST_STREAM_TIMEOUT_MS = 12_000;
+const DEFAULT_FAST_STREAM_TIMEOUT_MS = 15_000;
+const DEFAULT_POT_FETCH_TIMEOUT_MS = 10_000;
+const DEFAULT_POT_TTL_MS = 30 * 60 * 1000;
+const DEFAULT_POT_RETRY_COOLDOWN_MS = 30_000;
+const DEFAULT_AUTH_COOLDOWN_MS = 5 * 60 * 1000;
 export const DEFAULT_PLAYER_CACHE_DIR = path.join(os.tmpdir(), "musound-yt-cache");
 
-export type FastStreamClientType = "ANDROID_VR" | "IOS" | "YTMUSIC" | "WEB";
+export type FastStreamClientType =
+  | "ANDROID_VR"
+  | "IOS"
+  | "YTMUSIC"
+  | "WEB"
+  | "MWEB"
+  | "TV"
+  | "TV_EMBEDDED"
+  | "WEB_EMBEDDED";
 
 export const FAST_STREAM_USER_AGENTS: Record<FastStreamClientType, string> = {
   ANDROID_VR:
@@ -18,6 +30,11 @@ export const FAST_STREAM_USER_AGENTS: Record<FastStreamClientType, string> = {
   YTMUSIC:
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   WEB: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  MWEB: "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+  TV: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+  TV_EMBEDDED: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version",
+  WEB_EMBEDDED:
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
 };
 
 let youtubeJsEvaluatorInstalled = false;
@@ -68,28 +85,32 @@ export interface FastInnertubeLike {
   ): Promise<FastInnertubeVideoInfoLike>;
 }
 
-const ALLOWED_COOKIE_DOMAINS = [
-  "youtube.com",
-  "google.com",
-  "youtu.be",
-  "googlevideo.com",
-];
-
-function isAllowedCookieDomain(domain: string): boolean {
+function getCookieDomainPriority(domain: string): number {
   const normalized = domain.trim().toLowerCase().replace(/^\.+/, "");
   if (!normalized) {
-    return false;
+    return 0;
   }
-  return ALLOWED_COOKIE_DOMAINS.some(
-    (allowed) => normalized === allowed || normalized.endsWith(`.${allowed}`)
-  );
+  if (normalized === "youtube.com" || normalized.endsWith(".youtube.com")) {
+    return 2;
+  }
+  if (
+    normalized === "google.com" ||
+    normalized.endsWith(".google.com") ||
+    normalized === "youtu.be" ||
+    normalized.endsWith(".youtu.be") ||
+    normalized === "googlevideo.com" ||
+    normalized.endsWith(".googlevideo.com")
+  ) {
+    return 1;
+  }
+  return 0;
 }
 
 export function parseNetscapeCookiesToHeader(
   rawContent: string,
   nowSec = Math.floor(Date.now() / 1000)
 ): string | undefined {
-  const cookieByName = new Map<string, string>();
+  const cookieByName = new Map<string, { value: string; priority: number }>();
   const lines = rawContent.split(/\r?\n/);
 
   for (const rawLine of lines) {
@@ -114,7 +135,8 @@ export function parseNetscapeCookiesToHeader(
     const name = parts[5]?.trim() ?? "";
     const value = parts[6]?.trim() ?? "";
 
-    if (!name || !isAllowedCookieDomain(domain)) {
+    const priority = getCookieDomainPriority(domain);
+    if (!name || priority === 0) {
       continue;
     }
 
@@ -126,7 +148,10 @@ export function parseNetscapeCookiesToHeader(
       continue;
     }
 
-    cookieByName.set(name, value);
+    const existing = cookieByName.get(name);
+    if (!existing || priority >= existing.priority) {
+      cookieByName.set(name, { value, priority });
+    }
   }
 
   if (cookieByName.size === 0) {
@@ -134,7 +159,7 @@ export function parseNetscapeCookiesToHeader(
   }
 
   return Array.from(cookieByName.entries())
-    .map(([name, value]) => `${name}=${value}`)
+    .map(([name, entry]) => `${name}=${entry.value}`)
     .join("; ");
 }
 
@@ -307,13 +332,79 @@ export async function resolveBestInnerTubeAudioFormat(
   return buildDirectStreamInfo(chosen, resolvedUrl, options?.userAgent);
 }
 
+export interface PotTokenResult {
+  poToken: string;
+  visitorData?: string;
+  expiresAtMs: number;
+}
+
+export async function fetchPotTokenFromProvider(
+  potProviderUrl: string,
+  timeoutMs = DEFAULT_POT_FETCH_TIMEOUT_MS
+): Promise<PotTokenResult | null> {
+  const baseUrl = potProviderUrl.trim().replace(/\/+$/, "");
+  if (!baseUrl) {
+    return null;
+  }
+
+  try {
+    const res = await fetch(`${baseUrl}/get_pot`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+      signal: AbortSignal.timeout(Math.max(500, Math.floor(timeoutMs))),
+    });
+    if (!res.ok) {
+      return null;
+    }
+
+    const raw = (await res.json()) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== "object") {
+      return null;
+    }
+
+    const rawPoToken = raw.poToken ?? raw.po_token;
+    const poToken = typeof rawPoToken === "string" ? rawPoToken.trim() : "";
+    if (!poToken) {
+      return null;
+    }
+
+    const rawVisitor =
+      raw.contentBinding ??
+      raw.content_binding ??
+      raw.visitorData ??
+      raw.visitor_data ??
+      raw.visit_identifier;
+    const visitorData =
+      typeof rawVisitor === "string" && rawVisitor.trim() ? rawVisitor.trim() : undefined;
+
+    const rawExpires = raw.expiresAt ?? raw.expires_at;
+    let expiresAtMs = Date.now() + DEFAULT_POT_TTL_MS;
+    if (typeof rawExpires === "string" && rawExpires.trim()) {
+      const parsed = Date.parse(rawExpires);
+      if (Number.isFinite(parsed) && parsed > Date.now()) {
+        expiresAtMs = parsed;
+      }
+    }
+
+    return { poToken, visitorData, expiresAtMs };
+  } catch {
+    return null;
+  }
+}
+
 export interface FastInnerTubeStreamResolverOptions {
   cookiesFile?: string;
+  potProviderUrl?: string;
+  potFetcher?: () => Promise<PotTokenResult | null>;
+  authCooldownMs?: number;
   timeoutMs?: number;
   playerCacheDir?: string;
   innertubeFactory?: (config: {
     cookie?: string;
     retrievePlayer?: boolean;
+    poToken?: string;
+    visitorData?: string;
   }) => Promise<FastInnertubeLike>;
 }
 
@@ -334,13 +425,23 @@ export function createFastInnerTubeStreamResolver(
   options: FastInnerTubeStreamResolverOptions = {}
 ): (sourceId: string) => Promise<DirectStreamInfo | null> {
   const timeoutMs = Math.max(500, Math.floor(options.timeoutMs ?? DEFAULT_FAST_STREAM_TIMEOUT_MS));
+  const authCooldownMs = Math.max(0, Math.floor(options.authCooldownMs ?? DEFAULT_AUTH_COOLDOWN_MS));
+  const potProviderUrl = options.potProviderUrl?.trim() || undefined;
+  const potFetcher =
+    options.potFetcher ??
+    (potProviderUrl ? () => fetchPotTokenFromProvider(potProviderUrl) : undefined);
   const cacheDir =
     options.playerCacheDir?.trim() ||
     process.env.YOUTUBE_PLAYER_CACHE_DIR?.trim() ||
     DEFAULT_PLAYER_CACHE_DIR;
   const innertubeFactory =
     options.innertubeFactory ??
-    (async (config: { cookie?: string; retrievePlayer?: boolean }) => {
+    (async (config: {
+      cookie?: string;
+      retrievePlayer?: boolean;
+      poToken?: string;
+      visitorData?: string;
+    }) => {
       Log.setLevel(Log.Level.NONE);
       if (config.retrievePlayer) {
         ensureYoutubeJsEvaluator();
@@ -349,6 +450,8 @@ export function createFastInnerTubeStreamResolver(
         retrieve_player: Boolean(config.retrievePlayer),
         ...(config.retrievePlayer ? { cache: new UniversalCache(true, cacheDir) } : {}),
         ...(config.cookie ? { cookie: config.cookie } : {}),
+        ...(config.poToken ? { po_token: config.poToken } : {}),
+        ...(config.visitorData ? { visitor_data: config.visitorData } : {}),
       });
       return instance as unknown as FastInnertubeLike;
     });
@@ -356,6 +459,11 @@ export function createFastInnerTubeStreamResolver(
   let anonMobileClientPromise: Promise<FastInnertubeLike> | null = null;
   let anonPlayerClientPromise: Promise<FastInnertubeLike> | null = null;
   let authPlayerClientPromise: Promise<FastInnertubeLike> | null = null;
+  let cachedPot: PotTokenResult | null = null;
+  let potRetryAfterMs = 0;
+  let inFlightPotPromise: Promise<PotTokenResult | null> | null = null;
+  let anonPotClientPromise: Promise<FastInnertubeLike> | null = null;
+  let authCooldownUntil = 0;
 
   function getAnonMobileClient(): Promise<FastInnertubeLike> {
     if (!anonMobileClientPromise) {
@@ -394,11 +502,64 @@ export function createFastInnerTubeStreamResolver(
     return authPlayerClientPromise;
   }
 
+  async function getAnonPotClient(): Promise<FastInnertubeLike | null> {
+    if (!potFetcher) {
+      return null;
+    }
+
+    const now = Date.now();
+    if (cachedPot && now < cachedPot.expiresAtMs - 60_000 && anonPotClientPromise) {
+      return anonPotClientPromise;
+    }
+
+    if (!cachedPot && now < potRetryAfterMs) {
+      return null;
+    }
+
+    if (!inFlightPotPromise) {
+      inFlightPotPromise = potFetcher()
+        .then((pot) => {
+          if (pot && pot.poToken.trim()) {
+            cachedPot = pot;
+            anonPotClientPromise = null;
+            return pot;
+          }
+          potRetryAfterMs = Date.now() + DEFAULT_POT_RETRY_COOLDOWN_MS;
+          return null;
+        })
+        .catch(() => {
+          potRetryAfterMs = Date.now() + DEFAULT_POT_RETRY_COOLDOWN_MS;
+          return null;
+        })
+        .finally(() => {
+          inFlightPotPromise = null;
+        });
+    }
+
+    const pot = await inFlightPotPromise;
+    if (!pot) {
+      return null;
+    }
+
+    if (!anonPotClientPromise) {
+      anonPotClientPromise = innertubeFactory({
+        retrievePlayer: true,
+        poToken: pot.poToken,
+        visitorData: pot.visitorData,
+      }).catch((err) => {
+        anonPotClientPromise = null;
+        throw err;
+      });
+    }
+
+    return anonPotClientPromise;
+  }
+
   async function attemptResolve(
     yt: FastInnertubeLike,
     sourceId: string,
     clientType: FastStreamClientType,
-    label: "anon" | "auth",
+    label: "anon" | "auth" | "anon+pot",
     reasons: string[]
   ): Promise<DirectStreamInfo | null> {
     try {
@@ -449,39 +610,85 @@ export function createFastInnerTubeStreamResolver(
       }
     });
 
+    const tryPotClients = async (): Promise<DirectStreamInfo | null> => {
+      if (!potFetcher) {
+        return null;
+      }
+      let potClient: FastInnertubeLike | null = null;
+      try {
+        potClient = await getAnonPotClient();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message.split("\n")[0] : "init-error";
+        reasons.push(`anon+pot=err(${msg})`);
+        return null;
+      }
+      if (!potClient) {
+        reasons.push("anon+pot=unavailable");
+        return null;
+      }
+
+      for (const clientType of ["MWEB", "WEB", "WEB_EMBEDDED"] as const) {
+        const hit = await attemptResolve(potClient, trimmedId, clientType, "anon+pot", reasons);
+        if (hit) {
+          if (shouldLog) {
+            console.log(
+              `[fastStream] ${trimmedId} hit via anon+pot:${clientType} (${hit.formatId ?? "?"} ${hit.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
+            );
+          }
+          return hit;
+        }
+      }
+      return null;
+    };
+
     const work = (async (): Promise<DirectStreamInfo | null> => {
       const maybeAuthPromise = getAuthPlayerClient();
 
       if (maybeAuthPromise) {
         // When web cookies are configured (e.g. cloud datacenter IPs), prefer
-        // authenticated YTMUSIC / WEB first — never send web cookies to IOS / ANDROID_VR.
-        let authClient: FastInnertubeLike | null = null;
-        try {
-          authClient = await maybeAuthPromise;
-        } catch (error) {
-          const msg = error instanceof Error ? error.message.split("\n")[0] : "init-error";
-          reasons.push(`auth=err(${msg})`);
+        // authenticated YTMUSIC / TV / WEB first — never send web cookies to IOS / ANDROID_VR.
+        let attemptedAuth = false;
+        let allAuthLoginRequired = false;
+
+        if (Date.now() >= authCooldownUntil) {
+          let authClient: FastInnertubeLike | null = null;
+          try {
+            authClient = await maybeAuthPromise;
+          } catch (error) {
+            const msg = error instanceof Error ? error.message.split("\n")[0] : "init-error";
+            reasons.push(`auth=err(${msg})`);
+          }
+
+          if (authClient) {
+            const authClients: readonly FastStreamClientType[] = ["YTMUSIC", "TV", "WEB"];
+            const authReasonsStart = reasons.length;
+            attemptedAuth = true;
+            for (const clientType of authClients) {
+              const hit = await attemptResolve(authClient, trimmedId, clientType, "auth", reasons);
+              if (hit) {
+                if (shouldLog) {
+                  console.log(
+                    `[fastStream] ${trimmedId} hit via auth:${clientType} (${hit.formatId ?? "?"} ${hit.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
+                  );
+                }
+                return hit;
+              }
+            }
+            const authReasons = reasons.slice(authReasonsStart);
+            allAuthLoginRequired =
+              authReasons.length === authClients.length &&
+              authReasons.every((entry) => entry.endsWith("=LOGIN_REQUIRED"));
+          }
+        } else {
+          reasons.push("auth=cooldown");
         }
 
-        if (authClient) {
-          const authMusic = await attemptResolve(authClient, trimmedId, "YTMUSIC", "auth", reasons);
-          if (authMusic) {
-            if (shouldLog) {
-              console.log(
-                `[fastStream] ${trimmedId} hit via auth:YTMUSIC (${authMusic.formatId ?? "?"} ${authMusic.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
-              );
-            }
-            return authMusic;
+        const potHit = await tryPotClients();
+        if (potHit) {
+          if (attemptedAuth && allAuthLoginRequired && authCooldownMs > 0) {
+            authCooldownUntil = Date.now() + authCooldownMs;
           }
-          const authWeb = await attemptResolve(authClient, trimmedId, "WEB", "auth", reasons);
-          if (authWeb) {
-            if (shouldLog) {
-              console.log(
-                `[fastStream] ${trimmedId} hit via auth:WEB (${authWeb.formatId ?? "?"} ${authWeb.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
-              );
-            }
-            return authWeb;
-          }
+          return potHit;
         }
 
         let anonMobile: FastInnertubeLike | null = null;
@@ -493,30 +700,32 @@ export function createFastInnerTubeStreamResolver(
         }
 
         if (anonMobile) {
-          const anonVr = await attemptResolve(anonMobile, trimmedId, "ANDROID_VR", "anon", reasons);
-          if (anonVr) {
-            if (shouldLog) {
-              console.log(
-                `[fastStream] ${trimmedId} hit via anon:ANDROID_VR (${anonVr.formatId ?? "?"} ${anonVr.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
-              );
+          for (const clientType of ["ANDROID_VR", "IOS"] as const) {
+            const hit = await attemptResolve(anonMobile, trimmedId, clientType, "anon", reasons);
+            if (hit) {
+              if (attemptedAuth && allAuthLoginRequired && authCooldownMs > 0) {
+                authCooldownUntil = Date.now() + authCooldownMs;
+              }
+              if (shouldLog) {
+                console.log(
+                  `[fastStream] ${trimmedId} hit via anon:${clientType} (${hit.formatId ?? "?"} ${hit.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
+                );
+              }
+              return hit;
             }
-            return anonVr;
-          }
-          const anonIos = await attemptResolve(anonMobile, trimmedId, "IOS", "anon", reasons);
-          if (anonIos) {
-            if (shouldLog) {
-              console.log(
-                `[fastStream] ${trimmedId} hit via anon:IOS (${anonIos.formatId ?? "?"} ${anonIos.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
-              );
-            }
-            return anonIos;
           }
         }
 
         return null;
       }
 
-      // No cookies configured: try lightweight anonymous mobile clients first, then YTMUSIC with player.
+      // No cookies configured: prefer anon+pot clients when PO Token provider is available.
+      const potHit = await tryPotClients();
+      if (potHit) {
+        return potHit;
+      }
+
+      // Fallback to lightweight anonymous mobile clients, then YTMUSIC with player.
       let anonMobile: FastInnertubeLike | null = null;
       try {
         anonMobile = await getAnonMobileClient();
@@ -527,23 +736,16 @@ export function createFastInnerTubeStreamResolver(
       }
 
       if (anonMobile) {
-        const anonVr = await attemptResolve(anonMobile, trimmedId, "ANDROID_VR", "anon", reasons);
-        if (anonVr) {
-          if (shouldLog) {
-            console.log(
-              `[fastStream] ${trimmedId} hit via anon:ANDROID_VR (${anonVr.formatId ?? "?"} ${anonVr.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
-            );
+        for (const clientType of ["ANDROID_VR", "IOS"] as const) {
+          const hit = await attemptResolve(anonMobile, trimmedId, clientType, "anon", reasons);
+          if (hit) {
+            if (shouldLog) {
+              console.log(
+                `[fastStream] ${trimmedId} hit via anon:${clientType} (${hit.formatId ?? "?"} ${hit.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
+              );
+            }
+            return hit;
           }
-          return anonVr;
-        }
-        const anonIos = await attemptResolve(anonMobile, trimmedId, "IOS", "anon", reasons);
-        if (anonIos) {
-          if (shouldLog) {
-            console.log(
-              `[fastStream] ${trimmedId} hit via anon:IOS (${anonIos.formatId ?? "?"} ${anonIos.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
-            );
-          }
-          return anonIos;
         }
       }
 

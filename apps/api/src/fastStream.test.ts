@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FAST_STREAM_USER_AGENTS,
   createFastInnerTubeStreamResolver,
+  fetchPotTokenFromProvider,
   parseNetscapeCookiesToHeader,
   resolveBestInnerTubeAudioFormat,
   selectBestInnerTubeAudioFormat,
@@ -198,7 +199,54 @@ describe("fastStream helpers", () => {
     expect(noPlayer).toBeNull();
   });
 
-  it("when cookies are configured, tries auth:YTMUSIC, auth:WEB, anon:ANDROID_VR, anon:IOS and never sends cookies to IOS/ANDROID_VR", async () => {
+  it("parseNetscapeCookiesToHeader prefers .youtube.com over .google.com when cookie names collide", () => {
+    const nowSec = 1_800_000_000;
+    const raw = [
+      `.youtube.com\tTRUE\t/\tTRUE\t${nowSec + 3600}\tSAPISID\tyt-sapisid`,
+      `.google.com\tTRUE\t/\tTRUE\t${nowSec + 7200}\tSAPISID\tgoogle-sapisid`,
+      `.google.com\tTRUE\t/\tTRUE\t${nowSec + 7200}\tSID\tgoogle-sid`,
+      `.youtube.com\tTRUE\t/\tTRUE\t${nowSec + 3600}\tSID\tyt-sid`,
+      `.google.com\tTRUE\t/\tTRUE\t${nowSec + 7200}\tONLY_GOOGLE\tkeep-me`,
+    ].join("\n");
+
+    const header = parseNetscapeCookiesToHeader(raw, nowSec);
+    expect(header).toBe("SAPISID=yt-sapisid; SID=yt-sid; ONLY_GOOGLE=keep-me");
+  });
+
+  it("fetchPotTokenFromProvider parses poToken, contentBinding, and expiresAt from bgutil /get_pot", async () => {
+    const futureIso = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          poToken: "pot-abc-123",
+          contentBinding: "visitor-xyz",
+          expiresAt: futureIso,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+
+    const pot = await fetchPotTokenFromProvider("http://127.0.0.1:4416/");
+    expect(fetchSpy).toHaveBeenCalledWith(
+      "http://127.0.0.1:4416/get_pot",
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}",
+      })
+    );
+    expect(pot).toEqual({
+      poToken: "pot-abc-123",
+      visitorData: "visitor-xyz",
+      expiresAtMs: Date.parse(futureIso),
+    });
+
+    fetchSpy.mockResolvedValueOnce(new Response("err", { status: 500 }));
+    expect(await fetchPotTokenFromProvider("http://127.0.0.1:4416")).toBeNull();
+    fetchSpy.mockRestore();
+  });
+
+  it("when cookies are configured, tries auth:YTMUSIC, auth:TV, auth:WEB, anon:ANDROID_VR, anon:IOS and never sends cookies to IOS/ANDROID_VR", async () => {
     const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-fast-stream-"));
     tempDirs.push(workDir);
     const cookiePath = path.join(workDir, "cookies.txt");
@@ -286,7 +334,7 @@ describe("fastStream helpers", () => {
     const r2 = await resolver("web-ok");
     expect(r2?.url).toBe("https://rr1.googlevideo.com/web-ok");
     expect(r2?.httpHeaders).toEqual({ "User-Agent": FAST_STREAM_USER_AGENTS.WEB });
-    expect(calls).toEqual(["auth:YTMUSIC:web-ok", "auth:WEB:web-ok"]);
+    expect(calls).toEqual(["auth:YTMUSIC:web-ok", "auth:TV:web-ok", "auth:WEB:web-ok"]);
 
     calls.length = 0;
     const r3 = await resolver("vr-fallback");
@@ -294,6 +342,7 @@ describe("fastStream helpers", () => {
     expect(r3?.httpHeaders).toEqual({ "User-Agent": FAST_STREAM_USER_AGENTS.ANDROID_VR });
     expect(calls).toEqual([
       "auth:YTMUSIC:vr-fallback",
+      "auth:TV:vr-fallback",
       "auth:WEB:vr-fallback",
       "anon:ANDROID_VR:vr-fallback",
     ]);
@@ -302,11 +351,90 @@ describe("fastStream helpers", () => {
     const r4 = await resolver("all-miss");
     expect(r4).toBeNull();
     expect(calls).toEqual([
-      "auth:YTMUSIC:all-miss",
-      "auth:WEB:all-miss",
       "anon:ANDROID_VR:all-miss",
       "anon:IOS:all-miss",
     ]);
+  });
+
+  it("falls back to anon+pot:MWEB when auth cookies return LOGIN_REQUIRED and cools down dead auth", async () => {
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-fast-stream-pot-"));
+    tempDirs.push(workDir);
+    const cookiePath = path.join(workDir, "cookies.txt");
+    await fsp.writeFile(
+      cookiePath,
+      `.youtube.com\tTRUE\t/\tTRUE\t0\tSID\tstale-cookie\n`,
+      "utf8"
+    );
+
+    const factoryConfigs: Array<{
+      cookie?: string;
+      retrievePlayer?: boolean;
+      poToken?: string;
+      visitorData?: string;
+    }> = [];
+    const calls: string[] = [];
+    const potFetcher = vi.fn(async () => ({
+      poToken: "pot-token-1",
+      visitorData: "visitor-1",
+      expiresAtMs: Date.now() + 60 * 60 * 1000,
+    }));
+
+    const resolver = createFastInnerTubeStreamResolver({
+      cookiesFile: cookiePath,
+      potFetcher,
+      authCooldownMs: 60_000,
+      innertubeFactory: async (config) => {
+        factoryConfigs.push(config);
+        const mode = config.cookie ? "auth" : config.poToken ? "anon+pot" : "anon";
+        return {
+          session: config.retrievePlayer ? { player: { id: "player" } } : undefined,
+          async getBasicInfo(videoId, opts) {
+            const tag = `${mode}:${opts?.client}:${videoId}`;
+            calls.push(tag);
+            if (mode === "anon+pot" && opts?.client === "MWEB") {
+              return {
+                playability_status: { status: "OK" },
+                streaming_data: {
+                  adaptive_formats: [
+                    {
+                      itag: 140,
+                      url: `https://rr1.googlevideo.com/${videoId}`,
+                      mime_type: 'audio/mp4; codecs="mp4a.40.2"',
+                      bitrate: 129_000,
+                      has_audio: true,
+                      has_video: false,
+                    },
+                  ],
+                },
+              };
+            }
+            return { playability_status: { status: "LOGIN_REQUIRED" } };
+          },
+        };
+      },
+    });
+
+    const first = await resolver("song-1");
+    expect(first?.url).toBe("https://rr1.googlevideo.com/song-1");
+    expect(first?.httpHeaders).toEqual({ "User-Agent": FAST_STREAM_USER_AGENTS.MWEB });
+    expect(potFetcher).toHaveBeenCalledTimes(1);
+    expect(factoryConfigs).toContainEqual({
+      retrievePlayer: true,
+      poToken: "pot-token-1",
+      visitorData: "visitor-1",
+    });
+    expect(calls).toEqual([
+      "auth:YTMUSIC:song-1",
+      "auth:TV:song-1",
+      "auth:WEB:song-1",
+      "anon+pot:MWEB:song-1",
+    ]);
+
+    calls.length = 0;
+    const second = await resolver("song-2");
+    expect(second?.url).toBe("https://rr1.googlevideo.com/song-2");
+    expect(potFetcher).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(["anon+pot:MWEB:song-2"]);
   });
 
   it("without cookies, tries anon:ANDROID_VR, anon:IOS, then anon:YTMUSIC", async () => {

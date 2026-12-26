@@ -587,9 +587,11 @@ describe("YouTubeMusicProvider direct stream LRU cache & lightweight download fo
     });
 
     await provider.resolveUrl("https://www.youtube.com/watch?v=vid1");
-    expect(capturedArgs[0]?.slice(0, 6)).toEqual([
+    expect(capturedArgs[0]?.slice(0, 8)).toEqual([
       "--cookies",
       "/secrets/cookies.txt",
+      "--extractor-args",
+      "youtubetab:skip=authcheck",
       "--extractor-args",
       "youtube:player_client=mweb,tv_embedded",
       "--extractor-args",
