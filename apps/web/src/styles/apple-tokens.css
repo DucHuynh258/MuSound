@@ -35,8 +35,10 @@
   --duration-overlay-exit: 180ms;
   --duration-sheet-enter: 300ms;
   --duration-sheet-exit: 210ms;
-  --duration-dock-enter: 420ms;
-  --duration-dock-exit: 400ms;
+  --duration-dock-enter: 400ms;
+  --duration-dock-exit: 380ms;
+  --ease-dock-enter: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-dock-exit: cubic-bezier(0.32, 0.72, 0, 1);
 
   --ease-fluid-enter: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-fluid-exit: cubic-bezier(0.32, 0.72, 0, 1);
@@ -44,6 +46,54 @@
   --duration-modal-exit: 280ms;
   --duration-drawer-enter: 360ms;
   --duration-drawer-exit: 260ms;
+
+  --dock-tab-h: 60px;
+  --dock-mini-h: 52px;
+  --dock-gap: 8px;
+  --dock-orb: 52px;
+  --dock-orb-gap: 10px;
+  --dock-mini-inset: 62px;
+  --dock-expanded-shift: calc(-1 * (var(--dock-tab-h) + var(--dock-gap)));
+  --duration-dock-morph: 330ms;
+  --ease-dock-morph: cubic-bezier(0.22, 1.08, 0.36, 1);
+  --ease-dock-snappy: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-dock-pill: cubic-bezier(0.22, 1.12, 0.36, 1);
+
+  --dock-glass-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.82) 0%,
+    rgba(246, 246, 250, 0.72) 100%
+  );
+  --dock-glass-border: rgba(255, 255, 255, 0.78);
+  --dock-glass-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.14),
+    0 2px 6px rgba(0, 0, 0, 0.06),
+    0 0 0 0.5px rgba(60, 60, 67, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.08);
+  --dock-pill-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.94) 0%,
+    rgba(242, 242, 247, 0.8) 100%
+  );
+  --dock-pill-shadow:
+    0 2px 10px rgba(0, 0, 0, 0.09),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.06);
+  --dock-orb-highlight:
+    0 16px 36px rgba(0, 0, 0, 0.18),
+    0 0 0 0.5px rgba(60, 60, 67, 0.14),
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
+    inset 0 -0.5px 0 rgba(0, 0, 0, 0.08);
+}
+
+@media (max-width: 359px) {
+  :root {
+    --dock-tab-h: 56px;
+    --dock-orb: 48px;
+    --dock-orb-gap: 8px;
+    --dock-mini-inset: 56px;
+  }
 }
 
 @supports (transition-timing-function: linear(0, 1)) {
@@ -56,6 +106,16 @@
     --ease-fluid-exit: linear(
       0, 0.085 6%, 0.245 14%, 0.435 24%, 0.618 36%, 0.768 50%,
       0.875 64%, 0.942 78%, 0.978 89%, 0.994 96%, 1
+    );
+    --ease-dock-morph: linear(
+      0, 0.045 4%, 0.162 9%, 0.32 14%, 0.515 20%, 0.71 27%,
+      0.865 35%, 0.962 44%, 1.012 53%, 1.026 62%, 1.018 72%,
+      1.007 82%, 1.002 91%, 1
+    );
+    --ease-dock-pill: linear(
+      0, 0.052 4%, 0.185 9%, 0.358 14%, 0.558 20%, 0.752 27%,
+      0.898 35%, 0.985 44%, 1.022 53%, 1.027 63%, 1.016 74%,
+      1.005 84%, 1.001 92%, 1
     );
   }
 }
@@ -81,6 +141,31 @@
     --glass-bg: rgba(28, 28, 30, 0.72);
     --glass-border: rgba(235, 235, 245, 0.14);
     --glass-shadow: 0 10px 36px rgba(0, 0, 0, 0.45);
+
+    --dock-glass-bg: linear-gradient(
+      180deg,
+      rgba(46, 46, 52, 0.74) 0%,
+      rgba(26, 26, 30, 0.78) 100%
+    );
+    --dock-glass-border: rgba(255, 255, 255, 0.16);
+    --dock-glass-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.52),
+      0 2px 8px rgba(0, 0, 0, 0.32),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22),
+      inset 0 -0.5px 0 rgba(0, 0, 0, 0.4);
+    --dock-pill-bg: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.19) 0%,
+      rgba(255, 255, 255, 0.11) 100%
+    );
+    --dock-pill-shadow:
+      0 2px 10px rgba(0, 0, 0, 0.34),
+      inset 0 1px 0 rgba(255, 255, 255, 0.26),
+      inset 0 -0.5px 0 rgba(0, 0, 0, 0.28);
+    --dock-orb-highlight:
+      0 18px 40px rgba(0, 0, 0, 0.62),
+      inset 0 1.5px 0 rgba(255, 255, 255, 0.34),
+      inset 0 -0.5px 0 rgba(0, 0, 0, 0.38);
   }
 }
 
@@ -294,30 +379,108 @@
 .apple-transition-dock {
   transform-origin: center center;
   transform: translate3d(0px, 0px, 0) scale(1);
-  clip-path: inset(0px 0px round 0px);
+  clip-path: inset(0px 0px 0px 0px round 0px);
   opacity: 1;
   contain: layout paint style;
-  transition-property: transform, clip-path, opacity;
-  transition-duration: var(--duration-dock-enter), 360ms, 110ms;
-  transition-delay: 0ms, 45ms, 0ms;
-  transition-timing-function: var(--ease-fluid-enter), var(--ease-fluid-enter), ease-out;
-  will-change: transform, clip-path, opacity;
+  transition-property: clip-path, transform;
+  transition-duration: var(--duration-dock-enter), var(--duration-dock-enter);
+  transition-delay: 0ms, 0ms;
+  transition-timing-function: var(--ease-dock-enter), var(--ease-dock-enter);
+  will-change: clip-path, transform, opacity;
+}
+
+.np-immersive.apple-transition-dock {
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .apple-transition-dock[data-state="closed"] {
-  transform: var(--np-dock-transform, translate3d(0px, 38vh, 0) scale(0.12));
-  clip-path: var(--np-dock-clip, inset(80px 80px round 32px));
+  transform: translate3d(0px, 0px, 0) scale(1);
+  clip-path: var(--np-dock-clip, inset(712px 16px 80px 16px round 36px));
   opacity: 0;
   pointer-events: none;
-  transition-duration: 360ms, 250ms, 70ms;
-  transition-delay: 35ms, 0ms, 330ms;
-  transition-timing-function: cubic-bezier(0.38, 0.08, 0.22, 1), cubic-bezier(0.22, 1, 0.36, 1), ease-out;
+  transition-property: clip-path, transform, opacity;
+  transition-duration: var(--duration-dock-exit), var(--duration-dock-exit), 80ms;
+  transition-delay: 0ms, 0ms, 300ms;
+  transition-timing-function: var(--ease-dock-exit), var(--ease-dock-exit), ease-out;
+}
+
+.apple-transition-dock[data-state="closed"][data-motion="enter"] {
+  transform: translate3d(0px, 0px, 0) scale(1);
+  clip-path: var(--np-dock-clip, inset(712px 16px 80px 16px round 36px));
+  opacity: 0;
+  pointer-events: none;
+  transition: none;
+}
+
+.apple-transition-dock[data-shell-flight="true"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  clip-path: none !important;
+  opacity: 1 !important;
+  transition: none !important;
+}
+
+.apple-transition-dock[data-shell-flight="true"] .apple-dock-backdrop {
+  opacity: 0 !important;
+  transition: none !important;
+}
+
+.apple-dock-backdrop {
+  opacity: 1;
+  will-change: opacity;
+  transition: none;
+}
+
+.apple-transition-dock[data-state="closed"] .apple-dock-backdrop {
+  opacity: 0;
+  transition: opacity 340ms var(--ease-dock-exit) 0ms;
+}
+
+.apple-dock-content {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  will-change: transform, opacity;
+  transition:
+    opacity 220ms ease-out 130ms,
+    transform 380ms var(--ease-dock-enter) 0ms;
+}
+
+.apple-transition-dock[data-state="closed"] .apple-dock-content {
+  opacity: 0;
+  transform: translate3d(0, 16px, 0) scale(0.95);
+  transition:
+    opacity 140ms ease-out 0ms,
+    transform 240ms var(--ease-dock-exit) 0ms;
+}
+
+.apple-transition-dock[data-state="closed"][data-motion="enter"] .apple-dock-content {
+  opacity: 0;
+  transform: translate3d(0, 32px, 0) scale(0.94);
+  transition: none;
 }
 
 [data-player-dock-target][data-dock-hidden="true"] {
   opacity: 0 !important;
   visibility: hidden;
   pointer-events: none;
+  transition: none !important;
+}
+
+[data-player-artwork-target].apple-press,
+[data-player-play-target].apple-press,
+[data-player-next-target].apple-press {
+  transition-property: transform, background-color, color, border-color;
+}
+
+[data-player-artwork-target][data-artwork-flying="true"],
+[data-shared-flying="true"] {
+  opacity: 0 !important;
   transition: none !important;
 }
 
@@ -545,12 +708,270 @@
   will-change: transform;
 }
 
+/* Mobile iOS 26 Liquid Glass Floating Dock */
+.apple-dock-glass {
+  background: var(--dock-glass-bg);
+  border: 1px solid var(--dock-glass-border);
+  box-shadow: var(--dock-glass-shadow);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  backdrop-filter: blur(28px) saturate(190%);
+  isolation: isolate;
+}
+
+.apple-dock-mini {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: var(--dock-mini-h);
+  transform: translate3d(0, var(--dock-expanded-shift), 0);
+  transition:
+    transform 330ms var(--ease-dock-snappy) 0ms,
+    left 330ms var(--ease-dock-snappy) 0ms,
+    right 330ms var(--ease-dock-snappy) 0ms,
+    box-shadow var(--duration-fast) var(--ease-apple);
+  will-change: transform, left, right;
+}
+
+.apple-dock-mini[data-collapsed="true"] {
+  left: var(--dock-mini-inset);
+  right: var(--dock-mini-inset);
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 330ms var(--ease-dock-snappy) 35ms,
+    left 330ms var(--ease-dock-snappy) 35ms,
+    right 330ms var(--ease-dock-snappy) 35ms,
+    box-shadow var(--duration-fast) var(--ease-apple);
+}
+
+.apple-dock-mini-inner {
+  padding-right: 6px;
+  transition: padding-right 330ms var(--ease-dock-snappy) 0ms;
+}
+
+.apple-dock-mini[data-collapsed="true"] .apple-dock-mini-inner {
+  padding-right: 4px;
+  transition: padding-right 330ms var(--ease-dock-snappy) 35ms;
+}
+
+.apple-dock-mini-subtitle {
+  max-height: 18px;
+  opacity: 1;
+  overflow: hidden;
+  transition:
+    max-height 240ms var(--ease-apple),
+    opacity 140ms ease-out 70ms;
+}
+
+.apple-dock-mini[data-collapsed="true"] .apple-dock-mini-subtitle {
+  max-height: 0;
+  opacity: 0;
+  transition:
+    max-height 200ms var(--ease-apple-exit),
+    opacity 100ms ease-out;
+}
+
+.apple-dock-skip-btn {
+  width: 40px;
+  opacity: 1;
+  transform: scale(1);
+  overflow: hidden;
+  flex-shrink: 0;
+  transition:
+    width 330ms var(--ease-dock-snappy) 0ms,
+    opacity 160ms ease-out 60ms,
+    transform 280ms var(--ease-dock-morph) 0ms;
+}
+
+.apple-dock-mini[data-collapsed="true"] .apple-dock-skip-btn {
+  width: 0;
+  opacity: 0;
+  transform: scale(0.55);
+  pointer-events: none;
+  transition:
+    width 330ms var(--ease-dock-snappy) 35ms,
+    opacity 100ms ease-out 35ms,
+    transform 180ms var(--ease-dock-snappy) 35ms;
+}
+
+.apple-dock-tabs-shell {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: var(--dock-tab-h);
+  transform-origin: center bottom;
+  transform: scale(1);
+  transition:
+    width 330ms var(--ease-dock-snappy) 0ms,
+    height 330ms var(--ease-dock-snappy) 0ms,
+    transform 200ms var(--ease-dock-pill),
+    box-shadow var(--duration-fast) var(--ease-apple);
+  will-change: width, height, transform;
+}
+
+.apple-dock-tabs-shell[data-collapsed="true"] {
+  width: var(--dock-orb);
+  height: var(--dock-orb);
+  transition:
+    width 320ms var(--ease-dock-snappy) 25ms,
+    height 320ms var(--ease-dock-snappy) 25ms,
+    transform 200ms var(--ease-dock-pill),
+    box-shadow var(--duration-fast) var(--ease-apple);
+}
+
+.apple-dock-tabs-shell[data-collapsed="true"]:active,
+.apple-dock-tabs-shell[data-collapsed="true"][data-pressing="true"] {
+  transform: scale(1.12);
+  box-shadow: var(--dock-orb-highlight);
+  transition:
+    width 320ms var(--ease-dock-snappy),
+    height 320ms var(--ease-dock-snappy),
+    transform 140ms var(--ease-dock-pill),
+    box-shadow 140ms ease-out;
+}
+
+.apple-dock-tabs-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1fr;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 160ms ease-out 70ms,
+    transform 280ms var(--ease-dock-snappy) 15ms;
+  will-change: transform, opacity;
+}
+
+.apple-dock-tabs-shell[data-collapsed="true"] .apple-dock-tabs-row {
+  opacity: 0;
+  transform: translate3d(-10px, 0, 0) scale(0.88);
+  pointer-events: none;
+  transition:
+    opacity 100ms ease-out 15ms,
+    transform 200ms var(--ease-dock-snappy) 15ms;
+}
+
+.apple-dock-tab-search {
+  opacity: 1;
+  transition: opacity 140ms ease-out 110ms;
+}
+
+.apple-dock-tabs-shell[data-collapsed="true"] .apple-dock-tab-search {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 60ms ease-out 0ms;
+}
+
+.apple-dock-orb-icon {
+  opacity: 0;
+  transform: scale(0.76);
+  pointer-events: none;
+  transition:
+    opacity 75ms ease-out,
+    transform 150ms ease-out;
+  will-change: transform, opacity;
+}
+
+.apple-dock-tabs-shell[data-collapsed="true"] .apple-dock-orb-icon {
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+  transition:
+    opacity 130ms ease-out 35ms,
+    transform 280ms var(--ease-dock-snappy) 20ms;
+}
+
+.apple-dock-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / 4);
+  border-radius: 9999px;
+  background: var(--dock-pill-bg);
+  box-shadow: var(--dock-pill-shadow);
+  pointer-events: none;
+  opacity: 1;
+  transform: translate3d(calc(var(--dock-pill-index, 0) * 100%), 0, 0) scale(1);
+  transition:
+    transform 260ms var(--ease-dock-pill),
+    opacity 90ms ease-out,
+    box-shadow 150ms ease-out;
+  will-change: transform, opacity;
+}
+
+.apple-dock-pill[data-hidden="true"] {
+  opacity: 0;
+}
+
+.apple-dock-pill[data-pressing="true"],
+.apple-dock-pill[data-scrubbing="true"] {
+  transform: translate3d(calc(var(--dock-pill-index, 0) * 100%), 0, 0) scale(1.06);
+  box-shadow: var(--dock-orb-highlight);
+}
+
+.apple-dock-pill[data-scrubbing="true"] {
+  transition:
+    transform 75ms ease-out,
+    opacity 90ms ease-out,
+    box-shadow 140ms ease-out;
+}
+
+.apple-dock-search-orb {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: var(--dock-tab-h);
+  height: var(--dock-tab-h);
+  border-radius: 9999px;
+  opacity: 0;
+  transform: translate3d(-14px, 0, 0) scale(0.94);
+  transform-origin: center bottom;
+  pointer-events: none;
+  transition:
+    width 300ms var(--ease-dock-snappy),
+    height 300ms var(--ease-dock-snappy),
+    transform 240ms var(--ease-dock-snappy),
+    opacity 100ms ease-out 30ms,
+    box-shadow 150ms ease-out;
+  will-change: width, height, transform, opacity;
+}
+
+.apple-dock-search-orb[data-collapsed="true"] {
+  width: var(--dock-orb);
+  height: var(--dock-orb);
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
+  transition:
+    width 310ms var(--ease-dock-snappy) 0ms,
+    height 310ms var(--ease-dock-snappy) 0ms,
+    transform 260ms var(--ease-dock-snappy) 0ms,
+    opacity 80ms ease-out 0ms,
+    box-shadow 150ms ease-out;
+}
+
+.apple-dock-search-orb[data-collapsed="true"]:active {
+  transform: translate3d(0, 0, 0) scale(1.12);
+  box-shadow: var(--dock-orb-highlight);
+  transition:
+    width 310ms var(--ease-dock-snappy),
+    height 310ms var(--ease-dock-snappy),
+    transform 140ms var(--ease-dock-pill),
+    box-shadow 140ms ease-out;
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .apple-glass,
-  .apple-glass-floating {
+  .apple-glass-floating,
+  .apple-dock-glass {
     background: var(--bg-cell);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
+  }
+
+  .apple-dock-pill {
+    background: var(--fill-subtle);
   }
 
   .apple-glass-clear {
@@ -564,7 +985,8 @@
   }
 
   .np-backdrop-reduced .np-backdrop-layer,
-  .np-halo-layer {
+  .np-halo-layer,
+  .np-bar-ambient-tint {
     display: none !important;
   }
 }
@@ -583,6 +1005,9 @@
     --glass-border: rgba(60, 60, 67, 0.45);
     --glass-clear-bg: rgba(16, 16, 20, 0.94);
     --glass-clear-border: rgba(255, 255, 255, 0.52);
+    --dock-glass-bg: #ffffff;
+    --dock-glass-border: rgba(60, 60, 67, 0.45);
+    --dock-pill-bg: rgba(120, 120, 128, 0.18);
   }
 }
 
@@ -592,6 +1017,9 @@
     --label-2: rgba(235, 235, 245, 0.82);
     --glass-bg: #1c1c1e;
     --glass-border: rgba(235, 235, 245, 0.45);
+    --dock-glass-bg: #1c1c1e;
+    --dock-glass-border: rgba(235, 235, 245, 0.45);
+    --dock-pill-bg: rgba(255, 255, 255, 0.24);
   }
 }
 
@@ -644,9 +1072,15 @@
     scroll-behavior: auto !important;
   }
 
-  .apple-transition-dock[data-state="closed"] {
+  .apple-transition-dock[data-state="closed"],
+  .apple-transition-dock[data-state="closed"][data-motion="enter"] {
     transform: none;
     clip-path: none;
+  }
+
+  .apple-transition-dock[data-state="closed"] .apple-dock-content,
+  .apple-transition-dock[data-state="closed"][data-motion="enter"] .apple-dock-content {
+    transform: none;
   }
 
   .apple-modal-rise[data-state="closed"],
@@ -655,6 +1089,17 @@
   .apple-mobile-mini-header[data-state="closed"],
   .apple-mobile-tray-rise[data-state="closed"] {
     transform: none;
+  }
+
+  .apple-dock-tabs-shell[data-collapsed="true"]:active,
+  .apple-dock-tabs-shell[data-collapsed="true"][data-pressing="true"],
+  .apple-dock-search-orb[data-collapsed="true"]:active {
+    transform: none;
+  }
+
+  .apple-dock-pill[data-pressing="true"],
+  .apple-dock-pill[data-scrubbing="true"] {
+    transform: translate3d(calc(var(--dock-pill-index, 0) * 100%), 0, 0) scale(1);
   }
 
   .apple-eq-bar-playing {

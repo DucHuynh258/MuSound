@@ -8,7 +8,7 @@ import {
 } from "@musound/shared";
 import { inArray } from "drizzle-orm";
 import request from "supertest";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
 import { db, pool } from "./db/index.js";
 import { tracks, users } from "./db/schema.js";
@@ -256,6 +256,60 @@ describe("YouTube Search, Resolve & StreamProxy HTTP seam", () => {
     expect(parsedSecond.candidates).toEqual(parsedFirst.candidates);
     expect(parsedSecond.cached).toBe(true);
     expect(fakeMusic.searchCalls).toHaveLength(1);
+  });
+
+  it("GET /api/search separates cache keys by source/type and GET /api/search/suggestions validates & caps at 8", async () => {
+    const fakeMusic = new FakeMusicProvider();
+    const searchCatalog = vi.fn(async (q: string, opts?: { source?: string; type?: string }) => ({
+      candidates: opts?.type === "album" ? [] : [
+        {
+          sourceId: `${opts?.source}-${opts?.type}`,
+          title: `Result ${q}`,
+          artist: "Artist",
+          durationSec: 1200,
+          thumbnailUrl: null,
+          webpageUrl: `https://www.youtube.com/watch?v=${opts?.source}-${opts?.type}`,
+        },
+      ],
+      collections: opts?.type === "album" ? [
+        { kind: "album" as const, id: "MPREb_abc", title: "Demo Album", subtitle: "Artist", thumbnailUrl: null },
+      ] : [],
+    }));
+    const getSearchSuggestions = vi.fn(async () => [
+      "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "g9", "g1",
+    ]);
+    (fakeMusic as unknown as { searchCatalog: typeof searchCatalog }).searchCatalog = searchCatalog;
+    (fakeMusic as unknown as { getSearchSuggestions: typeof getSearchSuggestions }).getSearchSuggestions = getSearchSuggestions;
+
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: fakeMusic,
+    });
+    const { agent } = await registerAuthenticatedAgent(app, "search-v5");
+
+    const ytRes = await agent.get("/api/search").query({ q: "Live Show", source: "youtube" });
+    expect(ytRes.status).toBe(200);
+    expect(ytRes.body.source).toBe("youtube");
+    expect(ytRes.body.type).toBe("video");
+    expect(ytRes.body.candidates[0]?.durationSec).toBe(1200);
+
+    const albRes = await agent.get("/api/search").query({ q: "Live Show", source: "ytmusic", type: "album" });
+    expect(albRes.status).toBe(200);
+    expect(albRes.body.source).toBe("ytmusic");
+    expect(albRes.body.type).toBe("album");
+    expect(albRes.body.collections).toHaveLength(1);
+    expect(searchCatalog).toHaveBeenCalledTimes(2);
+
+    const badSuggest = await agent.get("/api/search/suggestions?q=%20");
+    expect(badSuggest.status).toBe(400);
+
+    const sugRes = await agent.get("/api/search/suggestions").query({ q: "sơn", source: "ytmusic" });
+    expect(sugRes.status).toBe(200);
+    expect(sugRes.body.suggestions).toEqual(["g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8"]);
+
+    const sugCached = await agent.get("/api/search/suggestions").query({ q: "SƠN", source: "ytmusic" });
+    expect(sugCached.status).toBe(200);
+    expect(getSearchSuggestions).toHaveBeenCalledTimes(1);
   });
 
   it("POST /api/tracks/resolve-youtube validates URL, inserts YouTube track, and deduplicates by source_id", async () => {

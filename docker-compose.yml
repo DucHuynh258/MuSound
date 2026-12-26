@@ -9,7 +9,7 @@ services:
     env_file:
       - ./apps/api/.env
     environment:
-      NODE_ENV: development
+      NODE_ENV: ${NODE_ENV:-production}
       PORT: 4000
       LOCAL_STORAGE_DIR: /app/.local-storage
       YTDLP_PATH: yt-dlp

@@ -47,6 +47,7 @@ function BackdropArtworkScene({
             src={artworkUrl}
             alt=""
             aria-hidden="true"
+            referrerPolicy="no-referrer"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
             className="h-full w-full scale-125 object-cover blur-2xl saturate-150 transform-gpu"
           />
@@ -70,6 +71,7 @@ function BackdropArtworkScene({
             src={artworkUrl}
             alt=""
             aria-hidden="true"
+            referrerPolicy="no-referrer"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
             className="h-full w-full scale-[1.7] object-cover object-[30%_35%] blur-2xl saturate-[1.85] transform-gpu"
           />
@@ -92,6 +94,7 @@ function BackdropArtworkScene({
             src={artworkUrl}
             alt=""
             aria-hidden="true"
+            referrerPolicy="no-referrer"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
             className="h-full w-full scale-[1.7] object-cover object-[70%_65%] blur-2xl saturate-[1.85] transform-gpu"
           />
@@ -201,11 +204,15 @@ export function NowPlayingBackdrop({
       isPlaying: false,
       subdued,
     });
+    const restingTarget = computeBackdropLightFrame(isPlaying ? 0.35 : 0, {
+      isPlaying,
+      subdued,
+    });
 
     if (!active || shouldDisableReactiveLight()) {
       energyRef.current = 0;
       smoother.reset();
-      applyLightFrame(orbsEl, veilEl, pausedTarget);
+      applyLightFrame(orbsEl, veilEl, restingTarget);
       return;
     }
 
@@ -315,8 +322,8 @@ export function NowPlayingBackdrop({
     };
   }, [active, isPlaying, subdued, trackId, trackDurationSec]);
 
-  const initialFrame = computeBackdropLightFrame(0, {
-    isPlaying: false,
+  const initialFrame = computeBackdropLightFrame(isPlaying ? 0.35 : 0, {
+    isPlaying,
     subdued,
   });
 
@@ -370,7 +377,7 @@ export function NowPlayingBackdrop({
         style={{
           opacity: initialFrame.veilOpacity,
           backgroundImage:
-            "linear-gradient(180deg, rgba(10, 10, 12, 0.28) 0%, rgba(10, 10, 12, 0.32) 52%, rgba(10, 10, 12, 0.36) 100%)",
+            "linear-gradient(180deg, rgba(10, 10, 12, 0.42) 0%, rgba(10, 10, 12, 0.46) 52%, rgba(10, 10, 12, 0.48) 100%)",
         }}
       />
     </div>

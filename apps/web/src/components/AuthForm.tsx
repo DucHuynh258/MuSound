@@ -1,10 +1,15 @@
 "use client";
 
-import { loginInputSchema, registerInputSchema } from "@musound/shared";
+import {
+  type AuthConfigResponse,
+  loginInputSchema,
+  registerInputSchema,
+} from "@musound/shared";
 import { AlertCircle, Disc3, Eye, EyeOff } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
+import { fetchAuthConfig } from "../lib/api";
 import { useAuthStore } from "../store/authStore";
 
 export interface AuthFormProps {
@@ -19,9 +24,14 @@ export function AuthForm({ mode }: AuthFormProps) {
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [authConfig, setAuthConfig] = useState<AuthConfigResponse>({
+    allowRegistration: true,
+    inviteCodeRequired: false,
+  });
 
   const isRegister = mode === "register";
 
@@ -33,6 +43,27 @@ export function AuthForm({ mode }: AuthFormProps) {
     clearError();
     setFormError(null);
   }, [mode, clearError]);
+
+  useEffect(() => {
+    if (!isRegister) {
+      return;
+    }
+    let active = true;
+    void fetchAuthConfig()
+      .then((config) => {
+        if (active) {
+          setAuthConfig(config);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setAuthConfig({ allowRegistration: true, inviteCodeRequired: false });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isRegister]);
 
   useEffect(() => {
     if (hydrated && status === "authenticated") {
@@ -48,12 +79,24 @@ export function AuthForm({ mode }: AuthFormProps) {
     clearError();
 
     if (isRegister) {
-      const parsed = registerInputSchema.safeParse({ email, password, displayName });
+      if (!authConfig.allowRegistration) {
+        return;
+      }
+      const parsed = registerInputSchema.safeParse({
+        email,
+        password,
+        displayName,
+        ...(authConfig.inviteCodeRequired ? { inviteCode } : {}),
+      });
       if (!parsed.success) {
         const firstErr =
           Object.values(parsed.error.flatten().fieldErrors).flat().find(Boolean) ??
           "Vui lòng kiểm tra lại thông tin đăng ký";
         setFormError(firstErr);
+        return;
+      }
+      if (authConfig.inviteCodeRequired && !parsed.data.inviteCode) {
+        setFormError("Vui lòng nhập mã mời để đăng ký tài khoản");
         return;
       }
 
@@ -144,6 +187,21 @@ export function AuthForm({ mode }: AuthFormProps) {
         {/* Opaque grouped form card (Content layer — never .apple-glass) */}
         <section className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-5 sm:p-6">
           <form onSubmit={handleSubmit} noValidate className="space-y-4">
+            {isRegister && !authConfig.allowRegistration ? (
+              <div
+                role="status"
+                className="flex items-start gap-2.5 rounded-xl border px-3.5 py-3 text-[14px] leading-snug"
+                style={{
+                  backgroundColor: "var(--fill-subtle)",
+                  borderColor: "var(--separator)",
+                  color: "var(--label-2)",
+                }}
+              >
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>Đăng ký tài khoản mới hiện đang tạm đóng.</span>
+              </div>
+            ) : null}
+
             {activeError ? (
               <div
                 role="alert"
@@ -236,9 +294,31 @@ export function AuthForm({ mode }: AuthFormProps) {
               </div>
             </div>
 
+            {isRegister && authConfig.inviteCodeRequired ? (
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="auth-invite-code"
+                  className="block text-[14px] font-medium text-[var(--label)]"
+                >
+                  Mã mời
+                </label>
+                <input
+                  id="auth-invite-code"
+                  name="inviteCode"
+                  type="text"
+                  autoComplete="off"
+                  required
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
+                  placeholder="Nhập mã mời đăng ký"
+                  className="min-h-[44px] w-full rounded-xl border border-[var(--separator)] bg-[var(--bg-grouped)] px-3.5 text-[16px] text-[var(--label)] placeholder:text-[var(--label-2)] min-[900px]:text-[15px]"
+                />
+              </div>
+            ) : null}
+
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (isRegister && !authConfig.allowRegistration)}
               className="apple-press mt-2 flex min-h-[44px] w-full items-center justify-center rounded-xl px-4 text-[16px] font-semibold text-white hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-60"
               style={{ backgroundColor: "var(--accent-fill)" }}
             >

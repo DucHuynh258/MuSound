@@ -2,6 +2,7 @@
 
 import { useLibraryStore } from "../store/libraryStore";
 import { LocalLibrarySection } from "./LocalLibrarySection";
+import { MobileAccountButton } from "./MobileAccountButton";
 import { OfflineCacheSection } from "./OfflineCacheSection";
 import { PlaylistsLibrarySection } from "./PlaylistsLibrarySection";
 import { RecentHistorySection } from "./RecentHistorySection";
@@ -20,6 +21,8 @@ export type LibrarySectionFilter =
 
 interface LibraryViewProps {
   displayName: string;
+  initial?: string;
+  onOpenAccount?: () => void;
   section: LibrarySectionFilter;
   onSectionChange: (section: LibrarySectionFilter) => void;
   onSelectPlaylist: (playlistId: string) => void;
@@ -38,6 +41,8 @@ const SECTION_OPTIONS: { id: LibrarySectionFilter; label: string }[] = [
 
 export function LibraryView({
   displayName,
+  initial,
+  onOpenAccount,
   section,
   onSectionChange,
   onSelectPlaylist,
@@ -73,13 +78,18 @@ export function LibraryView({
   return (
     <section aria-label="Thư viện" className="space-y-6">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">Thư viện</h1>
-          <p className="mt-1 text-[14px] text-[var(--label-2)]">
-            {isOfflineMode
-              ? "Phát trực tiếp bài hát đã tải về và thư mục nhạc trên máy khi không có kết nối."
-              : `Playlist, bài hát yêu thích, nghe gần đây và nhạc cá nhân của ${displayName}.`}
-          </p>
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">Thư viện</h1>
+            <p className="mt-1 text-[14px] text-[var(--label-2)]">
+              {isOfflineMode
+                ? "Phát trực tiếp bài hát đã tải về và thư mục nhạc trên máy khi không có kết nối."
+                : `Playlist, bài hát yêu thích, nghe gần đây và nhạc cá nhân của ${displayName}.`}
+            </p>
+          </div>
+          {!isOfflineMode && initial && onOpenAccount ? (
+            <MobileAccountButton initial={initial} onClick={onOpenAccount} />
+          ) : null}
         </div>
 
         {/* Apple HIG Segmented Control (Opaque Content Layer) */}
@@ -129,7 +139,7 @@ export function LibraryView({
           refreshAriaLabel="Làm mới danh sách yêu thích"
           loadingText="Đang tải bài hát yêu thích..."
           emptyTitle="Chưa có bài hát yêu thích nào"
-          emptyDescription="Bấm biểu tượng trái tim ở bất kỳ bài hát nào để thêm vào danh sách yêu thích và lưu đệm nhanh hơn."
+          emptyDescription="Bấm biểu tượng trái tim ở bất kỳ bài hát nào để thêm vào danh sách yêu thích và nghe lại nhanh chóng."
           emptyActionLabel="Khám phá bài hát"
           onEmptyAction={onExploreSearch}
         />

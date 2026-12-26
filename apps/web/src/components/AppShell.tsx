@@ -1,18 +1,20 @@
 "use client";
 
+import type { ExternalCollectionKind } from "@musound/shared";
 import {
+  ArrowLeft,
+  Compass,
   Disc3,
   Download,
   HardDrive,
   Heart,
   Home,
-  Library,
   ListMusic,
   LogOut,
   Plus,
   RefreshCw,
   Search,
-  User as UserIcon,
+  Sparkles,
   WifiOff,
 } from "lucide-react";
 import Link from "next/link";
@@ -23,34 +25,47 @@ import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { desktopBridge } from "../lib/desktopBridge";
 import { clearHomeRecommendationsCache } from "../lib/homeRecommendations";
+import { formatExploreRegionLabel, shouldShowOnboardingWizard } from "../lib/onboarding";
 import { useAuthStore } from "../store/authStore";
+import { useExploreStore } from "../store/exploreStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { useLocalLibraryStore } from "../store/localLibraryStore";
 import { useLyricsStore } from "../store/lyricsStore";
 import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
+import { usePreferencesStore } from "../store/preferencesStore";
 import { useSearchStore } from "../store/searchStore";
 import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
+import { ExploreView } from "./ExploreView";
+import { ExternalCollectionDetailView } from "./ExternalCollectionDetailView";
 import { HomeView } from "./HomeView";
 import { type LibrarySectionFilter, LibraryView } from "./LibraryView";
 import { LyricsDrawer } from "./LyricsDrawer";
-import { MobileMiniPlayer } from "./MobileMiniPlayer";
+import { MobileBottomDock, type MobileDockTab } from "./MobileBottomDock";
 import { MobilePlayerSheet } from "./MobilePlayerSheet";
 import { NowPlayingBar } from "./NowPlayingBar";
 import { NowPlayingOverlay } from "./NowPlayingOverlay";
+import { OnboardingWizard } from "./OnboardingWizard";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { PlaylistDetailView } from "./PlaylistDetailView";
 import { QueueDrawer } from "./QueueDrawer";
 import { ToastViewport } from "./ToastViewport";
 import { YouTubeSearchView } from "./YouTubeSearchView";
 
-type ActiveTab = "home" | "search" | "library" | "account";
+type ActiveTab = "home" | "explore" | "search" | "library" | "account";
+
+interface SelectedCollection {
+  kind: ExternalCollectionKind;
+  id: string;
+  title?: string;
+}
 
 const primaryNav = [
   { id: "home" as const, label: "Trang chủ", icon: Home },
+  { id: "explore" as const, label: "Khám phá", icon: Compass },
   { id: "search" as const, label: "Tìm kiếm", icon: Search },
 ];
 
@@ -60,10 +75,10 @@ const libraryNav: {
   label: string;
   icon: typeof Heart;
 }[] = [
-  { id: "library", section: "likes", label: "Yêu thích", icon: Heart },
-  { id: "library", section: "history", label: "Nghe gần đây", icon: Disc3 },
-  { id: "library", section: "playlists", label: "Playlist của tôi", icon: ListMusic },
-];
+    { id: "library", section: "likes", label: "Yêu thích", icon: Heart },
+    { id: "library", section: "history", label: "Nghe gần đây", icon: Disc3 },
+    { id: "library", section: "playlists", label: "Playlist của tôi", icon: ListMusic },
+  ];
 
 function subscribeDesktopListener(setup: () => Promise<() => void>): () => void {
   let disposed = false;
@@ -86,11 +101,20 @@ export function AppShell() {
   const { user, status, hydrated, isOfflineMode, hydrate, retryOnline, logout } = useAuthStore();
   const { loadTracks, reset: resetTracks } = useTracksStore();
   const playlists = usePlaylistsStore((state) => state.playlists);
+  const playlistsLoaded = usePlaylistsStore((state) => state.loaded);
   const selectedPlaylistId = usePlaylistsStore((state) => state.selectedPlaylistId);
   const setSelectedPlaylistId = usePlaylistsStore((state) => state.setSelectedPlaylistId);
   const loadPlaylists = usePlaylistsStore((state) => state.loadPlaylists);
   const resetPlaylists = usePlaylistsStore((state) => state.reset);
-  const { loadLikes, loadHistory, reset: resetLibrary } = useLibraryStore();
+  const {
+    likedTracks,
+    historyTracks,
+    likesLoaded,
+    historyLoaded,
+    loadLikes,
+    loadHistory,
+    reset: resetLibrary,
+  } = useLibraryStore();
   const loadLocalLibrary = useLocalLibraryStore((state) => state.loadLibrary);
   const loadOfflineCache = useOfflineStore((state) => state.loadOfflineCache);
   const subscribeDownloadProgress = useOfflineStore((state) => state.subscribeDownloadProgress);
@@ -98,11 +122,24 @@ export function AppShell() {
   const resetPlayer = usePlayerStore((state) => state.reset);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
+  const loadPreferences = usePreferencesStore((state) => state.loadPreferences);
+  const resetPreferences = usePreferencesStore((state) => state.reset);
+  const prefsHydrated = usePreferencesStore((state) => state.hydrated);
+  const exploreRegion = usePreferencesStore((state) => state.exploreRegion);
+  const onboardingStatus = usePreferencesStore((state) => state.onboardingStatus);
+  const tasteArtists = usePreferencesStore((state) => state.tasteArtists);
+  const tasteGenres = usePreferencesStore((state) => state.tasteGenres);
+  const resetExplore = useExploreStore((state) => state.reset);
   const resetSearch = useSearchStore((state) => state.reset);
   const [isDesktop, setIsDesktop] = useState(false);
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
+  const [previousTabBeforeAccount, setPreviousTabBeforeAccount] =
+    useState<Exclude<ActiveTab, "account">>("home");
+  const [selectedCollection, setSelectedCollection] = useState<SelectedCollection | null>(null);
   const [librarySection, setLibrarySection] = useState<LibrarySectionFilter>("all");
   const [showSidebarCreatePlaylist, setShowSidebarCreatePlaylist] = useState(false);
+  const [manualWizardMode, setManualWizardMode] = useState<"initial" | "edit" | null>(null);
+  const [skippedBannerDismissed, setSkippedBannerDismissed] = useState(false);
   const sidebarCreatePresence = useAnimatedPresence(showSidebarCreatePlaylist, { durationMs: 260 });
   const [loggingOut, setLoggingOut] = useState(false);
   const offlineInitializedRef = useRef(false);
@@ -177,12 +214,13 @@ export function AppShell() {
 
   useEffect(() => {
     if (hydrated && status === "authenticated" && user) {
+      void loadPreferences();
       void loadTracks();
       void loadPlaylists();
       void loadLikes();
       void loadHistory();
     }
-  }, [hydrated, status, user, loadTracks, loadPlaylists, loadLikes, loadHistory]);
+  }, [hydrated, status, user, loadPreferences, loadTracks, loadPlaylists, loadLikes, loadHistory]);
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -193,12 +231,33 @@ export function AppShell() {
       resetTracks();
       resetPlaylists();
       resetLibrary();
+      resetExplore();
+      resetPreferences();
       clearHomeRecommendationsCache();
+      setSelectedCollection(null);
+      setManualWizardMode(null);
+      setSkippedBannerDismissed(false);
       await logout();
       router.replace("/login");
     } finally {
       setLoggingOut(false);
     }
+  }
+
+  function handleOpenAccount() {
+    if (activeTab !== "account") {
+      setPreviousTabBeforeAccount(activeTab);
+    }
+    setSelectedCollection(null);
+    setActiveTab("account");
+  }
+
+  function handleNavigateTab(nextTab: Exclude<ActiveTab, "account">) {
+    setSelectedCollection(null);
+    if (nextTab === "library") {
+      setSelectedPlaylistId(null);
+    }
+    setActiveTab(nextTab);
   }
 
   if (!hydrated || status === "idle" || status === "loading") {
@@ -211,7 +270,7 @@ export function AppShell() {
           >
             <Disc3 className="h-5 w-5 animate-spin" aria-hidden="true" />
           </div>
-          <p className="text-[15px] text-[var(--label-2)]">Đang khôi phục phiên đăng nhập...</p>
+          <p className="text-[15px] text-[var(--label-2)]">Đang đăng nhập...</p>
         </div>
       </main>
     );
@@ -240,19 +299,36 @@ export function AppShell() {
   const displayName = user?.displayName ?? "Chế độ Offline";
   const initial = user ? user.displayName.trim().charAt(0).toUpperCase() || "U" : "O";
   const offlineActive = isOfflineMode && !user;
+  const shouldAutoShowOnboarding = shouldShowOnboardingWizard({
+    hydrated,
+    authStatus: status,
+    hasUser: Boolean(user),
+    offlineActive,
+    prefsHydrated,
+    likesLoaded,
+    historyLoaded,
+    playlistsLoaded,
+    onboardingStatus,
+    historyCount: historyTracks.length,
+    likesCount: likedTracks.length,
+    playlistsCount: playlists.length,
+  });
+  const onboardingOpen = manualWizardMode !== null || shouldAutoShowOnboarding;
+  const onboardingMode: "initial" | "edit" = manualWizardMode ?? "initial";
 
   return (
     <div className="flex min-h-dvh flex-col overflow-x-clip min-[900px]:flex-row">
       {/* Sidebar Desktop (>= 900px) — Floating functional layer (Liquid Glass) */}
-      <aside className="apple-glass hidden w-64 shrink-0 flex-col justify-between border-r border-[var(--separator)] p-4 min-[900px]:flex">
-        <div className="space-y-6">
+      <aside className="apple-glass sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-[var(--separator)] p-4 min-[900px]:flex">
+        <div className="-mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 pb-3">
           <div className="flex items-center gap-2.5 px-2 pt-1">
-            <span
-              className="flex h-8 w-8 items-center justify-center rounded-lg text-white"
-              style={{ backgroundColor: "var(--accent)" }}
-            >
-              <Disc3 className="h-4 w-4" aria-hidden="true" />
-            </span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/icons/icon.svg"
+              alt=""
+              aria-hidden="true"
+              className="h-8 w-8 shrink-0"
+            />
             <span className="text-[17px] font-semibold tracking-tight text-[var(--label)]">
               MuSound
             </span>
@@ -261,12 +337,12 @@ export function AppShell() {
           <nav aria-label="Điều hướng chính" className="space-y-1">
             {primaryNav.map((item) => {
               const Icon = item.icon;
-              const isActive = activeTab === item.id;
+              const isActive = activeTab === item.id && !selectedCollection;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => handleNavigateTab(item.id)}
                   aria-current={isActive ? "page" : undefined}
                   className="apple-press flex min-h-[36px] w-full items-center gap-3 rounded-lg px-2.5 text-left text-[14px] hover:bg-[var(--fill-subtle)]"
                   style={{
@@ -295,6 +371,7 @@ export function AppShell() {
                   key={item.label}
                   type="button"
                   onClick={() => {
+                    setSelectedCollection(null);
                     setSelectedPlaylistId(null);
                     setActiveTab("library");
                     setLibrarySection(item.section);
@@ -491,7 +568,7 @@ export function AppShell() {
         </div>
 
         {/* Account footer inside Desktop Sidebar */}
-        <div className="space-y-2 border-t border-[var(--separator)] pt-3">
+        <div className="shrink-0 space-y-2 border-t border-[var(--separator)] pt-3">
           <div className="flex items-center gap-2.5 px-1.5">
             <span
               aria-hidden="true"
@@ -534,14 +611,14 @@ export function AppShell() {
 
       {/* Main Content Layer (Opaque surfaces only — NEVER .apple-glass) */}
       <main
-        className="min-w-0 flex-1 overflow-x-clip bg-[var(--bg-grouped)] px-4 pb-44 pt-6 min-[900px]:px-8 min-[900px]:pb-32 min-[900px]:pt-8"
+        className="min-w-0 flex-1 overflow-x-clip bg-[var(--bg-grouped)] px-4 pb-[calc(10.5rem+env(safe-area-inset-bottom,0px))] pt-6 min-[900px]:px-8 min-[900px]:pb-32 min-[900px]:pt-8"
         style={
           ambientTint
             ? ({
-                "--ambient-tint": ambientTint,
-                backgroundImage:
-                  "radial-gradient(ellipse 85% 42% at 50% 0%, var(--ambient-tint), transparent 72%)",
-              } as CSSProperties)
+              "--ambient-tint": ambientTint,
+              backgroundImage:
+                "radial-gradient(ellipse 85% 42% at 50% 0%, var(--ambient-tint), transparent 72%)",
+            } as CSSProperties)
             : undefined
         }
       >
@@ -557,8 +634,8 @@ export function AppShell() {
                   Đang ở chế độ Nghe Offline
                 </p>
                 <p className="text-[13px] text-[var(--label-2)]">
-                  Không thể kết nối đến máy chủ API. Bạn vẫn có thể phát các bài đã tải về và thư
-                  viện nhạc trên máy.
+                  Không có kết nối mạng. Bạn vẫn có thể phát các bài đã tải về và thư viện nhạc trên
+                  máy.
                 </p>
               </div>
             </div>
@@ -587,12 +664,34 @@ export function AppShell() {
             section={librarySection === "local" ? "local" : "offline"}
             onSectionChange={setLibrarySection}
             onSelectPlaylist={(id) => setSelectedPlaylistId(id)}
-            onExploreSearch={() => setActiveTab("search")}
+            onExploreSearch={() => handleNavigateTab("search")}
             isDesktop={isDesktop}
             isOfflineMode
           />
+        ) : selectedCollection ? (
+          <ExternalCollectionDetailView
+            kind={selectedCollection.kind}
+            id={selectedCollection.id}
+            initialTitle={selectedCollection.title}
+            onBack={() => setSelectedCollection(null)}
+            onOpenPlaylist={(playlistId) => {
+              setSelectedCollection(null);
+              setSelectedPlaylistId(playlistId);
+              setActiveTab("library");
+            }}
+          />
         ) : activeTab === "account" && user ? (
           <section aria-label="Tài khoản cá nhân" className="mx-auto max-w-xl space-y-5">
+            <div className="min-[900px]:hidden">
+              <button
+                type="button"
+                onClick={() => setActiveTab(previousTabBeforeAccount)}
+                className="apple-press inline-flex min-h-[44px] items-center gap-1.5 rounded-xl px-2 text-[14px] font-semibold text-[var(--accent-text)] hover:bg-[var(--fill-subtle)]"
+              >
+                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                <span>Quay lại</span>
+              </button>
+            </div>
             <header>
               <h1 className="text-[28px] font-bold tracking-tight text-[var(--label)]">
                 Tài khoản
@@ -630,10 +729,97 @@ export function AppShell() {
                 </button>
               </div>
             </div>
+
+            <div className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Sparkles
+                      className="h-4 w-4 shrink-0 text-[var(--accent-text)]"
+                      aria-hidden="true"
+                    />
+                    <h2 className="text-[17px] font-semibold text-[var(--label)]">
+                      Gu âm nhạc của bạn
+                    </h2>
+                  </div>
+                  <p className="mt-1 text-[13px] text-[var(--label-2)]">
+                    {`Khu vực: ${formatExploreRegionLabel(exploreRegion)}`}
+                  </p>
+                </div>
+              </div>
+
+              <div className="mt-4 space-y-3">
+                <div>
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-[var(--label-2)]">
+                    Thể loại &amp; tâm trạng
+                  </p>
+                  {tasteGenres.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {tasteGenres.map((genre) => (
+                        <span
+                          key={`${genre.id}-${genre.params}`}
+                          className="rounded-full bg-[var(--fill-subtle)] px-3 py-1 text-[13px] font-medium text-[var(--label)]"
+                        >
+                          {genre.title}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-[13px] text-[var(--label-2)]">
+                      Chưa chọn thể loại nào.
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <p className="text-[12px] font-semibold uppercase tracking-wide text-[var(--label-2)]">
+                    Nghệ sĩ yêu thích
+                  </p>
+                  {tasteArtists.length > 0 ? (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {tasteArtists.map((artist) => (
+                        <span
+                          key={artist.id}
+                          className="rounded-full bg-[var(--fill-subtle)] px-3 py-1 text-[13px] font-medium text-[var(--label)]"
+                        >
+                          {artist.name}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="mt-1 text-[13px] text-[var(--label-2)]">
+                      Chưa chọn nghệ sĩ nào.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="mt-5 border-t border-[var(--separator)] pt-4">
+                <button
+                  type="button"
+                  onClick={() => setManualWizardMode("edit")}
+                  className="apple-press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--fill-subtle)] px-4 text-[15px] font-semibold text-[var(--accent-text)] hover:opacity-85"
+                >
+                  <Sparkles className="h-4 w-4" aria-hidden="true" />
+                  <span>Chỉnh sửa gu âm nhạc</span>
+                </button>
+              </div>
+            </div>
           </section>
+        ) : activeTab === "explore" ? (
+          <ExploreView
+            initial={initial}
+            isOfflineMode={offlineActive}
+            onOpenAccount={handleOpenAccount}
+            onOpenCollection={(collection) => setSelectedCollection(collection)}
+          />
         ) : activeTab === "search" ? (
           <YouTubeSearchView
+            initial={initial}
+            onOpenAccount={handleOpenAccount}
+            onOpenCollection={(collection) => setSelectedCollection(collection)}
             onOpenPlaylist={(playlistId) => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(playlistId);
               setActiveTab("library");
             }}
@@ -644,15 +830,17 @@ export function AppShell() {
               playlistId={selectedPlaylistId}
               onBack={() => setSelectedPlaylistId(null)}
               onDeleted={() => setSelectedPlaylistId(null)}
-              onGoToSearch={() => setActiveTab("search")}
+              onGoToSearch={() => handleNavigateTab("search")}
             />
           ) : (
             <LibraryView
               displayName={displayName}
+              initial={initial}
+              onOpenAccount={handleOpenAccount}
               section={librarySection}
               onSectionChange={setLibrarySection}
               onSelectPlaylist={(id) => setSelectedPlaylistId(id)}
-              onExploreSearch={() => setActiveTab("search")}
+              onExploreSearch={() => handleNavigateTab("search")}
               isDesktop={isDesktop}
             />
           )
@@ -660,32 +848,42 @@ export function AppShell() {
           <HomeView
             displayName={displayName}
             initial={initial}
-            onOpenAccount={() => setActiveTab("account")}
-            onExploreSearch={() => setActiveTab("search")}
+            skippedBannerDismissed={skippedBannerDismissed}
+            onDismissSkippedBanner={() => setSkippedBannerDismissed(true)}
+            onOpenOnboarding={() => setManualWizardMode("initial")}
+            onOpenAccount={handleOpenAccount}
+            onOpenExplore={() => handleNavigateTab("explore")}
+            onExploreSearch={() => handleNavigateTab("search")}
             onOpenLibrary={() => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(null);
               setLibrarySection("all");
               setActiveTab("library");
             }}
             onOpenPlaylists={() => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(null);
               setLibrarySection("playlists");
               setActiveTab("library");
             }}
             onOpenLikes={() => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(null);
               setLibrarySection("likes");
               setActiveTab("library");
             }}
             onOpenHistory={() => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(null);
               setLibrarySection("history");
               setActiveTab("library");
             }}
             onSelectPlaylist={(playlistId) => {
+              setSelectedCollection(null);
               setSelectedPlaylistId(playlistId);
               setActiveTab("library");
             }}
+            onOpenCollection={(collection) => setSelectedCollection(collection)}
           />
         )}
       </main>
@@ -694,76 +892,26 @@ export function AppShell() {
       <NowPlayingBar />
       <LyricsDrawer />
       <QueueDrawer />
-      <MobileMiniPlayer />
       <MobilePlayerSheet />
       <NowPlayingOverlay />
+      <OnboardingWizard
+        open={onboardingOpen}
+        mode={onboardingMode}
+        onClose={() => setManualWizardMode(null)}
+      />
       <ToastViewport />
 
-      {/* Tab Bar Mobile (< 900px) — Floating functional layer (Liquid Glass) */}
-      <nav
-        aria-label="Thanh điều hướng di động"
-        className="apple-glass fixed inset-x-0 bottom-0 z-20 flex h-14 items-center justify-around border-t border-[var(--separator)] px-2 min-[900px]:hidden"
-      >
-        <button
-          type="button"
-          onClick={() => setActiveTab("home")}
-          aria-current={activeTab === "home" ? "page" : undefined}
-          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
-          style={{
-            color: activeTab === "home" ? "var(--accent-text)" : "var(--label-2)",
-            fontWeight: activeTab === "home" ? 600 : 500,
-          }}
-        >
-          <Home className="h-5 w-5" aria-hidden="true" />
-          <span>Trang chủ</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("search")}
-          aria-current={activeTab === "search" ? "page" : undefined}
-          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
-          style={{
-            color: activeTab === "search" ? "var(--accent-text)" : "var(--label-2)",
-            fontWeight: activeTab === "search" ? 600 : 500,
-          }}
-        >
-          <Search className="h-5 w-5" aria-hidden="true" />
-          <span>Tìm kiếm</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
+      <MobileBottomDock
+        activeTab={activeTab}
+        onSelectTab={(tab: MobileDockTab) => {
+          setSelectedCollection(null);
+          if (tab === "library") {
             setSelectedPlaylistId(null);
-            setActiveTab("library");
             setLibrarySection("all");
-          }}
-          aria-current={activeTab === "library" ? "page" : undefined}
-          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
-          style={{
-            color: activeTab === "library" ? "var(--accent-text)" : "var(--label-2)",
-            fontWeight: activeTab === "library" ? 600 : 500,
-          }}
-        >
-          <Library className="h-5 w-5" aria-hidden="true" />
-          <span>Thư viện</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab("account")}
-          aria-current={activeTab === "account" ? "page" : undefined}
-          className="apple-press flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 px-2 text-[11px]"
-          style={{
-            color: activeTab === "account" ? "var(--accent-text)" : "var(--label-2)",
-            fontWeight: activeTab === "account" ? 600 : 500,
-          }}
-        >
-          <UserIcon className="h-5 w-5" aria-hidden="true" />
-          <span>Tài khoản</span>
-        </button>
-      </nav>
+          }
+          setActiveTab(tab);
+        }}
+      />
     </div>
   );
 }

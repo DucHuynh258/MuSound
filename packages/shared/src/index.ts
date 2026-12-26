@@ -57,6 +57,7 @@ export const registerInputSchema = z.object({
   email: z.string().trim().email("Email không hợp lệ"),
   password: z.string().min(6, "Mật khẩu phải có ít nhất 6 ký tự").max(128),
   displayName: z.string().trim().min(1, "Vui lòng nhập tên hiển thị").max(80),
+  inviteCode: z.string().trim().max(128).optional(),
 });
 export type RegisterInput = z.infer<typeof registerInputSchema>;
 
@@ -80,8 +81,15 @@ export const DESKTOP_CLIENT_VALUE = "desktop";
 export const authResponseSchema = z.object({
   user: userSchema,
   token: z.string().optional(),
+  streamToken: z.string().optional(),
 });
 export type AuthResponse = z.infer<typeof authResponseSchema>;
+
+export const authConfigResponseSchema = z.object({
+  allowRegistration: z.boolean(),
+  inviteCodeRequired: z.boolean(),
+});
+export type AuthConfigResponse = z.infer<typeof authConfigResponseSchema>;
 
 export const logoutResponseSchema = z.object({
   ok: z.literal(true),
@@ -139,6 +147,124 @@ export const trackListResponseSchema = z.object({
 });
 export type TrackListResponse = z.infer<typeof trackListResponseSchema>;
 
+export const discoveryModeSchema = z.enum(["discover", "balanced", "familiar"]);
+export type DiscoveryMode = z.infer<typeof discoveryModeSchema>;
+
+export const exploreRegionSchema = z.enum(["VN", "US", "KR", "JP", "GB"]);
+export type ExploreRegion = z.infer<typeof exploreRegionSchema>;
+
+export const EXPLORE_REGION_LABELS: Record<ExploreRegion, string> = {
+  VN: "Việt Nam",
+  US: "US-UK",
+  KR: "Hàn Quốc",
+  JP: "Nhật Bản",
+  GB: "Anh Quốc",
+};
+
+export const MAX_RECENT_SEARCHES = 10;
+export const MAX_TASTE_ARTISTS = 10;
+export const MAX_TASTE_GENRES = 5;
+export const WARMUP_ACTIVITY_THRESHOLD = 10;
+export const COMMUNITY_TRENDING_WINDOW_DAYS = 30;
+
+export const onboardingStatusSchema = z.enum(["pending", "completed", "skipped"]);
+export type OnboardingStatus = z.infer<typeof onboardingStatusSchema>;
+
+export const tasteArtistSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(160),
+  thumbnailUrl: z.string().nullable().optional(),
+});
+export type TasteArtist = z.infer<typeof tasteArtistSchema>;
+
+export const tasteGenreSchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  title: z.string().trim().min(1).max(120),
+  params: z.string().trim().min(1).max(400),
+});
+export type TasteGenre = z.infer<typeof tasteGenreSchema>;
+
+export const artistCandidateSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  subtitle: z.string().nullable().optional(),
+  thumbnailUrl: z.string().nullable(),
+});
+export type ArtistCandidate = z.infer<typeof artistCandidateSchema>;
+
+export const userPreferencesSchema = z.object({
+  discoveryMode: discoveryModeSchema,
+  exploreRegion: exploreRegionSchema,
+  recentSearches: z.array(z.string()),
+  onboardingStatus: onboardingStatusSchema.default("pending"),
+  onboardingCompletedAt: z.string().nullable().default(null),
+  tasteArtists: z.array(tasteArtistSchema).default([]),
+  tasteGenres: z.array(tasteGenreSchema).default([]),
+  updatedAt: z.string(),
+});
+export type UserPreferences = z.infer<typeof userPreferencesSchema>;
+
+export const userPreferencesResponseSchema = z.object({
+  preferences: userPreferencesSchema,
+});
+export type UserPreferencesResponse = z.infer<typeof userPreferencesResponseSchema>;
+
+export const updateUserPreferencesInputSchema = z
+  .object({
+    discoveryMode: discoveryModeSchema.optional(),
+    exploreRegion: exploreRegionSchema.optional(),
+    recentSearches: z.array(z.string().max(200)).max(50).optional(),
+    onboardingStatus: onboardingStatusSchema.optional(),
+    tasteArtists: z.array(tasteArtistSchema).max(50).optional(),
+    tasteGenres: z.array(tasteGenreSchema).max(50).optional(),
+  })
+  .refine(
+    (val) =>
+      val.discoveryMode !== undefined ||
+      val.exploreRegion !== undefined ||
+      val.recentSearches !== undefined ||
+      val.onboardingStatus !== undefined ||
+      val.tasteArtists !== undefined ||
+      val.tasteGenres !== undefined,
+    {
+      message: "Vui lòng cung cấp ít nhất một tùy chọn cần cập nhật",
+    }
+  );
+export type UpdateUserPreferencesInput = z.infer<typeof updateUserPreferencesInputSchema>;
+
+export const completeOnboardingInputSchema = z
+  .object({
+    exploreRegion: exploreRegionSchema.optional(),
+    tasteArtists: z.array(tasteArtistSchema).max(50).default([]),
+    tasteGenres: z.array(tasteGenreSchema).max(50).default([]),
+  })
+  .refine((val) => val.tasteArtists.length >= 1 || val.tasteGenres.length >= 1, {
+    message: "Vui lòng chọn ít nhất 1 nghệ sĩ hoặc 1 thể loại",
+  });
+export type CompleteOnboardingInput = z.infer<typeof completeOnboardingInputSchema>;
+
+export const recommendationReasonKindSchema = z.enum([
+  "similar_track",
+  "similar_artist",
+  "radio",
+  "familiar",
+  "taste_artist",
+  "taste_genre",
+  "community_trending",
+  "regional_chart",
+]);
+export type RecommendationReasonKind = z.infer<typeof recommendationReasonKindSchema>;
+
+export const recommendationStageSchema = z.enum(["cold", "warming", "warm"]);
+export type RecommendationStage = z.infer<typeof recommendationStageSchema>;
+
+export const recommendationReasonSchema = z.object({
+  kind: recommendationReasonKindSchema,
+  label: z.string(),
+  seedTrackId: z.string().uuid().optional(),
+});
+export type RecommendationReason = z.infer<typeof recommendationReasonSchema>;
+
 export const relatedTracksSourceSchema = z.enum(["youtube_radio", "library_fallback", "mixed"]);
 export type RelatedTracksSource = z.infer<typeof relatedTracksSourceSchema>;
 
@@ -146,7 +272,9 @@ export const relatedTracksResponseSchema = z.object({
   seedTrackId: z.string().uuid(),
   source: relatedTracksSourceSchema,
   tracks: z.array(trackSchema),
+  mode: discoveryModeSchema.optional(),
   reasonSeedByTrackId: z.record(z.string().uuid(), z.string().uuid()).optional(),
+  reasonByTrackId: z.record(z.string().uuid(), recommendationReasonSchema).optional(),
 });
 export type RelatedTracksResponse = z.infer<typeof relatedTracksResponseSchema>;
 
@@ -164,6 +292,26 @@ export const streamUnavailableErrorSchema = z.object({
 });
 export type StreamUnavailableErrorPayload = z.infer<typeof streamUnavailableErrorSchema>;
 
+export const searchSourceSchema = z.enum(["ytmusic", "youtube"]);
+export type SearchSource = z.infer<typeof searchSourceSchema>;
+
+export const searchFilterTypeSchema = z.enum(["song", "video", "album", "playlist"]);
+export type SearchFilterType = z.infer<typeof searchFilterTypeSchema>;
+
+export const externalCollectionKindSchema = z.enum(["album", "playlist"]);
+export type ExternalCollectionKind = z.infer<typeof externalCollectionKindSchema>;
+
+export const searchCollectionCandidateSchema = z.object({
+  kind: externalCollectionKindSchema,
+  id: z.string().min(1),
+  title: z.string().min(1),
+  subtitle: z.string(),
+  thumbnailUrl: z.string().nullable(),
+  year: z.string().nullable().optional(),
+  trackCount: z.number().int().nonnegative().nullable().optional(),
+});
+export type SearchCollectionCandidate = z.infer<typeof searchCollectionCandidateSchema>;
+
 export const searchCandidateSchema = z.object({
   sourceId: z.string().min(1),
   title: z.string().min(1),
@@ -176,10 +324,136 @@ export type SearchCandidate = z.infer<typeof searchCandidateSchema>;
 
 export const searchResponseSchema = z.object({
   query: z.string(),
+  source: searchSourceSchema.optional(),
+  type: searchFilterTypeSchema.optional(),
   cached: z.boolean().optional(),
   candidates: z.array(searchCandidateSchema),
+  collections: z.array(searchCollectionCandidateSchema).optional(),
 });
 export type SearchResponse = z.infer<typeof searchResponseSchema>;
+
+export const searchSuggestionsResponseSchema = z.object({
+  query: z.string(),
+  source: searchSourceSchema,
+  suggestions: z.array(z.string()),
+});
+export type SearchSuggestionsResponse = z.infer<typeof searchSuggestionsResponseSchema>;
+
+export const moodGenreItemSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  params: z.string().min(1),
+  section: z.enum(["mood", "genre"]),
+  color: z.string().nullable().optional(),
+});
+export type MoodGenreItem = z.infer<typeof moodGenreItemSchema>;
+
+export const onboardingSuggestionsResponseSchema = z.object({
+  region: exploreRegionSchema,
+  genres: z.array(moodGenreItemSchema),
+  artists: z.array(artistCandidateSchema),
+});
+export type OnboardingSuggestionsResponse = z.infer<typeof onboardingSuggestionsResponseSchema>;
+
+export const onboardingArtistSearchResponseSchema = z.object({
+  query: z.string(),
+  artists: z.array(artistCandidateSchema),
+});
+export type OnboardingArtistSearchResponse = z.infer<typeof onboardingArtistSearchResponseSchema>;
+
+export const exploreShelfItemSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("track"),
+    track: searchCandidateSchema,
+  }),
+  z.object({
+    kind: z.literal("collection"),
+    collection: searchCollectionCandidateSchema,
+  }),
+]);
+export type ExploreShelfItem = z.infer<typeof exploreShelfItemSchema>;
+
+export const exploreShelfSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().min(1),
+  subtitle: z.string().optional(),
+  items: z.array(exploreShelfItemSchema),
+});
+export type ExploreShelf = z.infer<typeof exploreShelfSchema>;
+
+export const exploreOverviewResponseSchema = z.object({
+  region: exploreRegionSchema,
+  moods: z.array(moodGenreItemSchema),
+  shelves: z.array(exploreShelfSchema),
+});
+export type ExploreOverviewResponse = z.infer<typeof exploreOverviewResponseSchema>;
+
+export const exploreMoodResponseSchema = z.object({
+  region: exploreRegionSchema,
+  params: z.string().min(1),
+  title: z.string(),
+  shelves: z.array(exploreShelfSchema),
+});
+export type ExploreMoodResponse = z.infer<typeof exploreMoodResponseSchema>;
+
+export const homeAlbumsResponseSchema = z.object({
+  albums: z.array(searchCollectionCandidateSchema),
+});
+export type HomeAlbumsResponse = z.infer<typeof homeAlbumsResponseSchema>;
+
+export const homeFeedPrimaryShelfSchema = z.object({
+  title: z.string(),
+  subtitle: z.string().optional(),
+  seedTrackId: z.string().uuid().nullable().optional(),
+  tracks: z.array(trackSchema),
+  reasonByTrackId: z.record(z.string().uuid(), recommendationReasonSchema).optional(),
+});
+
+export const homeFeedCommunityShelfSchema = z.object({
+  title: z.string(),
+  subtitle: z.string().optional(),
+  tracks: z.array(trackSchema),
+});
+
+export const homeFeedResponseSchema = z.object({
+  stage: recommendationStageSchema,
+  activityScore: z.number().int().nonnegative(),
+  onboardingStatus: onboardingStatusSchema,
+  primaryShelf: homeFeedPrimaryShelfSchema,
+  genreShelves: z.array(exploreShelfSchema),
+  communityShelf: homeFeedCommunityShelfSchema.nullable(),
+  regionalShelf: exploreShelfSchema.nullable(),
+  moods: z.array(moodGenreItemSchema),
+});
+export type HomeFeedResponse = z.infer<typeof homeFeedResponseSchema>;
+
+export const externalCollectionDetailSchema = z.object({
+  kind: externalCollectionKindSchema,
+  id: z.string().min(1),
+  title: z.string().min(1),
+  subtitle: z.string().nullable(),
+  description: z.string().nullable(),
+  thumbnailUrl: z.string().nullable(),
+  year: z.string().nullable(),
+  trackCount: z.number().int().nonnegative(),
+  tracks: z.array(searchCandidateSchema),
+});
+export type ExternalCollectionDetail = z.infer<typeof externalCollectionDetailSchema>;
+
+export const externalCollectionDetailResponseSchema = z.object({
+  collection: externalCollectionDetailSchema,
+});
+export type ExternalCollectionDetailResponse = z.infer<
+  typeof externalCollectionDetailResponseSchema
+>;
+
+export const importCollectionInputSchema = z.object({
+  kind: externalCollectionKindSchema,
+  id: z.string().trim().min(1, "Mã bộ sưu tập không hợp lệ").max(200),
+  name: z.string().trim().max(120, "Tên playlist tối đa 120 ký tự").optional(),
+  targetPlaylistId: z.string().uuid("Mã playlist đích không hợp lệ").optional(),
+});
+export type ImportCollectionInput = z.infer<typeof importCollectionInputSchema>;
 
 export const MAX_IMPORT_PLAYLIST_TRACKS = 100;
 
@@ -463,7 +737,7 @@ export const recordHistoryResponseSchema = z.object({
 export type RecordHistoryResponse = z.infer<typeof recordHistoryResponseSchema>;
 
 export const healthResponseSchema = z.object({
-  status: z.literal("ok"),
+  status: z.enum(["ok", "degraded"]),
   service: z.literal("musound-api"),
   storageProvider: z.enum(["local", "s3"]),
   databaseConfigured: z.boolean(),
@@ -488,7 +762,7 @@ export type NonMusicSegment = z.infer<typeof nonMusicSegmentSchema>;
 export const lyricsStatusSchema = z.enum(["synced", "plain", "instrumental", "not_found"]);
 export type LyricsStatus = z.infer<typeof lyricsStatusSchema>;
 
-export const lyricsSourceSchema = z.enum(["lrclib"]);
+export const lyricsSourceSchema = z.enum(["lrclib", "ytmusic", "manual"]);
 export type LyricsSource = z.infer<typeof lyricsSourceSchema>;
 
 export const lyricLineSchema = z.object({

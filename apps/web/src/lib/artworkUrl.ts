@@ -99,3 +99,97 @@ export function isYouTubePlaceholderDimensions(
 ): boolean {
   return naturalWidth > 0 && naturalWidth <= 120 && naturalHeight > 0 && naturalHeight <= 90;
 }
+
+export interface MediaSessionArtworkEntry {
+  src: string;
+  sizes: string;
+  type: string;
+}
+
+const LOCK_SCREEN_ARTWORK_SIZE = 800;
+
+/**
+ * Resolves a sharp, 1:1 square artwork list suitable for the OS lock screen
+ * (`navigator.mediaSession.metadata.artwork`).
+ *
+ * - Google / YouTube Music CDN URLs are upgraded with `-c` center-crop to 800×800.
+ * - YouTube video thumbnails (`i.ytimg.com`, which are 16:9 or 4:3 letterboxed)
+ *   are routed through the API's square-crop endpoint (`/api/artwork`) so iOS/Android
+ *   lock screens display a crisp square cover instead of a blurry widescreen rectangle.
+ */
+export function getMediaSessionArtwork(
+  thumbnailUrl: string | null | undefined,
+  apiBaseUrl?: string
+): MediaSessionArtworkEntry[] {
+  const original = typeof thumbnailUrl === "string" ? thumbnailUrl.trim() : "";
+  if (!original) {
+    return [];
+  }
+
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(original);
+  } catch {
+    return [{ src: original, sizes: "512x512", type: "image/jpeg" }];
+  }
+
+  const host = parsed.hostname;
+  const cleanApiBase = apiBaseUrl?.trim().replace(/\/+$/, "") || "";
+
+  if (GOOGLE_THUMB_HOST_RE.test(host)) {
+    if (/=w\d+-h\d+[^&]*/.test(original)) {
+      const squareUrl = original.replace(
+        /=w\d+-h\d+[^&]*/,
+        `=w${LOCK_SCREEN_ARTWORK_SIZE}-h${LOCK_SCREEN_ARTWORK_SIZE}-c-l90-rj`
+      );
+      return [
+        {
+          src: squareUrl,
+          sizes: `${LOCK_SCREEN_ARTWORK_SIZE}x${LOCK_SCREEN_ARTWORK_SIZE}`,
+          type: "image/jpeg",
+        },
+      ];
+    }
+    if (/=s\d+[^&]*/.test(original)) {
+      const squareUrl = original.replace(/=s\d+[^&]*/, `=s${LOCK_SCREEN_ARTWORK_SIZE}-c`);
+      return [
+        {
+          src: squareUrl,
+          sizes: `${LOCK_SCREEN_ARTWORK_SIZE}x${LOCK_SCREEN_ARTWORK_SIZE}`,
+          type: "image/jpeg",
+        },
+      ];
+    }
+    if (cleanApiBase) {
+      return [
+        {
+          src: `${cleanApiBase}/api/artwork?url=${encodeURIComponent(original)}&size=${LOCK_SCREEN_ARTWORK_SIZE}`,
+          sizes: `${LOCK_SCREEN_ARTWORK_SIZE}x${LOCK_SCREEN_ARTWORK_SIZE}`,
+          type: "image/jpeg",
+        },
+      ];
+    }
+  }
+
+  if (YOUTUBE_THUMB_HOST_RE.test(host)) {
+    if (cleanApiBase) {
+      return [
+        {
+          src: `${cleanApiBase}/api/artwork?url=${encodeURIComponent(original)}&size=${LOCK_SCREEN_ARTWORK_SIZE}`,
+          sizes: `${LOCK_SCREEN_ARTWORK_SIZE}x${LOCK_SCREEN_ARTWORK_SIZE}`,
+          type: "image/jpeg",
+        },
+      ];
+    }
+    const highRes = getArtworkCandidates(original, { quality: "high" })[0] ?? original;
+    return [
+      {
+        src: highRes,
+        sizes: `${LOCK_SCREEN_ARTWORK_SIZE}x${LOCK_SCREEN_ARTWORK_SIZE}`,
+        type: "image/jpeg",
+      },
+    ];
+  }
+
+  return [{ src: original, sizes: "512x512", type: "image/jpeg" }];
+}

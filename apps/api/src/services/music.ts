@@ -5,20 +5,34 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import { promisify } from "node:util";
 import {
+  type ArtistCandidate,
+  type ExploreMoodResponse,
+  type ExploreOverviewResponse,
+  type ExploreRegion,
+  type ExternalCollectionDetail,
+  type ExternalCollectionKind,
   MAX_IMPORT_PLAYLIST_TRACKS,
   STREAM_UNAVAILABLE,
   type SearchCandidate,
+  type SearchCollectionCandidate,
   extractYouTubePlaylistId,
   extractYouTubeVideoId,
 } from "@musound/shared";
 import { LRUCache } from "lru-cache";
 import type { Env } from "../lib/env.js";
 import { parseByteRange } from "./storage.js";
-import { type MetadataProvider, YouTubeMusicInnerTubeClient } from "./ytMusicMetadata.js";
+import {
+  type ArtistProfile,
+  type DiscoveryPool,
+  type MetadataProvider,
+  type SearchCatalogOptions,
+  type SearchCatalogResult,
+  YouTubeMusicInnerTubeClient,
+  getFallbackSuggestedArtists,
+} from "./ytMusicMetadata.js";
 
 const DIRECT_STREAM_CACHE_MAX_ITEMS = 200;
 const DIRECT_STREAM_CACHE_TTL_MS = 15 * 60 * 1000;
@@ -26,8 +40,21 @@ const RELATED_CACHE_MAX_ITEMS = 200;
 const RELATED_CACHE_TTL_MS = 30 * 60 * 1000;
 const IOS_STREAM_CACHE_MAX_ITEMS = 15;
 const IOS_STREAM_CACHE_TTL_MS = 20 * 60 * 1000;
+const DIRECT_DOWNLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
 const RELATED_FETCH_COUNT = 25;
 const DEFAULT_RELATED_LIMIT = 10;
+
+function parseContentRangeTotal(header: string | null): number | undefined {
+  if (!header) {
+    return undefined;
+  }
+  const match = /^bytes\s+\d+-\d+\/(\d+)$/i.exec(header.trim());
+  if (!match) {
+    return undefined;
+  }
+  const total = Number(match[1]);
+  return Number.isSafeInteger(total) && total > 0 ? total : undefined;
+}
 
 export const DIRECT_AUDIO_FORMAT_SELECTOR =
   "bestaudio[ext=m4a][protocol=https][format_id!*=drc][abr>=96]/bestaudio[ext=m4a][protocol=https][abr>=96]/bestaudio[ext=webm][protocol=https][format_id!*=drc][abr>=96]/bestaudio[ext=webm][protocol=https][abr>=96]/bestaudio[ext=m4a][protocol=https]/bestaudio[ext=webm][protocol=https]/bestaudio[ext=m4a]/bestaudio";
@@ -111,9 +138,33 @@ export interface StreamProbeInfo {
 
 export interface MusicProvider {
   search(query: string): Promise<SearchCandidate[]>;
+  searchCatalog?(query: string, options?: SearchCatalogOptions): Promise<SearchCatalogResult>;
+  getSearchSuggestions?(query: string, source?: "ytmusic" | "youtube"): Promise<string[]>;
   resolveUrl(url: string): Promise<SearchCandidate>;
   resolvePlaylist(url: string, maxItems?: number): Promise<ResolvedPlaylist>;
   getRelated(sourceId: string, limit?: number): Promise<SearchCandidate[]>;
+  getDiscoveryPool?(sourceId: string): Promise<DiscoveryPool>;
+  getExploreOverview?(region?: ExploreRegion): Promise<ExploreOverviewResponse>;
+  getMoodCategory?(params: string, region?: ExploreRegion): Promise<ExploreMoodResponse>;
+  getCollectionDetail?(
+    kind: ExternalCollectionKind,
+    id: string
+  ): Promise<ExternalCollectionDetail>;
+  getAlbumsForArtists?(
+    seedSourceIds: readonly string[],
+    artistNames: readonly string[],
+    artistIds?: readonly string[]
+  ): Promise<SearchCollectionCandidate[]>;
+  getArtistProfile?(
+    artistId: string,
+    options?: { artistName?: string; region?: ExploreRegion }
+  ): Promise<ArtistProfile>;
+  searchArtists?(query: string, region?: ExploreRegion): Promise<ArtistCandidate[]>;
+  getSuggestedArtists?(
+    region: ExploreRegion,
+    genreParams?: readonly string[]
+  ): Promise<ArtistCandidate[]>;
+  getLyrics?(sourceId: string): Promise<string | null>;
   getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo>;
   probeStream?(sourceId: string): Promise<StreamProbeInfo>;
   openStreamProxy(
@@ -1074,32 +1125,109 @@ export class YouTubeMusicProvider implements MusicProvider {
     baseTarget: string,
     options?: { skipRemux?: boolean }
   ): Promise<DownloadedAudioResult | null> {
-    const controller = new AbortController();
-    const connectTimer = setTimeout(() => controller.abort(), this.timeoutMs);
+    const maxChunks = 256;
+    let offset = 0;
+    let totalSize =
+      typeof direct.contentLength === "number" &&
+      Number.isFinite(direct.contentLength) &&
+      direct.contentLength > 0
+        ? Math.floor(direct.contentLength)
+        : undefined;
+    let mimeType = direct.contentType;
     let candidatePath: string | null = null;
+    let fileHandle: fsp.FileHandle | null = null;
+
     try {
-      const response = await fetch(direct.url, {
-        headers: { ...direct.httpHeaders },
-        signal: controller.signal,
-      });
-      clearTimeout(connectTimer);
-      if (!response.ok || !response.body) {
-        response.body?.cancel().catch(() => {});
+      for (let chunkCount = 0; chunkCount < maxChunks; chunkCount += 1) {
+        const rangeEnd =
+          totalSize !== undefined
+            ? Math.min(totalSize - 1, offset + DIRECT_DOWNLOAD_CHUNK_BYTES - 1)
+            : offset + DIRECT_DOWNLOAD_CHUNK_BYTES - 1;
+        const expectedChunkBytes = rangeEnd - offset + 1;
+
+        const controller = new AbortController();
+        const connectTimer = setTimeout(() => controller.abort(), this.timeoutMs);
+        let response: Response;
+        try {
+          response = await fetch(direct.url, {
+            headers: {
+              ...direct.httpHeaders,
+              Range: `bytes=${offset}-${rangeEnd}`,
+            },
+            signal: controller.signal,
+          });
+        } finally {
+          clearTimeout(connectTimer);
+        }
+
+        if (!response.ok || !response.body) {
+          response.body?.cancel().catch(() => {});
+          await fileHandle?.close().catch(() => {});
+          fileHandle = null;
+          if (candidatePath) {
+            await fsp.rm(candidatePath, { force: true }).catch(() => {});
+          }
+          return null;
+        }
+
+        if (offset === 0) {
+          mimeType = normalizeAudioMime(response.headers.get("content-type"), direct.contentType);
+          const ext = mimeTypeToExt(mimeType);
+          candidatePath = `${baseTarget}${ext}`;
+          fileHandle = await fsp.open(candidatePath, "w");
+        }
+
+        if (!fileHandle || !candidatePath) {
+          response.body?.cancel().catch(() => {});
+          return null;
+        }
+
+        let bytesWritten = 0;
+        const nodeStream = Readable.fromWeb(response.body as unknown as WebReadableStream<Uint8Array>);
+        for await (const chunk of nodeStream) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          if (buf.length > 0) {
+            await fileHandle.write(buf);
+            bytesWritten += buf.length;
+          }
+        }
+
+        if (response.status === 200) {
+          break;
+        }
+
+        if (response.status === 206) {
+          const parsedTotal = parseContentRangeTotal(response.headers.get("content-range"));
+          if (parsedTotal !== undefined) {
+            totalSize = parsedTotal;
+          }
+          offset += bytesWritten;
+          if (
+            bytesWritten <= 0 ||
+            (totalSize !== undefined && offset >= totalSize) ||
+            (totalSize === undefined && bytesWritten < expectedChunkBytes)
+          ) {
+            break;
+          }
+          continue;
+        }
+
+        break;
+      }
+
+      await fileHandle?.close().catch(() => {});
+      fileHandle = null;
+
+      if (!candidatePath) {
         return null;
       }
 
-      const mimeType = normalizeAudioMime(response.headers.get("content-type"), direct.contentType);
-      const ext = mimeTypeToExt(mimeType);
-      candidatePath = `${baseTarget}${ext}`;
-
-      const writeStream = fs.createWriteStream(candidatePath);
-      await pipeline(
-        Readable.fromWeb(response.body as unknown as WebReadableStream<Uint8Array>),
-        writeStream
-      );
-
       let stat = await fsp.stat(candidatePath);
-      if (!stat.isFile() || stat.size <= 0) {
+      if (
+        !stat.isFile() ||
+        stat.size <= 0 ||
+        (totalSize !== undefined && stat.size < totalSize)
+      ) {
         await fsp.rm(candidatePath, { force: true }).catch(() => {});
         return null;
       }
@@ -1136,11 +1264,16 @@ export class YouTubeMusicProvider implements MusicProvider {
         filePath: candidatePath,
       };
     } catch {
-      clearTimeout(connectTimer);
+      await fileHandle?.close().catch(() => {});
+      fileHandle = null;
       if (candidatePath) {
         await fsp.rm(candidatePath, { force: true }).catch(() => {});
       }
       return null;
+    } finally {
+      if (fileHandle) {
+        await fileHandle.close().catch(() => {});
+      }
     }
   }
 }
@@ -1166,8 +1299,184 @@ export class HybridMusicProvider implements MusicProvider {
     return this.fallbackProvider.search(query);
   }
 
-  resolveUrl(url: string): Promise<SearchCandidate> {
+  async searchCatalog(
+    query: string,
+    options: SearchCatalogOptions = {}
+  ): Promise<SearchCatalogResult> {
+    const source = options.source ?? "ytmusic";
+    const type = options.type ?? (source === "youtube" ? "video" : "song");
+    if (this.metadataProvider.searchCatalog) {
+      try {
+        const result = await this.metadataProvider.searchCatalog(query, { source, type });
+        if (result.candidates.length > 0 || result.collections.length > 0) {
+          return result;
+        }
+      } catch {
+        // Fail-open to yt-dlp for track/video searches
+      }
+    } else if (source === "ytmusic" && (type === "song" || type === "video")) {
+      try {
+        const results = await this.metadataProvider.search(query);
+        if (results.length > 0) {
+          return { candidates: results, collections: [] };
+        }
+      } catch {
+        // Fail-open below
+      }
+    }
+
+    if (source === "youtube" || type === "song" || type === "video") {
+      const fallback = await this.fallbackProvider.search(query);
+      return { candidates: fallback, collections: [] };
+    }
+    return { candidates: [], collections: [] };
+  }
+
+  async getSearchSuggestions(query: string, source: "ytmusic" | "youtube" = "ytmusic"): Promise<string[]> {
+    if (this.metadataProvider.getSearchSuggestions) {
+      return this.metadataProvider.getSearchSuggestions(query, source).catch(() => []);
+    }
+    return [];
+  }
+
+  async getDiscoveryPool(sourceId: string): Promise<DiscoveryPool> {
+    if (this.metadataProvider.getDiscoveryPool) {
+      try {
+        const pool = await this.metadataProvider.getDiscoveryPool(sourceId);
+        if (
+          pool.relatedSongs.length > 0 ||
+          pool.upNextSongs.length > 0 ||
+          pool.similarArtistTracks.length > 0
+        ) {
+          return pool;
+        }
+      } catch {
+        // Fail-open to fallbackProvider.getRelated
+      }
+    }
+    const fallback = await this.fallbackProvider.getRelated(sourceId);
+    return {
+      relatedSongs: [],
+      upNextSongs: fallback,
+      similarArtists: [],
+      similarArtistTracks: [],
+      relatedAlbums: [],
+    };
+  }
+
+  async getExploreOverview(region: ExploreRegion = "VN"): Promise<ExploreOverviewResponse> {
+    if (this.metadataProvider.getExploreOverview) {
+      return this.metadataProvider.getExploreOverview(region);
+    }
+    return { region, moods: [], shelves: [] };
+  }
+
+  async getMoodCategory(
+    params: string,
+    region: ExploreRegion = "VN"
+  ): Promise<ExploreMoodResponse> {
+    if (this.metadataProvider.getMoodCategory) {
+      return this.metadataProvider.getMoodCategory(params, region);
+    }
+    return { region, params, title: "", shelves: [] };
+  }
+
+  async getCollectionDetail(
+    kind: ExternalCollectionKind,
+    id: string
+  ): Promise<ExternalCollectionDetail> {
+    if (this.metadataProvider.getCollectionDetail) {
+      return this.metadataProvider.getCollectionDetail(kind, id);
+    }
+    if (kind === "playlist") {
+      const resolved = await this.fallbackProvider.resolvePlaylist(
+        `https://www.youtube.com/playlist?list=${encodeURIComponent(id)}`
+      );
+      return {
+        kind: "playlist",
+        id: resolved.playlistId,
+        title: resolved.title,
+        subtitle: null,
+        description: resolved.description,
+        thumbnailUrl: resolved.entries[0]?.thumbnailUrl ?? null,
+        year: null,
+        trackCount: resolved.entries.length,
+        tracks: resolved.entries,
+      };
+    }
+    throw new StreamUnavailableError("Không thể tải chi tiết album lúc này");
+  }
+
+  async getAlbumsForArtists(
+    seedSourceIds: readonly string[],
+    artistNames: readonly string[],
+    artistIds?: readonly string[]
+  ): Promise<SearchCollectionCandidate[]> {
+    if (this.metadataProvider.getAlbumsForArtists) {
+      const call =
+        artistIds && artistIds.length > 0
+          ? this.metadataProvider.getAlbumsForArtists(seedSourceIds, artistNames, artistIds)
+          : this.metadataProvider.getAlbumsForArtists(seedSourceIds, artistNames);
+      return call.catch(() => []);
+    }
+    return [];
+  }
+
+  async getArtistProfile(
+    artistId: string,
+    options?: { artistName?: string; region?: ExploreRegion }
+  ): Promise<ArtistProfile> {
+    if (this.metadataProvider.getArtistProfile) {
+      return this.metadataProvider
+        .getArtistProfile(artistId, options)
+        .catch(() => ({ topTracks: [], albums: [] }));
+    }
+    return { topTracks: [], albums: [] };
+  }
+
+  async searchArtists(query: string, region: ExploreRegion = "VN"): Promise<ArtistCandidate[]> {
+    if (this.metadataProvider.searchArtists) {
+      return this.metadataProvider.searchArtists(query, region).catch(() => []);
+    }
+    return [];
+  }
+
+  async getSuggestedArtists(
+    region: ExploreRegion = "VN",
+    genreParams: readonly string[] = []
+  ): Promise<ArtistCandidate[]> {
+    if (this.metadataProvider.getSuggestedArtists) {
+      try {
+        const artists = await this.metadataProvider.getSuggestedArtists(region, genreParams);
+        if (artists.length > 0) {
+          return artists;
+        }
+      } catch {
+        // Fall back to curated regional artists below
+      }
+    }
+    return getFallbackSuggestedArtists(region);
+  }
+
+  async resolveUrl(url: string): Promise<SearchCandidate> {
+    if (this.metadataProvider.resolveUrl) {
+      try {
+        const candidate = await this.metadataProvider.resolveUrl(url);
+        if (candidate && candidate.title.trim() && candidate.durationSec > 0) {
+          return candidate;
+        }
+      } catch {
+        // Fail-open to yt-dlp fallback
+      }
+    }
     return this.fallbackProvider.resolveUrl(url);
+  }
+
+  async getLyrics(sourceId: string): Promise<string | null> {
+    if (this.metadataProvider.getLyrics) {
+      return this.metadataProvider.getLyrics(sourceId).catch(() => null);
+    }
+    return null;
   }
 
   async resolvePlaylist(

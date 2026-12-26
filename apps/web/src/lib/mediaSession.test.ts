@@ -107,4 +107,50 @@ describe("mediaSession", () => {
     expect(handlers.get("previoustrack")).toBeNull();
     expect(handlers.get("nexttrack")).toBeNull();
   });
+
+  it("uses crisp 800x800 square artwork URLs for YouTube and Google thumbnails", () => {
+    const session: MediaSessionLike = {
+      metadata: null,
+      playbackState: "none",
+    };
+    const metadataFactory = vi.fn((init) => ({ ...init }));
+
+    const ytTrack: Track = {
+      ...sampleTrack,
+      thumbnailUrl: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+    };
+    syncMediaSessionMetadata(ytTrack, session, metadataFactory, "https://api.musound.test");
+    expect(metadataFactory).toHaveBeenLastCalledWith({
+      title: "Lạc Trôi",
+      artist: "Sơn Tùng M-TP",
+      album: "MuSound",
+      artwork: [
+        {
+          src: `https://api.musound.test/api/artwork?url=${encodeURIComponent(
+            "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"
+          )}&size=800`,
+          sizes: "800x800",
+          type: "image/jpeg",
+        },
+      ],
+    });
+
+    const ytMusicTrack: Track = {
+      ...sampleTrack,
+      thumbnailUrl: "https://lh3.googleusercontent.com/cover=w544-h306-l90-rj",
+    };
+    syncMediaSessionMetadata(ytMusicTrack, session, metadataFactory, "https://api.musound.test");
+    expect(metadataFactory).toHaveBeenLastCalledWith({
+      title: "Lạc Trôi",
+      artist: "Sơn Tùng M-TP",
+      album: "MuSound",
+      artwork: [
+        {
+          src: "https://lh3.googleusercontent.com/cover=w800-h800-c-l90-rj",
+          sizes: "800x800",
+          type: "image/jpeg",
+        },
+      ],
+    });
+  });
 });

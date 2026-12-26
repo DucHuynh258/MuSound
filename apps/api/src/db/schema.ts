@@ -1,8 +1,13 @@
 import type {
   CacheStatus,
+  DiscoveryMode,
+  ExploreRegion,
   LyricsSource,
   LyricsStatus,
   NonMusicSegment,
+  OnboardingStatus,
+  TasteArtist,
+  TasteGenre,
   TrackSourceType,
 } from "@musound/shared";
 import {
@@ -109,7 +114,10 @@ export const playHistory = pgTable(
       .references(() => tracks.id, { onDelete: "cascade" }),
     playedAt: timestamp("played_at", { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index("play_history_user_played_at_idx").on(table.userId, table.playedAt.desc())]
+  (table) => [
+    index("play_history_user_played_at_idx").on(table.userId, table.playedAt.desc()),
+    index("play_history_played_at_idx").on(table.playedAt.desc()),
+  ]
 );
 
 export type PlayHistoryRow = typeof playHistory.$inferSelect;
@@ -156,3 +164,23 @@ export const trackFeedback = pgTable(
 
 export type TrackFeedbackRow = typeof trackFeedback.$inferSelect;
 export type NewTrackFeedbackRow = typeof trackFeedback.$inferInsert;
+
+export const userPreferences = pgTable("user_preferences", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  discoveryMode: text("discovery_mode").$type<DiscoveryMode>().default("balanced").notNull(),
+  exploreRegion: text("explore_region").$type<ExploreRegion>().default("VN").notNull(),
+  recentSearches: jsonb("recent_searches").$type<string[]>().default([]).notNull(),
+  onboardingStatus: text("onboarding_status")
+    .$type<OnboardingStatus>()
+    .default("pending")
+    .notNull(),
+  onboardingCompletedAt: timestamp("onboarding_completed_at", { withTimezone: true }),
+  tasteArtists: jsonb("taste_artists").$type<TasteArtist[]>().default([]).notNull(),
+  tasteGenres: jsonb("taste_genres").$type<TasteGenre[]>().default([]).notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type UserPreferencesRow = typeof userPreferences.$inferSelect;
+export type NewUserPreferencesRow = typeof userPreferences.$inferInsert;

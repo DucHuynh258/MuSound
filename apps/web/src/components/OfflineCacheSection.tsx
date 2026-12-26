@@ -112,7 +112,7 @@ export function OfflineCacheSection() {
     const freedBytes = await clearAllOfflineCache();
     setConfirmingClear(false);
     const label = formatFileSize(freedBytes) ?? "0 KB";
-    setFreedNotice(`Đã giải phóng ${label} dung lượng bộ nhớ đệm offline.`);
+    setFreedNotice(`Đã xóa và giải phóng ${label} dung lượng trên máy.`);
   }
 
   const totalSizeLabel = formatFileSize(totalSizeBytes) ?? "0 KB";
@@ -170,7 +170,7 @@ export function OfflineCacheSection() {
       {confirmingClear ? (
         <div
           role="alertdialog"
-          aria-label="Xác nhận dọn bộ nhớ đệm offline"
+          aria-label="Xác nhận xóa nhạc đã tải"
           className="mx-5 mt-4 flex flex-col justify-between gap-3 rounded-xl border p-4 sm:flex-row sm:items-center"
           style={{
             backgroundColor: "var(--danger-bg)",
@@ -435,7 +435,7 @@ export function OfflineCacheSection() {
                       event.stopPropagation();
                       void deleteOfflineTrack(record.trackId);
                     }}
-                    title="Xóa khỏi bộ nhớ đệm offline"
+                    title="Xóa khỏi danh sách đã tải"
                     aria-label={`Xóa ${record.title} khỏi danh sách offline`}
                     className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--danger-text)] min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
                   >

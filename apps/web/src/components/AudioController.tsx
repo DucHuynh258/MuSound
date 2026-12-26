@@ -2,6 +2,14 @@
 
 import { useEffect, useRef } from "react";
 import { getTrackStreamUrl, probeTrackStream } from "../lib/api";
+import {
+  clearPrimingAudio,
+  isPrimingAudio,
+  markAudioUnlocked,
+  primeAudioPlayback,
+  registerAudioElement,
+  resetAudioUnlock,
+} from "../lib/audioGestureUnlock";
 import { createAudioPlaybackController } from "../lib/audioPlaybackSync";
 import { isLocalTrack, resolveTrackAudioSource } from "../lib/localLibrary";
 import {
@@ -49,8 +57,36 @@ export function AudioController() {
       return;
     }
 
+    const unregister = registerAudioElement(audio, {
+      isIdle: () => playbackControllerRef.current.getLoadedTrackId() === null,
+      clearLoaded: () => playbackControllerRef.current.reset(),
+    });
+
+    const handleGesture = () => {
+      primeAudioPlayback();
+    };
+    window.addEventListener("click", handleGesture, { capture: true, passive: true });
+    window.addEventListener("touchend", handleGesture, { capture: true, passive: true });
+
+    return () => {
+      window.removeEventListener("click", handleGesture, { capture: true });
+      window.removeEventListener("touchend", handleGesture, { capture: true });
+      unregister();
+    };
+  }, []);
+
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+
     if (!currentTrack || playbackMode === "youtube_iframe") {
       recordedTrackIdRef.current = null;
+      clearPrimingAudio(audio);
+      resetAudioUnlock(audio);
+    } else {
+      clearPrimingAudio(audio);
     }
 
     playbackControllerRef.current.syncPlayback(audio, {
@@ -133,7 +169,11 @@ export function AudioController() {
         ref={audioRef}
         preload="metadata"
         onLoadedMetadata={(event) => {
-          if (usePlayerStore.getState().playbackMode === "youtube_iframe") {
+          if (
+            isPrimingAudio(event.currentTarget) ||
+            !playbackControllerRef.current.getLoadedTrackId() ||
+            usePlayerStore.getState().playbackMode === "youtube_iframe"
+          ) {
             return;
           }
           const audio = event.currentTarget;
@@ -143,7 +183,11 @@ export function AudioController() {
           );
         }}
         onDurationChange={(event) => {
-          if (usePlayerStore.getState().playbackMode === "youtube_iframe") {
+          if (
+            isPrimingAudio(event.currentTarget) ||
+            !playbackControllerRef.current.getLoadedTrackId() ||
+            usePlayerStore.getState().playbackMode === "youtube_iframe"
+          ) {
             return;
           }
           const audio = event.currentTarget;
@@ -152,7 +196,11 @@ export function AudioController() {
           }
         }}
         onTimeUpdate={(event) => {
-          if (usePlayerStore.getState().playbackMode === "youtube_iframe") {
+          if (
+            isPrimingAudio(event.currentTarget) ||
+            !playbackControllerRef.current.getLoadedTrackId() ||
+            usePlayerStore.getState().playbackMode === "youtube_iframe"
+          ) {
             return;
           }
           const audio = event.currentTarget;
@@ -162,7 +210,17 @@ export function AudioController() {
           );
         }}
         onPlay={(event) => {
+          if (isPrimingAudio(event.currentTarget)) {
+            return;
+          }
           const state = usePlayerStore.getState();
+          if (
+            state.playbackMode === "audio" &&
+            state.currentTrack &&
+            playbackControllerRef.current.getLoadedTrackId() === state.currentTrack.id
+          ) {
+            markAudioUnlocked(event.currentTarget);
+          }
           const result = playbackControllerRef.current.handlePlayEvent(event.currentTarget, {
             playbackMode: state.playbackMode,
             currentTrackId: state.currentTrack?.id ?? null,
@@ -197,12 +255,24 @@ export function AudioController() {
             setIsPlaying(false);
           }
         }}
-        onEnded={() => {
+        onEnded={(event) => {
+          if (
+            isPrimingAudio(event.currentTarget) ||
+            !playbackControllerRef.current.getLoadedTrackId()
+          ) {
+            return;
+          }
           if (usePlayerStore.getState().playbackMode === "audio") {
             handleTrackEnded();
           }
         }}
-        onError={() => {
+        onError={(event) => {
+          if (
+            isPrimingAudio(event.currentTarget) ||
+            !playbackControllerRef.current.getLoadedTrackId()
+          ) {
+            return;
+          }
           const state = usePlayerStore.getState();
           if (state.currentTrack && state.playbackMode === "audio") {
             const failedTrack = state.currentTrack;

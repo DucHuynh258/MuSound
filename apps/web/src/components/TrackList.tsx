@@ -9,6 +9,7 @@ import {
   ListPlus,
   Pause,
   Play,
+  Radio,
   RefreshCw,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -35,6 +36,7 @@ export function TrackList() {
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const playNext = usePlayerStore((state) => state.playNext);
   const enqueue = usePlayerStore((state) => state.enqueue);
+  const startRadio = usePlayerStore((state) => state.startRadio);
   const paging = usePagination(tracks.length, TRACKS_PAGE_SIZE);
   const paged = useMemo(
     () => paginate(tracks, paging.page, TRACKS_PAGE_SIZE),
@@ -76,18 +78,18 @@ export function TrackList() {
   return (
     <section
       ref={paging.containerRef}
-      aria-label="Kho nhạc đã tải lên và đã lưu đệm"
+      aria-label="Kho nhạc đã tải lên và đã lưu"
       className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
     >
       <div className="flex items-center justify-between border-b border-[var(--separator)] px-5 py-4">
         <div>
           <h2 className="text-[17px] font-semibold text-[var(--label)]">
-            Kho nhạc đã tải lên &amp; đã lưu đệm
+            Kho nhạc cá nhân
           </h2>
           <p className="mt-0.5 text-[13px] text-[var(--label-2)]">
             {tracks.length > 0
-              ? `${tracks.length} bài hát sẵn sàng phát trực tiếp`
-              : "Nhạc bạn đã tải lên và bài hát YouTube đã lưu đệm sẽ hiển thị tại đây"}
+              ? `${tracks.length} bài hát sẵn sàng phát`
+              : "Nhạc bạn đã tải lên và các bài hát đã lưu sẽ hiển thị tại đây"}
           </p>
         </div>
 
@@ -136,7 +138,7 @@ export function TrackList() {
           <p className="text-[15px] font-medium text-[var(--label)]">Chưa có bài hát nào trong kho lưu trữ</p>
           <p className="mt-1 text-[14px] text-[var(--label-2)]">
             Tải lên tệp .mp3, .m4a, .flac hoặc .wav ở phía trên, hoặc phát bài hát trên YouTube để
-            tự động lưu đệm.
+            lưu vào kho của bạn.
           </p>
         </div>
       ) : (
@@ -232,6 +234,22 @@ export function TrackList() {
                   <LikeButton track={track} variant="row" />
                   <PlaylistPickerButton trackTitle={track.title} trackId={track.id} />
                   <OfflineDownloadButton track={track} />
+
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      startRadio(track);
+                      useToastStore
+                        .getState()
+                        .showToast(`Đã tạo Radio theo ${track.title}`, { tone: "success" });
+                    }}
+                    title="Tạo Radio từ bài này"
+                    aria-label={`Tạo Radio từ bài ${track.title}`}
+                    className="apple-press flex h-11 w-11 min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--label-2)] hover:bg-[var(--fill-subtle)] hover:text-[var(--label)] min-[900px]:h-8 min-[900px]:w-8 min-[900px]:min-h-[28px] min-[900px]:min-w-[28px]"
+                  >
+                    <Radio className="h-4 w-4" aria-hidden="true" />
+                  </button>
 
                   <button
                     type="button"

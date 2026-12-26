@@ -32,8 +32,13 @@ Kiến trúc 100% cloud miễn phí (không cần chạy trên máy cá nhân, k
    - `PORT=7860`
    - `JWT_SECRET=<chuỗi ngẫu nhiên >= 32 ký tự>`
    - `DATABASE_URL=<Neon Postgres connection string>`
+   - `DATABASE_URL_UNPOOLED=<Neon direct connection string để chạy migration (tùy chọn)>`
    - `WEB_ORIGIN=https://<ten-du-an>.pages.dev`
-   - `COOKIE_SAME_SITE=none` *(bắt buộc vì Web ở `pages.dev` còn API ở `hf.space`)*
+   - `COOKIE_SAME_SITE=lax` *(khuyến nghị khi dùng Cloudflare Pages Functions reverse proxy cùng domain để Safari/iOS không chặn cookie; chỉ đổi sang `none` nếu Web gọi trực tiếp cross-site tới `hf.space`)*
+   - `ALLOW_REGISTRATION=true` *(đặt `false` sau khi đã tạo tài khoản cá nhân để khóa đăng ký công khai)*
+   - `REGISTRATION_INVITE_CODE=<tùy chọn: mã mời khi mở cho bạn bè>`
+   - `MAX_USER_UPLOAD_BYTES=524288000` *(mặc định 500 MiB/user; đặt `0` để tắt)*
+   - `RUN_MIGRATIONS_ON_STARTUP=true` *(tự chạy `dist/db/migrate.js` khi container khởi động)*
    - `STORAGE_PROVIDER=s3`
    - `S3_ENDPOINT=<Backblaze B2 S3 endpoint>`
    - `S3_REGION=<vd: us-west-004>`
@@ -46,22 +51,27 @@ Kiến trúc 100% cloud miễn phí (không cần chạy trên máy cá nhân, k
      - Tạo nhanh trên PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("cookies.txt"))`
 5. Đợi Space build xong, kiểm tra:
    - `https://<user>-<space>.hf.space/api/ping` → trả `200 {"status":"ok","service":"musound-api",...}` (không gọi DB).
-   - `https://<user>-<space>.hf.space/api/health` → xác nhận `databaseConnected: true` và `storageProvider: "s3"`.
+   - `https://<user>-<space>.hf.space/api/health` → trả `200` khi `databaseConnected: true` và `storageProvider: "s3"` (trả `503` với `status: "degraded"` nếu mất kết nối DB).
+6. **Cấu hình CORS trên Backblaze B2 Private Bucket:**
+   - Vì API trả `302 Redirect` sang presigned URL của B2 khi phát file đã cache/upload, đảm bảo rule CORS trên bucket cho phép origin `https://<ten-du-an>.pages.dev` (hoặc custom domain) với method `GET`, `HEAD` và expose header `Content-Range`, `Content-Length`, `Accept-Ranges`.
 
 > [!NOTE]
-> `start-container.sh` tự động khởi chạy `bgutil-ytdlp-pot-provider` nội bộ ở `http://127.0.0.1:4416` và tự đặt `YTDLP_POT_PROVIDER_URL` nếu bạn chưa cấu hình.
+> `start-container.sh` tự động chạy Drizzle migrations (`dist/db/migrate.js`) khi có `DATABASE_URL`/`DATABASE_URL_UNPOOLED` (trừ khi đặt `RUN_MIGRATIONS_ON_STARTUP=false`), rồi khởi chạy `bgutil-ytdlp-pot-provider` nội bộ ở `http://127.0.0.1:4416` và tự đặt `YTDLP_POT_PROVIDER_URL` nếu bạn chưa cấu hình.
 
 ---
 
-## 2. Deploy Frontend lên Cloudflare Pages
+## 2. Deploy Frontend lên Cloudflare Pages (Static Export + Same-Origin Proxy)
 
 1. Vào Cloudflare Dashboard → **Workers & Pages → Create → Pages → Connect to Git**.
 2. Chọn repo MuSound:
-   - **Root directory:** `apps/web`
-   - **Build command:** `pnpm --filter @musound/shared build && pnpm --filter @musound/web build` *(hoặc cấu hình theo adapter Cloudflare Pages đang dùng)*
+   - **Root directory:** `apps/web` *(để Cloudflare Pages tự nhận diện `apps/web/functions/api/[[path]].ts` làm reverse proxy `/api/*`)*
+   - **Build command:** `pnpm --filter @musound/shared build && pnpm --filter @musound/web build:static` *(nếu đặt Root directory ở gốc repo thì dùng `pnpm run build:web:static` và Output directory là `apps/web/out`)*
+   - **Build output directory:** `out`
    - **Environment variables:**
-     - `NEXT_PUBLIC_API_URL=https://<user>-<space>.hf.space`
+     - `NEXT_PUBLIC_API_URL=/` *(chế độ same-origin qua Pages Function, giúp cookie `SameSite=Lax` hoạt động ổn định trên Safari/iOS/Firefox/Brave)*
+     - `API_UPSTREAM_URL=https://<user>-<space>.hf.space` *(biến runtime cho Pages Function `functions/api/[[path]].ts`)*
 3. Sau khi có domain `https://<ten-du-an>.pages.dev`, cập nhật lại `WEB_ORIGIN` trên Hugging Face Space cho khớp (có thể truyền nhiều origin cách nhau bằng dấu phẩy).
+   - *(Lưu ý: nếu đổi sang build Tauri Desktop, đặt `NEXT_PUBLIC_API_URL=https://<user>-<space>.hf.space` khi chạy `build:desktop`; Desktop tự dùng `Authorization: Bearer` và `streamToken` riêng cho `<audio>`).*
 
 ---
 

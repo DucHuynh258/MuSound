@@ -2,6 +2,7 @@
 
 import {
   type CacheTriggerResponse,
+  type DiscoveryMode,
   type PrefetchTrackResponse,
   type RelatedTracksResponse,
   type Track,
@@ -16,7 +17,10 @@ import {
   recordTrackFeedback,
   triggerTrackCache,
 } from "../lib/api";
+import { primeAudioPlayback } from "../lib/audioGestureUnlock";
+import { getAllCachedHomeRecommendationIds } from "../lib/homeRecommendations";
 import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
+import { usePreferencesStore } from "./preferencesStore";
 
 const MAX_NATURAL_PROGRESS_STEP_SEC = 5;
 const CACHE_REFRESH_DELAYS_MS = [4_000, 10_000, 20_000] as const;
@@ -25,6 +29,7 @@ export const AUTOPLAY_REFILL_THRESHOLD = 3;
 const MAX_RECENTLY_PLAYED_IDS = 50;
 const MAX_HISTORY_STACK = 50;
 const MAX_COMPLETED_SEEDS = 5;
+const MAX_REFRESHED_AUTOPLAY_EXCLUDES = 48;
 const MAX_PREFETCHED_IDS = 20;
 export const PREFETCH_REMAINING_SEC = 20;
 const SKIP_MAX_LISTENED_SEC = 30;
@@ -42,7 +47,7 @@ export interface PlayerCacheClient {
 export interface PlayerAutoplayClient {
   fetchRecommendations?: (
     seeds: string[],
-    options?: { exclude?: string[]; limit?: number }
+    options?: { exclude?: string[]; limit?: number; mode?: DiscoveryMode; radio?: boolean }
   ) => Promise<RelatedTracksResponse>;
   fetchRelatedTracks?: (
     trackId: string,
@@ -65,7 +70,27 @@ let customPrefetchClient: PlayerPrefetchClient | null = null;
 let autoplayRequestSeq = 0;
 let pendingAutoAdvance = false;
 const dismissedTrackIds = new Set<string>();
+let refreshedAutoplayTrackIds: string[] = [];
 const pendingRefreshTimers = new Set<ReturnType<typeof setTimeout>>();
+
+function recordRefreshedAutoplayIds(ids: readonly string[]): void {
+  if (ids.length === 0) {
+    return;
+  }
+  const merged = new Set(refreshedAutoplayTrackIds);
+  for (const id of ids) {
+    if (!id) {
+      continue;
+    }
+    merged.delete(id);
+    merged.add(id);
+  }
+  const next = Array.from(merged);
+  refreshedAutoplayTrackIds =
+    next.length > MAX_REFRESHED_AUTOPLAY_EXCLUDES
+      ? next.slice(next.length - MAX_REFRESHED_AUTOPLAY_EXCLUDES)
+      : next;
+}
 
 export function setPlayerCacheClient(client: PlayerCacheClient | null): void {
   customCacheClient = client;
@@ -180,6 +205,8 @@ interface PlayerState {
   historyStack: PlayableTrack[];
   suggestedTrackIds: string[];
   suggestionReasons: Record<string, string>;
+  suggestionReasonLabels: Record<string, string>;
+  radioSeedTrack: PlayableTrack | null;
   completedSeedIds: string[];
   prefetchedTrackIds: string[];
   isShuffled: boolean;
@@ -202,6 +229,8 @@ interface PlayerState {
   clearUpcoming: () => void;
   clearQueue: () => void;
   refreshAutoplay: () => void;
+  startRadio: (track: PlayableTrack) => void;
+  clearRadioSeed: () => void;
   markNotInterested: (trackId: string) => NotInterestedResult;
 
   toggleShuffle: () => void;
@@ -254,6 +283,8 @@ const initialState = {
   historyStack: [] as PlayableTrack[],
   suggestedTrackIds: [] as string[],
   suggestionReasons: {} as Record<string, string>,
+  suggestionReasonLabels: {} as Record<string, string>,
+  radioSeedTrack: null as PlayableTrack | null,
   completedSeedIds: [] as string[],
   prefetchedTrackIds: [] as string[],
   isShuffled: false,
@@ -389,31 +420,58 @@ function findFirstSuggestedUpcomingIndex(
 function removeSuggestedId(
   suggestedTrackIds: string[],
   suggestionReasons: Record<string, string>,
-  trackId: string
-): { suggestedTrackIds: string[]; suggestionReasons: Record<string, string> } {
+  trackId: string,
+  suggestionReasonLabels?: Record<string, string>
+): {
+  suggestedTrackIds: string[];
+  suggestionReasons: Record<string, string>;
+  suggestionReasonLabels: Record<string, string>;
+} {
   const nextIds = suggestedTrackIds.filter((id) => id !== trackId);
-  if (!(trackId in suggestionReasons)) {
-    return { suggestedTrackIds: nextIds, suggestionReasons };
+  let nextReasons = suggestionReasons;
+  if (trackId in suggestionReasons) {
+    nextReasons = { ...suggestionReasons };
+    delete nextReasons[trackId];
   }
-  const nextReasons = { ...suggestionReasons };
-  delete nextReasons[trackId];
-  return { suggestedTrackIds: nextIds, suggestionReasons: nextReasons };
+  let nextLabels = suggestionReasonLabels ?? {};
+  if (suggestionReasonLabels && trackId in suggestionReasonLabels) {
+    nextLabels = { ...suggestionReasonLabels };
+    delete nextLabels[trackId];
+  }
+  return {
+    suggestedTrackIds: nextIds,
+    suggestionReasons: nextReasons,
+    suggestionReasonLabels: nextLabels,
+  };
 }
 
 function pruneSuggestionMetadata(
   queue: readonly PlayableTrack[],
   suggestedTrackIds: readonly string[],
-  suggestionReasons: Record<string, string>
-): { suggestedTrackIds: string[]; suggestionReasons: Record<string, string> } {
+  suggestionReasons: Record<string, string>,
+  suggestionReasonLabels?: Record<string, string>
+): {
+  suggestedTrackIds: string[];
+  suggestionReasons: Record<string, string>;
+  suggestionReasonLabels: Record<string, string>;
+} {
   const liveIds = new Set(queue.map((item) => item.id));
   const nextIds = suggestedTrackIds.filter((id) => liveIds.has(id));
   const nextReasons: Record<string, string> = {};
+  const nextLabels: Record<string, string> = {};
   for (const id of nextIds) {
     if (suggestionReasons[id]) {
       nextReasons[id] = suggestionReasons[id]!;
     }
+    if (suggestionReasonLabels?.[id]) {
+      nextLabels[id] = suggestionReasonLabels[id]!;
+    }
   }
-  return { suggestedTrackIds: nextIds, suggestionReasons: nextReasons };
+  return {
+    suggestedTrackIds: nextIds,
+    suggestionReasons: nextReasons,
+    suggestionReasonLabels: nextLabels,
+  };
 }
 
 const NEXT_REPEAT_MODE: Record<RepeatMode, RepeatMode> = {
@@ -454,7 +512,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     return nextCompleted;
   }
 
-  function maybeRefillAutoplay(options?: { advanceWhenReady?: boolean }): void {
+  function maybeRefillAutoplay(options?: {
+    advanceWhenReady?: boolean;
+    force?: boolean;
+    fromRefresh?: boolean;
+    skipHomeExclude?: boolean;
+    lastStrippedIds?: string[];
+  }): void {
     const state = get();
     if (
       !state.autoplayEnabled ||
@@ -477,7 +541,11 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     }
 
     const upcoming = Math.max(0, state.queue.length - 1);
-    if (!options?.advanceWhenReady && (upcoming > AUTOPLAY_REFILL_THRESHOLD || upcoming >= AUTOPLAY_MAX_UPCOMING)) {
+    if (
+      !options?.advanceWhenReady &&
+      ((!options?.force && upcoming > AUTOPLAY_REFILL_THRESHOLD) ||
+        upcoming >= AUTOPLAY_MAX_UPCOMING)
+    ) {
       return;
     }
 
@@ -490,21 +558,34 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     const advanceWhenReady = Boolean(options?.advanceWhenReady);
     pendingAutoAdvance = advanceWhenReady;
 
-    const seedSet = new Set<string>([state.currentTrack.id]);
-    for (const id of [...state.completedSeedIds].reverse()) {
-      if (seedSet.size >= 3) {
-        break;
-      }
-      seedSet.add(id);
-    }
-    const seeds = Array.from(seedSet);
+    const radioSeed = state.radioSeedTrack && !isLocalTrack(state.radioSeedTrack) ? state.radioSeedTrack : null;
+    const discoveryMode: DiscoveryMode = radioSeed
+      ? "discover"
+      : usePreferencesStore.getState().discoveryMode;
 
+    const seeds: string[] = [];
+    if (radioSeed) {
+      seeds.push(radioSeed.id);
+    } else {
+      const seedSet = new Set<string>([state.currentTrack.id]);
+      for (const id of [...state.completedSeedIds].reverse()) {
+        if (seedSet.size >= 3) {
+          break;
+        }
+        seedSet.add(id);
+      }
+      seeds.push(...seedSet);
+    }
+
+    const homeCachedIds = options?.skipHomeExclude ? [] : getAllCachedHomeRecommendationIds();
     const exclude = Array.from(
       new Set([
         ...state.queue.filter((item) => !isLocalTrack(item)).map((item) => item.id),
         ...state.historyStack.filter((item) => !isLocalTrack(item)).map((item) => item.id),
         ...state.recentlyPlayedTrackIds,
         ...Array.from(dismissedTrackIds),
+        ...refreshedAutoplayTrackIds,
+        ...homeCachedIds,
       ])
     );
 
@@ -512,13 +593,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     for (const item of [...state.historyStack, ...state.queue]) {
       seedTitleById.set(item.id, item.title);
     }
-    const primarySeedTitle = state.currentTrack.title;
+    if (radioSeed) {
+      seedTitleById.set(radioSeed.id, radioSeed.title);
+    }
+    const primarySeedTitle = radioSeed ? radioSeed.title : state.currentTrack.title;
+
+    const fetchOptions = radioSeed
+      ? { exclude, limit: need, mode: "discover" as DiscoveryMode, radio: true }
+      : { exclude, limit: need, mode: discoveryMode };
 
     const fetchPromise = customAutoplayClient?.fetchRecommendations
-      ? customAutoplayClient.fetchRecommendations(seeds, { exclude, limit: need })
+      ? customAutoplayClient.fetchRecommendations(seeds, fetchOptions)
       : customAutoplayClient?.fetchRelatedTracks
         ? customAutoplayClient.fetchRelatedTracks(state.currentTrack.id, { exclude, limit: need })
-        : fetchRecommendations(seeds, { exclude, limit: need });
+        : fetchRecommendations(seeds, fetchOptions);
 
     set(advanceWhenReady ? { isPlaying: false, isFetchingAutoplay: true } : { isFetchingAutoplay: true });
 
@@ -550,12 +638,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
           .slice(0, Math.max(0, remainingNeed));
 
         const nextReasons: Record<string, string> = { ...live.suggestionReasons };
+        const nextReasonLabels: Record<string, string> = { ...live.suggestionReasonLabels };
         for (const track of suggestions) {
           const reasonSeedId = response?.reasonSeedByTrackId?.[track.id];
           const reasonTitle =
             (reasonSeedId ? seedTitleById.get(reasonSeedId) : undefined) ?? primarySeedTitle;
           if (reasonTitle) {
             nextReasons[track.id] = reasonTitle;
+          }
+          const richLabel = response?.reasonByTrackId?.[track.id]?.label;
+          if (richLabel) {
+            nextReasonLabels[track.id] = richLabel;
+          } else if (radioSeed) {
+            nextReasonLabels[track.id] = `Radio theo ${radioSeed.title}`;
           }
         }
         const nextSuggestedIds = Array.from(
@@ -576,6 +671,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
               historyStack: pushHistory(currentHistory, finishedTrack),
               suggestedTrackIds: nextSuggestedIds,
               suggestionReasons: nextReasons,
+              suggestionReasonLabels: nextReasonLabels,
               isFetchingAutoplay: false,
               recentlyPlayedTrackIds: appendRecentlyPlayed(
                 live.recentlyPlayedTrackIds,
@@ -593,6 +689,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
             historyStack: pushHistory(currentHistory, finishedTrack),
             suggestedTrackIds: nextSuggestedIds,
             suggestionReasons: nextReasons,
+            suggestionReasonLabels: nextReasonLabels,
             isFetchingAutoplay: false,
             recentlyPlayedTrackIds: appendRecentlyPlayed(live.recentlyPlayedTrackIds, targetTrack),
             ...trackActivationState(targetTrack),
@@ -601,6 +698,20 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
         }
 
         if (suggestions.length === 0) {
+          if (
+            !options?.skipHomeExclude &&
+            (refreshedAutoplayTrackIds.length > 0 || homeCachedIds.length > 0)
+          ) {
+            refreshedAutoplayTrackIds =
+              options?.lastStrippedIds &&
+              options.lastStrippedIds.length > 0 &&
+              refreshedAutoplayTrackIds.length > options.lastStrippedIds.length
+                ? [...options.lastStrippedIds]
+                : [];
+            set({ isFetchingAutoplay: false });
+            maybeRefillAutoplay({ force: options?.force, fromRefresh: false, skipHomeExclude: true });
+            return;
+          }
           set({ isFetchingAutoplay: false });
           return;
         }
@@ -610,6 +721,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
           queueIndex: currentQueue.length > 0 ? 0 : -1,
           suggestedTrackIds: nextSuggestedIds,
           suggestionReasons: nextReasons,
+          suggestionReasonLabels: nextReasonLabels,
           isFetchingAutoplay: false,
         });
       })
@@ -628,6 +740,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
   autoplayEnabled: readPersistedAutoplay(),
 
   playTrack: (track) => {
+    primeAudioPlayback();
     cancelInFlightAutoplay();
     const {
       currentTrack,
@@ -683,6 +796,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       completedSeedIds: nextCompleted,
       suggestedTrackIds: [],
       suggestionReasons: {},
+      suggestionReasonLabels: {},
+      radioSeedTrack: null,
       isFetchingAutoplay: false,
       recentlyPlayedTrackIds: nextRecent,
       ...trackActivationState(track),
@@ -691,6 +806,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
   },
 
   playNow: (track, list, options) => {
+    primeAudioPlayback();
     cancelInFlightAutoplay();
     const { currentTrack, historyStack, recentlyPlayedTrackIds } = get();
     const nextCompleted =
@@ -726,6 +842,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       completedSeedIds: nextCompleted,
       suggestedTrackIds: nextSuggestedIds,
       suggestionReasons: nextReasons,
+      suggestionReasonLabels: {},
+      radioSeedTrack: null,
       isFetchingAutoplay: false,
       recentlyPlayedTrackIds: nextRecent,
       ...trackActivationState(nextQueue[0]!),
@@ -972,6 +1090,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       historyStack: [],
       suggestedTrackIds: [],
       suggestionReasons: {},
+      suggestionReasonLabels: {},
+      radioSeedTrack: null,
       currentTrack: null,
       isPlaying: false,
       isFetchingAutoplay: false,
@@ -988,6 +1108,14 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
 
   refreshAutoplay: () => {
     cancelInFlightAutoplay();
+    const current = get();
+    const currentSuggestedSet = new Set(current.suggestedTrackIds);
+    const strippedIds = current.queue
+      .slice(1)
+      .filter((item) => !isLocalTrack(item) && currentSuggestedSet.has(item.id))
+      .map((item) => item.id);
+    recordRefreshedAutoplayIds(strippedIds);
+
     set((state) => {
       const suggestedSet = new Set(state.suggestedTrackIds);
       const keptUpcoming = state.queue.slice(1).filter((item) => !suggestedSet.has(item.id));
@@ -995,17 +1123,66 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
       const pruned = pruneSuggestionMetadata(
         nextQueue,
         state.suggestedTrackIds,
-        state.suggestionReasons
+        state.suggestionReasons,
+        state.suggestionReasonLabels
       );
       return {
         queue: nextQueue,
         queueIndex: nextQueue.length > 0 ? 0 : -1,
         suggestedTrackIds: pruned.suggestedTrackIds,
         suggestionReasons: pruned.suggestionReasons,
+        suggestionReasonLabels: pruned.suggestionReasonLabels,
         isFetchingAutoplay: false,
       };
     });
+    maybeRefillAutoplay({ force: true, fromRefresh: true, lastStrippedIds: strippedIds });
+  },
+
+  startRadio: (track) => {
+    if (!track || isLocalTrack(track)) {
+      return;
+    }
+    cancelInFlightAutoplay();
+    writePersistedAutoplay(true);
+    const state = get();
+    const isSameTrack = state.currentTrack?.id === track.id;
+    const nextHistory =
+      state.currentTrack && !isSameTrack
+        ? pushHistory(state.historyStack, state.currentTrack)
+        : state.historyStack;
+    const nextCompleted =
+      state.currentTrack && !isSameTrack
+        ? settleOutgoingTrack(state.currentTrack)
+        : state.completedSeedIds;
+    const nextRecent = appendRecentlyPlayed(state.recentlyPlayedTrackIds, track);
+    const suggestedSet = new Set(state.suggestedTrackIds);
+    const keptUserUpcoming = isSameTrack
+      ? state.queue.slice(1).filter((item) => !suggestedSet.has(item.id))
+      : [];
+
+    set({
+      queue: [track, ...keptUserUpcoming],
+      queueIndex: 0,
+      historyStack: nextHistory,
+      completedSeedIds: nextCompleted,
+      suggestedTrackIds: [],
+      suggestionReasons: {},
+      suggestionReasonLabels: {},
+      radioSeedTrack: track,
+      autoplayEnabled: true,
+      isFetchingAutoplay: false,
+      recentlyPlayedTrackIds: nextRecent,
+      ...(isSameTrack ? { isPlaying: true, playbackError: null } : trackActivationState(track)),
+    });
     maybeRefillAutoplay();
+  },
+
+  clearRadioSeed: () => {
+    if (!get().radioSeedTrack) {
+      return;
+    }
+    set({ radioSeedTrack: null });
+    get().refreshAutoplay();
   },
 
   markNotInterested: (trackId) => {
@@ -1300,6 +1477,9 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     if (!currentTrack) {
       return;
     }
+    if (!isPlaying) {
+      primeAudioPlayback();
+    }
     set({ isPlaying: !isPlaying, playbackError: null });
   },
 
@@ -1309,6 +1489,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     if (!get().currentTrack) {
       return;
     }
+    primeAudioPlayback();
     set({ isPlaying: true, playbackError: null });
   },
 
@@ -1438,6 +1619,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     clearPendingRefreshTimers();
     cancelInFlightAutoplay();
     dismissedTrackIds.clear();
+    refreshedAutoplayTrackIds = [];
     set({ ...initialState, autoplayEnabled: readPersistedAutoplay() });
   },
 };

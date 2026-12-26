@@ -9,6 +9,7 @@ import {
 import type { TrackLyricsRow } from "../db/schema.js";
 
 export const LYRICS_NOT_FOUND_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+export const LYRICS_PLAIN_REVALIDATE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const DEFAULT_LRCLIB_TIMEOUT_MS = 6_000;
 export const MAX_LYRICS_DURATION_DIFF_SEC = 5;
 export const MAX_LYRICS_PLAIN_DURATION_DIFF_SEC = 20;
@@ -18,6 +19,7 @@ export interface LyricsLookupQuery {
   title: string;
   artist: string;
   durationSec: number;
+  sourceId?: string | null;
 }
 
 export interface LyricsLookupResult {
@@ -341,6 +343,17 @@ export function isNotFoundLyricsExpired(
   nowMs = Date.now()
 ): boolean {
   return row.status === "not_found" && nowMs - row.fetchedAt.getTime() >= LYRICS_NOT_FOUND_TTL_MS;
+}
+
+export function isPlainLyricsStaleForUpgrade(
+  row: Pick<TrackLyricsRow, "status" | "source" | "fetchedAt">,
+  nowMs = Date.now()
+): boolean {
+  return (
+    row.status === "plain" &&
+    row.source !== "manual" &&
+    nowMs - row.fetchedAt.getTime() >= LYRICS_PLAIN_REVALIDATE_TTL_MS
+  );
 }
 
 export function toPublicTrackLyrics(row: TrackLyricsRow): TrackLyrics {
@@ -850,6 +863,66 @@ export class LrcLibProvider implements LyricsProvider {
   }
 }
 
-export function createLyricsProvider(): LyricsProvider {
+export type FallbackPlainLyricsFetcher = (sourceId: string) => Promise<string | null>;
+
+export class CompositeLyricsProvider implements LyricsProvider {
+  private readonly primary: LyricsProvider;
+  private readonly fallbackPlainLyrics?: FallbackPlainLyricsFetcher;
+
+  constructor(primary: LyricsProvider, fallbackPlainLyrics?: FallbackPlainLyricsFetcher) {
+    this.primary = primary;
+    this.fallbackPlainLyrics = fallbackPlainLyrics;
+  }
+
+  async lookup(query: LyricsLookupQuery): Promise<LyricsLookupResult> {
+    const trimmedSourceId = query.sourceId?.trim() || "";
+    const tryFallback = async (): Promise<LyricsLookupResult | null> => {
+      if (!trimmedSourceId || !this.fallbackPlainLyrics) {
+        return null;
+      }
+      const ytLyrics = await this.fallbackPlainLyrics(trimmedSourceId).catch(() => null);
+      const cleaned = ytLyrics?.trim() || "";
+      if (!cleaned) {
+        return null;
+      }
+      return {
+        status: "plain",
+        syncedLyrics: null,
+        plainLyrics: cleaned,
+        source: "ytmusic",
+      };
+    };
+
+    let primaryResult: LyricsLookupResult;
+    try {
+      primaryResult = await this.primary.lookup(query);
+    } catch (error) {
+      const fallbackResult = await tryFallback();
+      if (fallbackResult) {
+        return fallbackResult;
+      }
+      throw error;
+    }
+
+    if (primaryResult.status !== "not_found") {
+      return primaryResult;
+    }
+
+    return (await tryFallback()) ?? primaryResult;
+  }
+
+  searchCandidates(rawQuery: string): Promise<LyricsSearchCandidate[]> {
+    return this.primary.searchCandidates
+      ? this.primary.searchCandidates(rawQuery)
+      : Promise.resolve([]);
+  }
+}
+
+export function createLyricsProvider(options?: {
+  fallbackPlainLyrics?: FallbackPlainLyricsFetcher;
+}): LyricsProvider {
+  if (options?.fallbackPlainLyrics) {
+    return new CompositeLyricsProvider(new LrcLibProvider(), options.fallbackPlainLyrics);
+  }
   return new LrcLibProvider();
 }

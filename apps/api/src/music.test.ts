@@ -810,4 +810,116 @@ describe("YouTubeMusicProvider direct stream LRU cache & lightweight download fo
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("downloads direct URL using bounded Range requests, reassembles multi-chunk 206 responses, and rejects truncated downloads", async () => {
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-range-dl-test-"));
+    tempDirs.push(workDir);
+
+    const seenRanges: Array<string | null> = [];
+    let reassembledPayload = "";
+    let ytdlpCalls = 0;
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+      const range = headers.get("range");
+      seenRanges.push(range);
+
+      if (url.includes("truncated.m4a")) {
+        if (range === "bytes=0-10") {
+          return new Response("PART", {
+            status: 206,
+            headers: {
+              "content-type": "audio/mp4",
+              "content-range": "bytes 0-3/11",
+            },
+          });
+        }
+        return new Response("unexpected", { status: 416 });
+      }
+
+      if (range === "bytes=0-10" || range?.startsWith("bytes=0-")) {
+        return new Response("HELLO-", {
+          status: 206,
+          headers: {
+            "content-type": "audio/mp4",
+            "content-range": "bytes 0-5/11",
+          },
+        });
+      }
+      if (range === "bytes=6-10") {
+        return new Response("WORLD", {
+          status: 206,
+          headers: {
+            "content-type": "audio/mp4",
+            "content-range": "bytes 6-10/11",
+          },
+        });
+      }
+      return new Response("unexpected", { status: 416 });
+    }) as typeof fetch;
+
+    try {
+      const provider = new YouTubeMusicProvider({
+        iosStreamCacheDir: workDir,
+        streamCacheTtlMs: 60_000,
+        runYtDlp: async (args) => {
+          ytdlpCalls += 1;
+          const target = args[args.length - 1] ?? "";
+          if (args.includes("after_move:filepath")) {
+            const outIdx = args.indexOf("-o");
+            const actualPath = args[outIdx + 1]!.replace("%(ext)s", "m4a");
+            await fsp.mkdir(path.dirname(actualPath), { recursive: true });
+            await fsp.writeFile(actualPath, Buffer.from("YTDLP-FALLBACK", "utf8"));
+            return `${actualPath}\n`;
+          }
+          if (target.includes("trunc-id")) {
+            return JSON.stringify({
+              url: "https://cdn.example.test/truncated.m4a",
+              ext: "m4a",
+              filesize: 11,
+            });
+          }
+          return JSON.stringify({
+            url: "https://cdn.example.test/chunked.m4a",
+            ext: "m4a",
+            filesize: 11,
+          });
+        },
+        runFfmpeg: async (args) => {
+          const inIdx = args.indexOf("-i");
+          const inPath = args[inIdx + 1]!;
+          const outPath = args[args.length - 1]!;
+          reassembledPayload = await fsp.readFile(inPath, "utf8");
+          await fsp.writeFile(outPath, Buffer.from(`OUT:${reassembledPayload}`, "utf8"));
+        },
+      });
+
+      const streamResult = await provider.openStreamProxy("chunk-id", undefined, {
+        preferAppleSafeM4a: true,
+      });
+      expect(seenRanges).toEqual(["bytes=0-10", "bytes=6-10"]);
+      expect(reassembledPayload).toBe("HELLO-WORLD");
+      const chunks: Buffer[] = [];
+      for await (const chunk of streamResult.stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      expect(Buffer.concat(chunks).toString("utf8")).toBe("OUT:HELLO-WORLD");
+
+      // Truncated 206 download (4 < 11 bytes) must be rejected and fall back to yt-dlp
+      const truncResult = await provider.openStreamProxy("trunc-id", undefined, {
+        preferAppleSafeM4a: true,
+      });
+      expect(ytdlpCalls).toBe(3); // 1 chunk-id extract + 1 trunc-id extract + 1 trunc-id yt-dlp fallback
+      expect(reassembledPayload).toBe("YTDLP-FALLBACK");
+      const truncChunks: Buffer[] = [];
+      for await (const chunk of truncResult.stream) {
+        truncChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      expect(Buffer.concat(truncChunks).toString("utf8")).toBe("OUT:YTDLP-FALLBACK");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });

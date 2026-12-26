@@ -3,8 +3,8 @@ main = "src/index.ts"
 compatibility_date = "2025-12-01"
 
 [triggers]
-# Ping mỗi 46 giờ (Hugging Face Spaces chỉ ngủ sau 48 giờ không có request)
-crons = ["0 */46 * * *"]
+# Ping mỗi 12 giờ (Hugging Face Spaces chỉ ngủ sau 48 giờ không có request)
+crons = ["0 */12 * * *"]
 
 [vars]
 API_PING_URL = "https://<your-hf-username>-<your-space-name>.hf.space/api/ping"

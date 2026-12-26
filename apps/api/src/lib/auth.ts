@@ -7,6 +7,7 @@ import { env } from "./env.js";
 
 export const SESSION_COOKIE_NAME = "musound_session";
 export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+export const STREAM_TOKEN_PURPOSE = "stream";
 const BCRYPT_ROUNDS = 10;
 
 export interface SessionTokenPayload {
@@ -26,6 +27,14 @@ export function signSessionToken(payload: SessionTokenPayload): string {
   return jwt.sign(payload, env.JWT_SECRET, { expiresIn: "7d" });
 }
 
+export function signStreamToken(payload: SessionTokenPayload): string {
+  return jwt.sign(
+    { sub: payload.sub, email: payload.email, purpose: STREAM_TOKEN_PURPOSE },
+    env.JWT_SECRET,
+    { expiresIn: "7d" }
+  );
+}
+
 export function verifySessionToken(token: string): SessionTokenPayload | null {
   try {
     const decoded = jwt.verify(token, env.JWT_SECRET);
@@ -33,7 +42,29 @@ export function verifySessionToken(token: string): SessionTokenPayload | null {
       typeof decoded === "object" &&
       decoded !== null &&
       typeof decoded.sub === "string" &&
-      typeof (decoded as Record<string, unknown>).email === "string"
+      typeof (decoded as Record<string, unknown>).email === "string" &&
+      (decoded as Record<string, unknown>).purpose === undefined
+    ) {
+      return {
+        sub: decoded.sub,
+        email: (decoded as Record<string, unknown>).email as string,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function verifyStreamToken(token: string): SessionTokenPayload | null {
+  try {
+    const decoded = jwt.verify(token, env.JWT_SECRET);
+    if (
+      typeof decoded === "object" &&
+      decoded !== null &&
+      typeof decoded.sub === "string" &&
+      typeof (decoded as Record<string, unknown>).email === "string" &&
+      (decoded as Record<string, unknown>).purpose === STREAM_TOKEN_PURPOSE
     ) {
       return {
         sub: decoded.sub,

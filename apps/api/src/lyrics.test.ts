@@ -13,8 +13,10 @@ import { createApp } from "./app.js";
 import { db, pool } from "./db/index.js";
 import { trackLyrics, tracks, users } from "./db/schema.js";
 import {
+  CompositeLyricsProvider,
   DEFAULT_LRCLIB_TIMEOUT_MS,
   LYRICS_NOT_FOUND_TTL_MS,
+  LYRICS_PLAIN_REVALIDATE_TTL_MS,
   LrcLibProvider,
   LyricsProviderError,
   type LyricsLookupQuery,
@@ -23,6 +25,7 @@ import {
   cleanLyricsQuery,
   extractArtistTokens,
   extractLyricsCandidates,
+  isPlainLyricsStaleForUpgrade,
   scoreLrcLibCandidate,
   stripUnicodeDecorations,
 } from "./services/lyrics.js";
@@ -1048,6 +1051,7 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
     expect(putRes.status).toBe(200);
     const putLyrics = trackLyricsResponseSchema.parse(putRes.body).lyrics;
     expect(putLyrics.status).toBe("synced");
+    expect(putLyrics.source).toBe("manual");
     expect(putLyrics.lines).toEqual([{ timeSec: 4, text: "Lời thủ công" }]);
 
     const afterGet = await agent.get(`/api/tracks/${track.id}/lyrics`);
@@ -1090,6 +1094,7 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
         title: mvTrack.title,
         artist: mvTrack.artist,
         durationSec: 220,
+        sourceId: mvTrack.sourceId,
       },
     ]);
 
@@ -1154,5 +1159,193 @@ describe("GET /api/tracks/:id/lyrics HTTP seam", () => {
 
     const afterGet = await alice.get(`/api/tracks/${uploadTrack.id}/lyrics`);
     expect(trackLyricsResponseSchema.parse(afterGet.body).lyrics.offsetSec).toBe(2.345);
+  });
+
+  it("upgrades stale plain ytmusic lyrics in background via SWR, keeps plain on miss, and skips manual", async () => {
+    const lyricsProvider = new FakeLyricsProvider();
+    const app = createApp({
+      storageProvider: new InMemoryStorageProvider(),
+      musicProvider: new FakeMusicProvider(),
+      lyricsProvider,
+      sponsorBlockProvider: new FakeSponsorBlockProvider(),
+    });
+    const { agent } = await registerAgent(app, "swr");
+
+    const staleAt = new Date(Date.now() - LYRICS_PLAIN_REVALIDATE_TTL_MS - 60_000);
+
+    // 1. Stale ytmusic plain lyrics -> returns plain immediately, upgrades to synced in background.
+    const upgradeTrack = await insertTrack({ title: `Upgrade-${randomUUID().slice(0, 6)}` });
+    await db!.insert(trackLyrics).values({
+      trackId: upgradeTrack.id,
+      status: "plain",
+      syncedLyrics: null,
+      plainLyrics: "Lời cũ từ YTMusic",
+      source: "ytmusic",
+      offsetMs: 0,
+      nonMusicSegments: [],
+      fetchedAt: staleAt,
+    });
+    lyricsProvider.results.set(upgradeTrack.title, {
+      status: "synced",
+      syncedLyrics: "[00:02.00]Lời synced mới",
+      plainLyrics: "Lời synced mới",
+      source: "lrclib",
+    });
+
+    const firstRes = await agent.get(`/api/tracks/${upgradeTrack.id}/lyrics`);
+    expect(firstRes.status).toBe(200);
+    const firstLyrics = trackLyricsResponseSchema.parse(firstRes.body).lyrics;
+    expect(firstLyrics.status).toBe("plain");
+    expect(firstLyrics.source).toBe("ytmusic");
+    expect(firstLyrics.plainLyrics).toBe("Lời cũ từ YTMusic");
+
+    await vi.waitFor(
+      async () => {
+        const [row] = await db!
+          .select()
+          .from(trackLyrics)
+          .where(eq(trackLyrics.trackId, upgradeTrack.id));
+        expect(row?.status).toBe("synced");
+        expect(row?.source).toBe("lrclib");
+        expect(row?.syncedLyrics).toBe("[00:02.00]Lời synced mới");
+      },
+      { timeout: 10_000, interval: 150 }
+    );
+
+    // 2. Stale ytmusic plain lyrics when LRCLIB returns not_found -> preserves plain lyrics, bumps fetchedAt.
+    const keepTrack = await insertTrack({ title: `KeepPlain-${randomUUID().slice(0, 6)}` });
+    await db!.insert(trackLyrics).values({
+      trackId: keepTrack.id,
+      status: "plain",
+      syncedLyrics: null,
+      plainLyrics: "Giữ nguyên lời YTMusic",
+      source: "ytmusic",
+      offsetMs: 0,
+      nonMusicSegments: [],
+      fetchedAt: staleAt,
+    });
+    lyricsProvider.results.set(keepTrack.title, {
+      status: "not_found",
+      syncedLyrics: null,
+      plainLyrics: null,
+      source: "lrclib",
+    });
+
+    const keepRes = await agent.get(`/api/tracks/${keepTrack.id}/lyrics`);
+    expect(keepRes.status).toBe(200);
+    await vi.waitFor(
+      async () => {
+        const [row] = await db!
+          .select()
+          .from(trackLyrics)
+          .where(eq(trackLyrics.trackId, keepTrack.id));
+        expect(row?.fetchedAt.getTime()).toBeGreaterThan(staleAt.getTime());
+        expect(row?.status).toBe("plain");
+        expect(row?.source).toBe("ytmusic");
+        expect(row?.plainLyrics).toBe("Giữ nguyên lời YTMusic");
+      },
+      { timeout: 10_000, interval: 150 }
+    );
+
+    // 3. Stale manual plain lyrics -> SWR never runs.
+    const manualTrack = await insertTrack({ title: `Manual-${randomUUID().slice(0, 6)}` });
+    await db!.insert(trackLyrics).values({
+      trackId: manualTrack.id,
+      status: "plain",
+      syncedLyrics: null,
+      plainLyrics: "Người dùng tự chọn",
+      source: "manual",
+      offsetMs: 0,
+      nonMusicSegments: [],
+      fetchedAt: staleAt,
+    });
+    const callsBeforeManual = lyricsProvider.calls.length;
+    const manualRes = await agent.get(`/api/tracks/${manualTrack.id}/lyrics`);
+    expect(manualRes.status).toBe(200);
+    expect(manualRes.body.lyrics.source).toBe("manual");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(lyricsProvider.calls).toHaveLength(callsBeforeManual);
+  });
+});
+
+describe("CompositeLyricsProvider & isPlainLyricsStaleForUpgrade", () => {
+  it("prioritizes LRCLIB, falls back to YTMusic on miss or error, and rethrows when fallback is empty", async () => {
+    const primaryLookup = vi
+      .fn<LyricsProvider["lookup"]>()
+      .mockResolvedValueOnce({
+        status: "synced",
+        syncedLyrics: "[00:01.00]Synced",
+        plainLyrics: "Synced",
+        source: "lrclib",
+      })
+      .mockResolvedValueOnce({
+        status: "not_found",
+        syncedLyrics: null,
+        plainLyrics: null,
+        source: "lrclib",
+      })
+      .mockRejectedValueOnce(new LyricsProviderError("timeout", "LYRICS_TIMEOUT"))
+      .mockRejectedValueOnce(new LyricsProviderError("down", "LYRICS_UPSTREAM_ERROR"));
+
+    const fallback = vi
+      .fn()
+      .mockResolvedValueOnce("  Lời từ YouTube Music  ")
+      .mockResolvedValueOnce("Fallback khi LRCLIB lỗi")
+      .mockResolvedValueOnce(null);
+
+    const provider = new CompositeLyricsProvider({ lookup: primaryLookup }, fallback);
+
+    const synced = await provider.lookup({
+      title: "Song A",
+      artist: "Artist A",
+      durationSec: 200,
+      sourceId: "vid-1",
+    });
+    expect(synced.status).toBe("synced");
+    expect(synced.source).toBe("lrclib");
+    expect(fallback).not.toHaveBeenCalled();
+
+    const fromYtm = await provider.lookup({
+      title: "Song B",
+      artist: "Artist B",
+      durationSec: 200,
+      sourceId: "vid-2",
+    });
+    expect(fromYtm).toEqual({
+      status: "plain",
+      syncedLyrics: null,
+      plainLyrics: "Lời từ YouTube Music",
+      source: "ytmusic",
+    });
+
+    const recovered = await provider.lookup({
+      title: "Song C",
+      artist: "Artist C",
+      durationSec: 200,
+      sourceId: "vid-3",
+    });
+    expect(recovered.source).toBe("ytmusic");
+    expect(recovered.plainLyrics).toBe("Fallback khi LRCLIB lỗi");
+
+    await expect(
+      provider.lookup({
+        title: "Song D",
+        artist: "Artist D",
+        durationSec: 200,
+        sourceId: "vid-4",
+      })
+    ).rejects.toBeInstanceOf(LyricsProviderError);
+  });
+
+  it("identifies stale plain lyrics eligible for background upgrade", () => {
+    const now = Date.now();
+    const staleDate = new Date(now - LYRICS_PLAIN_REVALIDATE_TTL_MS - 1000);
+    const freshDate = new Date(now - 60_000);
+
+    expect(isPlainLyricsStaleForUpgrade({ status: "plain", source: "ytmusic", fetchedAt: staleDate }, now)).toBe(true);
+    expect(isPlainLyricsStaleForUpgrade({ status: "plain", source: "lrclib", fetchedAt: staleDate }, now)).toBe(true);
+    expect(isPlainLyricsStaleForUpgrade({ status: "plain", source: "manual", fetchedAt: staleDate }, now)).toBe(false);
+    expect(isPlainLyricsStaleForUpgrade({ status: "synced", source: "lrclib", fetchedAt: staleDate }, now)).toBe(false);
+    expect(isPlainLyricsStaleForUpgrade({ status: "plain", source: "ytmusic", fetchedAt: freshDate }, now)).toBe(false);
   });
 });

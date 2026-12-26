@@ -11,10 +11,13 @@ import {
   X,
 } from "lucide-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useDialogA11y, useIsDesktopViewport } from "../hooks/useDialogA11y";
 import { usePlayerDockTransition } from "../hooks/usePlayerDockTransition";
 import { isLocalTrack } from "../lib/localLibrary";
+import { measureLayoutBoxRelativeTo } from "../lib/mobilePlayerMorph";
+import { scaleRectAroundCenter, translateRect } from "../lib/playerDockAnimation";
 import { usePlayerStore } from "../store/playerStore";
 import { ArtworkHalo } from "./ArtworkHalo";
 import { LikeButton } from "./LikeButton";
@@ -25,8 +28,8 @@ import {
   RepeatCycleButton,
   ShuffleToggleButton,
 } from "./PlayerControlPrimitives";
+import { PlayerArtworkFlight } from "./PlayerArtworkFlight";
 import { PlayerMoreMenu } from "./PlayerMoreMenu";
-import { Portal } from "./Portal";
 import { QueueListContent } from "./QueueListContent";
 import { TrackArtwork } from "./TrackArtwork";
 import { VolumeSlider } from "./VolumeSlider";
@@ -43,7 +46,6 @@ export function NowPlayingOverlay() {
   const currentTime = usePlayerStore((state) => state.currentTime);
   const duration = usePlayerStore((state) => state.duration);
   const playbackError = usePlayerStore((state) => state.playbackError);
-  const playbackMode = usePlayerStore((state) => state.playbackMode);
   const queue = usePlayerStore((state) => state.queue);
   const isShuffled = usePlayerStore((state) => state.isShuffled);
   const repeatMode = usePlayerStore((state) => state.repeatMode);
@@ -62,12 +64,44 @@ export function NowPlayingOverlay() {
   const [activePanel, setActivePanel] = useState<OverlayPanel>("queue");
   const [renderedPanel, setRenderedPanel] = useState<"queue" | "lyrics">("queue");
   const [panelSwapCount, setPanelSwapCount] = useState(0);
-  const dialogPresence = usePlayerDockTransition(isNowPlayingOpen, "desktop");
   const panelPresence = useAnimatedPresence(activePanel !== "none", { durationMs: 220 });
   const isDesktopViewport = useIsDesktopViewport();
-
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const heroArtworkSlotRef = useRef<HTMLDivElement | null>(null);
+  const heroArtworkRef = useRef<HTMLDivElement | null>(null);
+
+  const dialogPresence = usePlayerDockTransition(isNowPlayingOpen, "desktop", {
+    getOpenArtworkRect: () => {
+      const dialog = dialogRef.current;
+      const slot = heroArtworkSlotRef.current;
+      if (!dialog || !slot) {
+        return null;
+      }
+      const box = measureLayoutBoxRelativeTo(slot, dialog);
+      if (!box) {
+        return null;
+      }
+      const shiftX =
+        activePanel !== "none"
+          ? -(Math.min(420, window.innerWidth * 0.38) + 32) / 2
+          : 0;
+      const shifted = translateRect(box, shiftX, 0);
+      return scaleRectAroundCenter(shifted, isPlaying ? 1 : 0.86);
+    },
+    getLiveArtworkRect: () => heroArtworkRef.current?.getBoundingClientRect() ?? null,
+    getArtworkRadius: () => 16,
+    getLiveShellRect: () => {
+      const dialog = dialogRef.current;
+      if (!dialog) {
+        return null;
+      }
+      return {
+        rect: dialog.getBoundingClientRect(),
+        borderRadius: 0,
+      };
+    },
+  });
 
   const currentIsLocal = isLocalTrack(currentTrack);
   const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
@@ -100,10 +134,6 @@ export function NowPlayingOverlay() {
     initialFocusRef: closeButtonRef,
   });
 
-  if (!dialogPresence.shouldRender) {
-    return null;
-  }
-
   const togglePanel = (panel: "queue" | "lyrics") => {
     if (panel === "lyrics" && currentIsLocal) {
       return;
@@ -121,8 +151,7 @@ export function NowPlayingOverlay() {
     setActivePanel(panel);
   };
 
-  return (
-    <Portal>
+  const dialogContent = dialogPresence.shouldRender ? (
       <div
         ref={dialogRef}
         role="dialog"
@@ -131,12 +160,16 @@ export function NowPlayingOverlay() {
         aria-label="Trình phát toàn màn hình"
         aria-hidden={!dialogPresence.isVisible || undefined}
         data-state={dialogPresence.isVisible ? "open" : "closed"}
-        className="np-immersive apple-transition-dock fixed inset-0 z-40 hidden flex-col overflow-hidden bg-[#141416] text-white min-[900px]:flex"
+        data-motion={dialogPresence.motionPhase}
+        data-shell-flight={dialogPresence.isShellFlightActive ? "true" : undefined}
+        className="np-immersive apple-transition-dock apple-glass fixed inset-0 z-40 hidden flex-col overflow-hidden text-white min-[900px]:flex"
         style={dialogPresence.dockStyle}
       >
-        <NowPlayingBackdrop track={currentTrack} active={dialogPresence.isSettled} />
+        <div className="apple-dock-backdrop pointer-events-none absolute inset-0 overflow-hidden">
+          <NowPlayingBackdrop track={currentTrack} active={dialogPresence.isSettled} />
+        </div>
 
-        <div className="relative z-10 flex h-full w-full flex-col">
+        <div className="apple-dock-content relative z-10 flex h-full w-full flex-col">
           {/* Top bar: ultra-minimal clear glass Close button */}
           <header className="flex shrink-0 items-center justify-between gap-4 px-6 pb-3 pt-5">
             <button
@@ -176,12 +209,21 @@ export function NowPlayingOverlay() {
               >
                 <div className="flex justify-center">
                   <div
+                    ref={heroArtworkSlotRef}
                     className={`relative aspect-square w-[min(380px,42dvh,100%)] rounded-2xl shadow-[0_24px_64px_rgba(0,0,0,0.56)] transition-transform duration-500 ease-[cubic-bezier(0.22,1.12,0.36,1)] motion-reduce:transition-none ${
                       isPlaying ? "scale-100" : "scale-[0.86]"
                     }`}
                   >
                     <ArtworkHalo track={currentTrack} active={dialogPresence.isSettled} />
-                    <div className="relative z-10 h-full w-full">
+                    <div
+                      ref={heroArtworkRef}
+                      data-shared-flying={dialogPresence.isArtworkFlying ? "true" : undefined}
+                      className="relative z-10 h-full w-full"
+                      style={{
+                        opacity: dialogPresence.isArtworkFlying ? 0 : 1,
+                        transition: dialogPresence.isArtworkFlying ? "none" : undefined,
+                      }}
+                    >
                       <TrackArtwork
                         track={currentTrack}
                         isPlaying={isPlaying}
@@ -203,7 +245,7 @@ export function NowPlayingOverlay() {
                     </h2>
                     <p className="mt-0.5 truncate text-[16px] text-white/65">
                       {currentTrack
-                        ? `${currentTrack.artist}${playbackMode === "youtube_iframe" ? " · Dự phòng YouTube" : ""}`
+                        ? currentTrack.artist
                         : "Chọn một bài hát từ thư viện để bắt đầu"}
                     </p>
                   </div>
@@ -444,6 +486,19 @@ export function NowPlayingOverlay() {
           </div>
         </div>
       </div>
-    </Portal>
+  ) : null;
+
+  return (
+    <>
+      {dialogContent && typeof document !== "undefined"
+        ? createPortal(dialogContent, document.body)
+        : null}
+      <PlayerArtworkFlight
+        flight={dialogPresence.artworkFlight}
+        track={currentTrack}
+        isPlaying={isPlaying}
+        onComplete={dialogPresence.handleArtworkFlightComplete}
+      />
+    </>
   );
 }

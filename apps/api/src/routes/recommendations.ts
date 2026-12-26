@@ -1,4 +1,8 @@
-import { relatedTracksResponseSchema } from "@musound/shared";
+import {
+  discoveryModeSchema,
+  homeFeedResponseSchema,
+  relatedTracksResponseSchema,
+} from "@musound/shared";
 import { inArray } from "drizzle-orm";
 import { Router } from "express";
 import { z } from "zod";
@@ -6,7 +10,12 @@ import { db } from "../db/index.js";
 import { type TrackRow, tracks } from "../db/schema.js";
 import { toPublicTrack } from "../lib/tracks.js";
 import { requireAuth } from "../middleware/auth.js";
+import {
+  DEFAULT_HOME_FEED_LIMIT,
+  getHomeRecommendationsFeed,
+} from "../services/homeFeed.js";
 import type { MusicProvider } from "../services/music.js";
+import { getUserPreferences } from "../services/preferences.js";
 import {
   DEFAULT_RECOMMENDATION_LIMIT,
   MAX_RECOMMENDATION_LIMIT,
@@ -35,17 +44,37 @@ function parseUuidList(raw: unknown): string[] {
   return ids;
 }
 
-function parseLimit(raw: unknown): number {
+function parseLimit(raw: unknown, fallback = DEFAULT_RECOMMENDATION_LIMIT): number {
   const first = Array.isArray(raw) ? raw[0] : raw;
   const num = Number(first);
   if (!Number.isFinite(num) || num <= 0) {
-    return DEFAULT_RECOMMENDATION_LIMIT;
+    return fallback;
   }
   return Math.min(MAX_RECOMMENDATION_LIMIT, Math.max(1, Math.floor(num)));
 }
 
 export function createRecommendationsRouter(musicProvider: MusicProvider): Router {
   const router = Router();
+
+  router.get("/home", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const userId = req.user!.id;
+    const limit = parseLimit(req.query.limit, DEFAULT_HOME_FEED_LIMIT);
+    const refresh = req.query.refresh === "1" || req.query.refresh === "true";
+
+    const feed = await getHomeRecommendationsFeed({
+      musicProvider,
+      userId,
+      limit,
+      refresh,
+    });
+
+    res.status(200).json(homeFeedResponseSchema.parse(feed));
+  });
 
   router.get("/", requireAuth, async (req, res) => {
     if (!db) {
@@ -80,22 +109,38 @@ export function createRecommendationsRouter(musicProvider: MusicProvider): Route
 
     const excludeIds = parseUuidList(req.query.exclude);
     const limit = parseLimit(req.query.limit);
+    const radio = req.query.radio === "1" || req.query.radio === "true";
+
+    const rawMode = typeof req.query.mode === "string" ? req.query.mode.trim() : "";
+    const parsedMode = rawMode ? discoveryModeSchema.safeParse(rawMode) : null;
+    const prefs = !parsedMode?.success || !radio ? await getUserPreferences(userId) : null;
+    const mode = parsedMode && parsedMode.success ? parsedMode.data : prefs!.discoveryMode;
 
     const result = await getRecommendations({
       database: db,
       musicProvider,
       userId,
-      seedTracks: orderedSeeds,
+      seedTracks: radio ? orderedSeeds.slice(0, 1) : orderedSeeds,
       excludeIds,
       limit,
+      mode,
+      radio,
+      ...(radio || !prefs
+        ? {}
+        : {
+            tasteArtists: prefs.tasteArtists,
+            exploreRegion: prefs.exploreRegion,
+          }),
     });
 
     res.status(200).json(
       relatedTracksResponseSchema.parse({
         seedTrackId: result.seedTrackId,
         source: result.source,
+        mode: result.mode,
         tracks: result.tracks.map(toPublicTrack),
         reasonSeedByTrackId: result.reasonSeedByTrackId,
+        reasonByTrackId: result.reasonByTrackId,
       })
     );
   });
