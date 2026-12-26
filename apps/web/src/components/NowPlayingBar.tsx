@@ -25,13 +25,11 @@ import {
 import { PlayingEqualizer } from "./PlayingEqualizer";
 import { TrackArtwork } from "./TrackArtwork";
 import { VolumeSlider } from "./VolumeSlider";
-import { WaveformScrubber } from "./WaveformScrubber";
+import { ConnectedWaveformScrubber } from "./WaveformScrubber";
 
 export function NowPlayingBar() {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
-  const currentTime = usePlayerStore((state) => state.currentTime);
-  const duration = usePlayerStore((state) => state.duration);
   const playbackError = usePlayerStore((state) => state.playbackError);
   const queue = usePlayerStore((state) => state.queue);
   const isShuffled = usePlayerStore((state) => state.isShuffled);
@@ -43,7 +41,6 @@ export function NowPlayingBar() {
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const prevTrack = usePlayerStore((state) => state.prevTrack);
   const nextTrack = usePlayerStore((state) => state.nextTrack);
-  const seekTo = usePlayerStore((state) => state.seekTo);
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const cycleRepeatMode = usePlayerStore((state) => state.cycleRepeatMode);
   const setVolume = usePlayerStore((state) => state.setVolume);
@@ -54,7 +51,6 @@ export function NowPlayingBar() {
   const toggleLyrics = useLyricsStore((state) => state.toggle);
   const setLyricsOpen = useLyricsStore((state) => state.setOpen);
 
-  const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const upcomingCount = Math.max(0, queue.length - 1);
   const currentIsLocal = isLocalTrack(currentTrack);
@@ -69,7 +65,7 @@ export function NowPlayingBar() {
       <section
         aria-label="Trình phát hiện tại"
         data-player-dock-target="desktop"
-        className="apple-glass relative overflow-hidden pointer-events-auto mx-auto max-w-5xl rounded-2xl px-4 py-3"
+        className="apple-glass-floating relative overflow-hidden pointer-events-auto mx-auto max-w-5xl rounded-2xl px-4 py-3"
       >
         <span className="sr-only" aria-live="polite" aria-atomic="true">
           {currentTrack
@@ -99,9 +95,10 @@ export function NowPlayingBar() {
                     src={resolvedArtworkUrl}
                     alt=""
                     aria-hidden="true"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={() => setFailedArtworkUrl(resolvedArtworkUrl)}
-                    className="h-full w-full scale-150 rounded-full object-cover blur-2xl saturate-[1.85] brightness-110 transform-gpu dark:mix-blend-screen"
+                    className="h-full w-full scale-150 rounded-full object-cover blur-xl saturate-[1.85] brightness-110 transform-gpu dark:mix-blend-screen"
                   />
                 </span>
               ) : currentTrack && ambientGlow ? (
@@ -136,7 +133,7 @@ export function NowPlayingBar() {
                   <TrackArtwork
                     track={currentTrack}
                     isPlaying={isPlaying}
-                    quality="high"
+                    quality="standard"
                     priority
                   />
                 </div>
@@ -220,12 +217,7 @@ export function NowPlayingBar() {
               />
             </div>
 
-            <WaveformScrubber
-              trackId={currentTrack?.id}
-              currentTime={currentTime}
-              duration={effectiveDuration}
-              onSeek={seekTo}
-              disabled={!currentTrack || effectiveDuration <= 0}
+            <ConnectedWaveformScrubber
               theme="adaptive"
               timeLayout="inline"
               size="compact"

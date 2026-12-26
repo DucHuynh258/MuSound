@@ -234,7 +234,6 @@
 .apple-play-btn {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  will-change: transform;
   box-shadow:
     0 8px 24px rgba(214, 26, 64, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.22);
@@ -265,7 +264,6 @@
 .apple-play-glyph {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
-  will-change: transform;
   transition:
     transform 240ms cubic-bezier(0.22, 1.08, 0.36, 1),
     background-color var(--duration-fast) var(--ease-apple),
@@ -730,7 +728,6 @@
     left 330ms var(--ease-dock-snappy) 0ms,
     right 330ms var(--ease-dock-snappy) 0ms,
     box-shadow var(--duration-fast) var(--ease-apple);
-  will-change: transform, left, right;
 }
 
 .apple-dock-mini[data-collapsed="true"] {
@@ -807,7 +804,6 @@
     height 330ms var(--ease-dock-snappy) 0ms,
     transform 200ms var(--ease-dock-pill),
     box-shadow var(--duration-fast) var(--ease-apple);
-  will-change: width, height, transform;
 }
 
 .apple-dock-tabs-shell[data-collapsed="true"] {
@@ -839,7 +835,6 @@
   transition:
     opacity 160ms ease-out 70ms,
     transform 280ms var(--ease-dock-snappy) 15ms;
-  will-change: transform, opacity;
 }
 
 .apple-dock-tabs-shell[data-collapsed="true"] .apple-dock-tabs-row {
@@ -869,7 +864,6 @@
   transition:
     opacity 75ms ease-out,
     transform 150ms ease-out;
-  will-change: transform, opacity;
 }
 
 .apple-dock-tabs-shell[data-collapsed="true"] .apple-dock-orb-icon {
@@ -897,7 +891,6 @@
     transform 260ms var(--ease-dock-pill),
     opacity 90ms ease-out,
     box-shadow 150ms ease-out;
-  will-change: transform, opacity;
 }
 
 .apple-dock-pill[data-hidden="true"] {
@@ -934,7 +927,6 @@
     transform 240ms var(--ease-dock-snappy),
     opacity 100ms ease-out 30ms,
     box-shadow 150ms ease-out;
-  will-change: width, height, transform, opacity;
 }
 
 .apple-dock-search-orb[data-collapsed="true"] {
@@ -1045,16 +1037,29 @@
 
 .np-liquid-orb-a {
   animation: np-liquid-orbit-a 18s ease-in-out infinite;
-  will-change: transform, opacity;
+  will-change: transform;
 }
 
 .np-liquid-orb-b {
   animation: np-liquid-orbit-b 22s ease-in-out infinite;
-  will-change: transform, opacity;
+  will-change: transform;
 }
 
 .np-liquid-orb-paused {
   animation-play-state: paused;
+  will-change: auto;
+}
+
+html[data-app-hidden="true"] .np-liquid-orb-a,
+html[data-app-hidden="true"] .np-liquid-orb-b {
+  animation-play-state: paused !important;
+  will-change: auto;
+}
+
+html[data-app-hidden="true"] .apple-eq-bar-playing,
+html[data-app-hidden="true"] .animate-spin,
+html[data-app-hidden="true"] .animate-pulse {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

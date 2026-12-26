@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { isAppCurrentlyVisible, useAppVisibility } from "../hooks/useAppVisibility";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import {
   type ArtworkHaloFrame,
@@ -17,6 +18,7 @@ interface ArtworkHaloProps {
 }
 
 const PAUSED_HALO_FRAME: ArtworkHaloFrame = computeArtworkHaloFrame(0, false);
+const REACTIVE_FRAME_INTERVAL_MS = 66;
 
 function applyHaloFrame(el: HTMLDivElement | null, frame: ArtworkHaloFrame): void {
   if (!el) {
@@ -44,6 +46,7 @@ function shouldDisableReactiveHalo(): boolean {
 export function ArtworkHalo({ track, active = true }: ArtworkHaloProps) {
   const ambientTint = useTrackAmbientTint(track, "glow");
   const isPlaying = usePlayerStore((state) => state.isPlaying);
+  const isAppVisible = useAppVisibility();
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   const haloRef = useRef<HTMLDivElement | null>(null);
@@ -93,7 +96,7 @@ export function ArtworkHalo({ track, active = true }: ArtworkHaloProps) {
   useEffect(() => {
     const el = haloRef.current;
     const smoother = smootherRef.current;
-    const effectivePlaying = active && isPlaying;
+    const effectivePlaying = active && isPlaying && isAppVisible;
 
     if (!active || shouldDisableReactiveHalo()) {
       energyRef.current = 0;
@@ -102,21 +105,33 @@ export function ArtworkHalo({ track, active = true }: ArtworkHaloProps) {
       return;
     }
 
+    if (!isAppVisible) {
+      return;
+    }
+
     let rafId = 0;
-    let lastTimestamp = 0;
+    let lastFrameTimestamp = 0;
     let disposed = false;
 
     const tick = (timestamp: number) => {
-      if (disposed || document.visibilityState === "hidden") {
+      if (disposed || !isAppCurrentlyVisible()) {
         rafId = 0;
         return;
       }
 
-      if (lastTimestamp === 0) {
-        lastTimestamp = timestamp;
+      if (
+        lastFrameTimestamp !== 0 &&
+        timestamp - lastFrameTimestamp < REACTIVE_FRAME_INTERVAL_MS
+      ) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
       }
-      const dtSec = Math.min(0.05, Math.max(0.001, (timestamp - lastTimestamp) / 1000));
-      lastTimestamp = timestamp;
+
+      const dtSec =
+        lastFrameTimestamp === 0
+          ? 0.016
+          : Math.min(0.1, Math.max(0.001, (timestamp - lastFrameTimestamp) / 1000));
+      lastFrameTimestamp = timestamp;
 
       const state = usePlayerStore.getState();
       const shouldPulse =
@@ -161,49 +176,30 @@ export function ArtworkHalo({ track, active = true }: ArtworkHaloProps) {
       }
     };
 
-    const startLoop = () => {
-      if (disposed || rafId !== 0 || document.visibilityState === "hidden") {
-        return;
-      }
-      lastTimestamp = 0;
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        if (rafId !== 0) {
-          window.cancelAnimationFrame(rafId);
-          rafId = 0;
-        }
-      } else if (effectivePlaying || energyRef.current > 0.002) {
-        startLoop();
-      }
-    };
-
     if (effectivePlaying || energyRef.current > 0.002) {
-      startLoop();
+      rafId = window.requestAnimationFrame(tick);
     } else {
       applyHaloFrame(el, PAUSED_HALO_FRAME);
     }
 
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
     return () => {
       disposed = true;
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [active, isPlaying, trackId, trackDurationSec]);
+  }, [active, isPlaying, isAppVisible, trackId, trackDurationSec]);
 
   const fallbackColor = ambientTint ?? "rgba(255, 255, 255, 0.2)";
+  const isActivelyPulsing = active && isPlaying && isAppVisible;
 
   return (
     <div
       ref={haloRef}
       aria-hidden="true"
-      className="np-halo-layer pointer-events-none absolute -inset-6 z-0 rounded-[2.5rem] transform-gpu will-change-[transform,opacity] min-[900px]:-inset-8"
+      className={`np-halo-layer pointer-events-none absolute -inset-6 z-0 rounded-[2.5rem] transform-gpu transition-[transform,opacity] duration-[120ms] ease-linear motion-reduce:transition-none min-[900px]:-inset-8 ${
+        isActivelyPulsing ? "will-change-[transform,opacity]" : ""
+      }`}
       style={{
         opacity: PAUSED_HALO_FRAME.opacity,
         transform: `scale(${PAUSED_HALO_FRAME.scale})`,
@@ -215,9 +211,10 @@ export function ArtworkHalo({ track, active = true }: ArtworkHaloProps) {
           src={resolvedArtworkUrl}
           alt=""
           aria-hidden="true"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setFailedSrc(resolvedArtworkUrl)}
-          className="h-full w-full rounded-[2.5rem] object-cover blur-3xl saturate-[1.9]"
+          className="h-full w-full rounded-[2.5rem] object-cover blur-2xl saturate-[1.9]"
         />
       ) : (
         <div
@@ -234,8 +231,9 @@ export function ArtworkHalo({ track, active = true }: ArtworkHaloProps) {
           src={exitingArtworkUrl}
           alt=""
           aria-hidden="true"
+          decoding="async"
           referrerPolicy="no-referrer"
-          className="pointer-events-none absolute inset-0 h-full w-full rounded-[2.5rem] object-cover blur-3xl saturate-[1.9] transition-opacity duration-[650ms] ease-[var(--ease-apple)]"
+          className="pointer-events-none absolute inset-0 h-full w-full rounded-[2.5rem] object-cover blur-2xl saturate-[1.9] transition-opacity duration-[650ms] ease-[var(--ease-apple)]"
           style={{ opacity: exitingVisible ? 1 : 0 }}
         />
       ) : null}

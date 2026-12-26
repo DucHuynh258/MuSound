@@ -21,6 +21,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
+import { useAppVisibility } from "../hooks/useAppVisibility";
+import { useIsDesktopViewport } from "../hooks/useDialogA11y";
 import { usePlayerShortcuts } from "../hooks/usePlayerShortcuts";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { desktopBridge } from "../lib/desktopBridge";
@@ -155,6 +157,8 @@ export function AppShell() {
   const [loggingOut, setLoggingOut] = useState(false);
   const offlineInitializedRef = useRef(false);
   const ambientTint = useTrackAmbientTint(currentTrack, "tint");
+  const isDesktopViewport = useIsDesktopViewport();
+  useAppVisibility();
 
   usePlayerShortcuts({
     onRequestSearchTab: () => {
@@ -369,8 +373,8 @@ export function AppShell() {
 
   return (
     <div className="flex min-h-dvh flex-col overflow-x-clip min-[900px]:flex-row">
-      {/* Sidebar Desktop (>= 900px) — Floating functional layer (Liquid Glass) */}
-      <aside className="apple-glass sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-[var(--separator)] p-4 min-[900px]:flex">
+      {/* Sidebar Desktop (>= 900px) — Opaque surface (never overlaps scrolling content) */}
+      <aside className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col border-r border-[var(--separator)] bg-[var(--bg-cell)] p-4 min-[900px]:flex">
         <div className="-mx-1 min-h-0 flex-1 space-y-6 overflow-y-auto px-1 pb-3">
           <div className="flex items-center gap-2.5 px-2 pt-1">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1080,11 +1084,15 @@ export function AppShell() {
       </main>
 
       <AudioController />
-      <NowPlayingBar />
-      <LyricsDrawer />
-      <QueueDrawer />
-      <MobilePlayerSheet />
-      <NowPlayingOverlay />
+      {isDesktopViewport === true ? (
+        <>
+          <NowPlayingBar />
+          <LyricsDrawer />
+          <QueueDrawer />
+          <NowPlayingOverlay />
+        </>
+      ) : null}
+      {isDesktopViewport === false ? <MobilePlayerSheet /> : null}
       <OnboardingWizard
         open={onboardingOpen}
         mode={onboardingMode}
@@ -1092,17 +1100,19 @@ export function AppShell() {
       />
       <ToastViewport />
 
-      <MobileBottomDock
-        activeTab={activeTab}
-        onSelectTab={(tab: MobileDockTab) => {
-          setSelectedCollection(null);
-          if (tab === "library") {
-            setSelectedPlaylistId(null);
-            setLibrarySection("all");
-          }
-          setActiveTab(tab);
-        }}
-      />
+      {isDesktopViewport === false ? (
+        <MobileBottomDock
+          activeTab={activeTab}
+          onSelectTab={(tab: MobileDockTab) => {
+            setSelectedCollection(null);
+            if (tab === "library") {
+              setSelectedPlaylistId(null);
+              setLibrarySection("all");
+            }
+            setActiveTab(tab);
+          }}
+        />
+      ) : null}
     </div>
   );
 }

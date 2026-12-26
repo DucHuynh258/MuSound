@@ -16,10 +16,13 @@ describe("desktopBridge", () => {
     const handler = vi.fn();
     const unlistenEvent = await bridge.listen("custom-event", handler);
     const unlistenTray = await bridge.onTrayAction(handler);
+    const unlistenVisibility = await bridge.onWindowVisibilityChange(handler);
     expect(typeof unlistenEvent).toBe("function");
     expect(typeof unlistenTray).toBe("function");
+    expect(typeof unlistenVisibility).toBe("function");
     unlistenEvent();
     unlistenTray();
+    unlistenVisibility();
 
     await expect(
       bridge.syncTrayState({ title: "Nàng Thơ", artist: "Hoàng Dũng", isPlaying: true })
@@ -69,6 +72,22 @@ describe("desktopBridge", () => {
 
     unlistenTray();
     expect(unlistenMock).toHaveBeenCalledTimes(1);
+
+    const visibilityUpdates: boolean[] = [];
+    const unlistenVisibility = await bridge.onWindowVisibilityChange((visible) =>
+      visibilityUpdates.push(visible)
+    );
+    const visibilityCb = registeredListeners.get("desktop-window-visibility");
+    expect(visibilityCb).toBeDefined();
+
+    visibilityCb!({ payload: false });
+    visibilityCb!({ payload: "invalid" });
+    visibilityCb!({ payload: 1 });
+    visibilityCb!({ payload: true });
+    expect(visibilityUpdates).toEqual([false, true]);
+
+    unlistenVisibility();
+    expect(unlistenMock).toHaveBeenCalledTimes(2);
 
     await bridge.syncTrayState({
       title: "Nơi Này Có Anh",

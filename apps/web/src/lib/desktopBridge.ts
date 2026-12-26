@@ -22,6 +22,7 @@ export interface DesktopBridge {
   convertFileSrc: (filePath: string, protocol?: string) => string;
   syncTrayState: (state: TrayStatePayload) => Promise<void>;
   onTrayAction: (handler: (action: TrayAction) => void) => Promise<() => void>;
+  onWindowVisibilityChange: (handler: (visible: boolean) => void) => Promise<() => void>;
 }
 
 const VALID_TRAY_ACTIONS = new Set<string>(["show", "toggle-play", "next", "prev", "quit"]);
@@ -125,6 +126,20 @@ export function createDesktopBridge(
       return runtime.listen<unknown>("tray-action", (event) => {
         if (typeof event.payload === "string" && VALID_TRAY_ACTIONS.has(event.payload)) {
           handler(event.payload as TrayAction);
+        }
+      });
+    },
+
+    onWindowVisibilityChange: async (
+      handler: (visible: boolean) => void
+    ): Promise<() => void> => {
+      const runtime = getRuntime();
+      if (!runtime) {
+        return noopUnlisten;
+      }
+      return runtime.listen<unknown>("desktop-window-visibility", (event) => {
+        if (typeof event.payload === "boolean") {
+          handler(event.payload);
         }
       });
     },

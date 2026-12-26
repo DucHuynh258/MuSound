@@ -48,7 +48,7 @@ import { PlayerMoreMenu } from "./PlayerMoreMenu";
 import { QueueListContent } from "./QueueListContent";
 import { TrackArtwork } from "./TrackArtwork";
 import { VolumeSlider } from "./VolumeSlider";
-import { WaveformScrubber } from "./WaveformScrubber";
+import { ConnectedWaveformScrubber } from "./WaveformScrubber";
 
 type SheetTab = "now-playing" | "lyrics" | "queue";
 
@@ -61,8 +61,6 @@ export function MobilePlayerSheet() {
 
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
-  const currentTime = usePlayerStore((state) => state.currentTime);
-  const duration = usePlayerStore((state) => state.duration);
   const playbackError = usePlayerStore((state) => state.playbackError);
   const queue = usePlayerStore((state) => state.queue);
   const isShuffled = usePlayerStore((state) => state.isShuffled);
@@ -74,7 +72,6 @@ export function MobilePlayerSheet() {
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const prevTrack = usePlayerStore((state) => state.prevTrack);
   const nextTrack = usePlayerStore((state) => state.nextTrack);
-  const seekTo = usePlayerStore((state) => state.seekTo);
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const cycleRepeatMode = usePlayerStore((state) => state.cycleRepeatMode);
   const toggleAutoplay = usePlayerStore((state) => state.toggleAutoplay);
@@ -216,7 +213,6 @@ export function MobilePlayerSheet() {
   }, [sheetPresence.shouldRender, measureMorph]);
 
   const currentIsLocal = isLocalTrack(currentTrack);
-  const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const isSubView = activeTab !== "now-playing";
 
@@ -576,12 +572,7 @@ export function MobilePlayerSheet() {
         {/* Persistent Apple Music bottom chrome (never remounts or shifts between tabs) */}
         <div className="relative z-20 shrink-0 space-y-4 px-6 pb-1 pt-2">
           {/* Scrubber */}
-          <WaveformScrubber
-            trackId={currentTrack?.id}
-            currentTime={currentTime}
-            duration={effectiveDuration}
-            onSeek={seekTo}
-            disabled={!currentTrack || effectiveDuration <= 0}
+          <ConnectedWaveformScrubber
             theme="immersive"
             timeDisplay="remaining"
             timeLayout="stacked"

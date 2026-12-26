@@ -8,22 +8,42 @@ interface MobileMiniPlayerProps {
   isCollapsed?: boolean;
 }
 
+function MobileMiniProgressBar() {
+  const currentTrack = usePlayerStore((state) => state.currentTrack);
+  const currentTime = usePlayerStore((state) => state.currentTime);
+  const duration = usePlayerStore((state) => state.duration);
+
+  const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
+  if (!currentTrack || effectiveDuration <= 0) {
+    return null;
+  }
+
+  const progressPercent = Math.min(
+    100,
+    Math.max(0, (currentTime / effectiveDuration) * 100)
+  );
+
+  return (
+    <div
+      aria-hidden="true"
+      className="pointer-events-none absolute inset-x-[26px] bottom-0 h-[2px] overflow-hidden rounded-full bg-[var(--fill-subtle)]"
+    >
+      <div
+        className="h-full bg-[var(--accent)] transition-[width] duration-200"
+        style={{ width: `${progressPercent}%` }}
+      />
+    </div>
+  );
+}
+
 export function MobileMiniPlayer({ isCollapsed = false }: MobileMiniPlayerProps) {
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
-  const currentTime = usePlayerStore((state) => state.currentTime);
-  const duration = usePlayerStore((state) => state.duration);
   const playbackError = usePlayerStore((state) => state.playbackError);
   const queue = usePlayerStore((state) => state.queue);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const nextTrack = usePlayerStore((state) => state.nextTrack);
   const openPlayerSheet = usePlayerStore((state) => state.openPlayerSheet);
-
-  const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
-  const progressPercent =
-    effectiveDuration > 0
-      ? Math.min(100, Math.max(0, (currentTime / effectiveDuration) * 100))
-      : 0;
 
   return (
     <>
@@ -65,7 +85,7 @@ export function MobileMiniPlayer({ isCollapsed = false }: MobileMiniPlayerProps)
                 sizeClass="h-9 w-9"
                 iconSizeClass="h-4 w-4"
                 roundedClass="rounded-lg"
-                quality="high"
+                quality="standard"
                 priority
               />
             </span>
@@ -119,17 +139,7 @@ export function MobileMiniPlayer({ isCollapsed = false }: MobileMiniPlayerProps)
           </div>
         </div>
 
-        {currentTrack && effectiveDuration > 0 ? (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-[26px] bottom-0 h-[2px] overflow-hidden rounded-full bg-[var(--fill-subtle)]"
-          >
-            <div
-              className="h-full bg-[var(--accent)] transition-[width] duration-200"
-              style={{ width: `${progressPercent}%` }}
-            />
-          </div>
-        ) : null}
+        <MobileMiniProgressBar />
       </section>
     </>
   );

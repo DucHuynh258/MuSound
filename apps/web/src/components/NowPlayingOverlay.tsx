@@ -33,7 +33,7 @@ import { PlayerMoreMenu } from "./PlayerMoreMenu";
 import { QueueListContent } from "./QueueListContent";
 import { TrackArtwork } from "./TrackArtwork";
 import { VolumeSlider } from "./VolumeSlider";
-import { WaveformScrubber } from "./WaveformScrubber";
+import { ConnectedWaveformScrubber } from "./WaveformScrubber";
 
 type OverlayPanel = "none" | "queue" | "lyrics";
 
@@ -43,8 +43,6 @@ export function NowPlayingOverlay() {
 
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
-  const currentTime = usePlayerStore((state) => state.currentTime);
-  const duration = usePlayerStore((state) => state.duration);
   const playbackError = usePlayerStore((state) => state.playbackError);
   const queue = usePlayerStore((state) => state.queue);
   const isShuffled = usePlayerStore((state) => state.isShuffled);
@@ -55,7 +53,6 @@ export function NowPlayingOverlay() {
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const prevTrack = usePlayerStore((state) => state.prevTrack);
   const nextTrack = usePlayerStore((state) => state.nextTrack);
-  const seekTo = usePlayerStore((state) => state.seekTo);
   const toggleShuffle = usePlayerStore((state) => state.toggleShuffle);
   const cycleRepeatMode = usePlayerStore((state) => state.cycleRepeatMode);
   const setVolume = usePlayerStore((state) => state.setVolume);
@@ -104,7 +101,6 @@ export function NowPlayingOverlay() {
   });
 
   const currentIsLocal = isLocalTrack(currentTrack);
-  const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const upcomingCount = Math.max(0, queue.length - 1);
 
@@ -284,12 +280,7 @@ export function NowPlayingOverlay() {
                 ) : null}
 
                 {/* Waveform Scrubber with elapsed + remaining time */}
-                <WaveformScrubber
-                  trackId={currentTrack?.id}
-                  currentTime={currentTime}
-                  duration={effectiveDuration}
-                  onSeek={seekTo}
-                  disabled={!currentTrack || effectiveDuration <= 0}
+                <ConnectedWaveformScrubber
                   theme="immersive"
                   timeDisplay="remaining"
                   timeLayout="stacked"

@@ -23,9 +23,39 @@ use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use tray::TrayState;
 
+pub const WINDOW_VISIBILITY_EVENT_NAME: &str = "desktop-window-visibility";
+
 #[derive(Default)]
 pub struct QuitState {
     pub quitting: AtomicBool,
+}
+
+pub struct WindowVisibilityState {
+    pub visible: AtomicBool,
+}
+
+impl Default for WindowVisibilityState {
+    fn default() -> Self {
+        Self {
+            visible: AtomicBool::new(true),
+        }
+    }
+}
+
+impl WindowVisibilityState {
+    pub fn update(&self, next: bool) -> bool {
+        self.visible.swap(next, Ordering::SeqCst) != next
+    }
+}
+
+pub fn emit_window_visibility(app: &AppHandle, visible: bool) {
+    let should_emit = app
+        .try_state::<WindowVisibilityState>()
+        .map(|state| state.update(visible))
+        .unwrap_or(false);
+    if should_emit {
+        let _ = app.emit(WINDOW_VISIBILITY_EVENT_NAME, visible);
+    }
 }
 
 #[derive(Default)]
@@ -265,6 +295,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(QuitState::default())
+        .manage(WindowVisibilityState::default())
         .manage(OfflineCacheState::default())
         .manage(TrayState::default())
         .manage(updater::PendingUpdateState::default())
@@ -295,8 +326,8 @@ pub fn run() {
             }
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 let is_quitting = window
                     .app_handle()
                     .try_state::<QuitState>()
@@ -305,9 +336,36 @@ pub fn run() {
                 if !is_quitting {
                     api.prevent_close();
                     let _ = window.hide();
+                    emit_window_visibility(window.app_handle(), false);
                 }
             }
+            WindowEvent::Resized(_) => {
+                let is_visible = window.is_visible().unwrap_or(true)
+                    && !window.is_minimized().unwrap_or(false);
+                emit_window_visibility(window.app_handle(), is_visible);
+            }
+            WindowEvent::Focused(true) => {
+                if window.is_visible().unwrap_or(true) && !window.is_minimized().unwrap_or(false) {
+                    emit_window_visibility(window.app_handle(), true);
+                }
+            }
+            _ => {}
         })
         .run(tauri::generate_context!())
         .expect("error while running MuSound desktop application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WindowVisibilityState;
+
+    #[test]
+    fn window_visibility_state_reports_only_real_transitions() {
+        let state = WindowVisibilityState::default();
+        assert!(!state.update(true));
+        assert!(state.update(false));
+        assert!(!state.update(false));
+        assert!(state.update(true));
+        assert!(!state.update(true));
+    }
 }

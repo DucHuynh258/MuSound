@@ -10,6 +10,7 @@ import {
 import { formatDuration } from "../lib/format";
 import { clamp01, getRatioFromClientX } from "../lib/slider";
 import { generateTrackWaveform } from "../lib/waveform";
+import { usePlayerStore } from "../store/playerStore";
 
 export interface WaveformScrubberProps {
   trackId?: string | null;
@@ -366,5 +367,30 @@ export function WaveformScrubber({
         {rightLabel}
       </span>
     </div>
+  );
+}
+
+export type ConnectedWaveformScrubberProps = Omit<
+  WaveformScrubberProps,
+  "trackId" | "currentTime" | "duration" | "onSeek" | "disabled"
+>;
+
+export function ConnectedWaveformScrubber(props: ConnectedWaveformScrubberProps) {
+  const currentTrack = usePlayerStore((state) => state.currentTrack);
+  const currentTime = usePlayerStore((state) => state.currentTime);
+  const duration = usePlayerStore((state) => state.duration);
+  const seekTo = usePlayerStore((state) => state.seekTo);
+
+  const effectiveDuration = duration > 0 ? duration : currentTrack?.durationSec ?? 0;
+
+  return (
+    <WaveformScrubber
+      {...props}
+      trackId={currentTrack?.id}
+      currentTime={currentTime}
+      duration={effectiveDuration}
+      onSeek={seekTo}
+      disabled={!currentTrack || effectiveDuration <= 0}
+    />
   );
 }

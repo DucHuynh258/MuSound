@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { isAppCurrentlyVisible, useAppVisibility } from "../hooks/useAppVisibility";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import {
   type BackdropLightFrame,
@@ -23,6 +24,8 @@ interface BackdropArtworkSceneProps {
   orbsPaused: boolean;
   onImageError?: (url: string) => void;
 }
+
+const REACTIVE_FRAME_INTERVAL_MS = 66;
 
 const ORB_FEATHER_MASK = {
   maskImage: "radial-gradient(circle at center, black 28%, transparent 72%)",
@@ -47,6 +50,7 @@ function BackdropArtworkScene({
             src={artworkUrl}
             alt=""
             aria-hidden="true"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
             className="h-full w-full scale-125 object-cover blur-2xl saturate-150 transform-gpu"
@@ -61,9 +65,9 @@ function BackdropArtworkScene({
         />
       ) : null}
 
-      {/* Liquid Flow Orbs (feathered radial mask avoids hard circle seams; scale-[1.7] crops out video letterbox bars) */}
+      {/* Liquid Flow Orbs (feathered radial mask avoids hard circle seams; scale-[1.35] crops out video letterbox bars) */}
       <div
-        className={`np-liquid-orb-a${pausedClass} np-backdrop-layer absolute -left-[16%] -top-[18%] h-[76vmax] w-[76vmax] transform-gpu`}
+        className={`np-liquid-orb-a${pausedClass} np-backdrop-layer absolute -left-[10%] -top-[12%] h-[52vmax] w-[52vmax] transform-gpu`}
         style={ORB_FEATHER_MASK}
       >
         {artworkUrl ? (
@@ -71,9 +75,10 @@ function BackdropArtworkScene({
             src={artworkUrl}
             alt=""
             aria-hidden="true"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
-            className="h-full w-full scale-[1.7] object-cover object-[30%_35%] blur-2xl saturate-[1.85] transform-gpu"
+            className="h-full w-full scale-[1.35] object-cover object-[30%_35%] blur-xl saturate-[1.85] transform-gpu"
           />
         ) : (
           <div
@@ -86,7 +91,7 @@ function BackdropArtworkScene({
       </div>
 
       <div
-        className={`np-liquid-orb-b${pausedClass} np-backdrop-layer absolute -bottom-[20%] -right-[16%] h-[78vmax] w-[78vmax] transform-gpu`}
+        className={`np-liquid-orb-b${pausedClass} np-backdrop-layer absolute -bottom-[14%] -right-[10%] h-[54vmax] w-[54vmax] transform-gpu`}
         style={ORB_FEATHER_MASK}
       >
         {artworkUrl ? (
@@ -94,9 +99,10 @@ function BackdropArtworkScene({
             src={artworkUrl}
             alt=""
             aria-hidden="true"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={onImageError ? () => onImageError(artworkUrl) : undefined}
-            className="h-full w-full scale-[1.7] object-cover object-[70%_65%] blur-2xl saturate-[1.85] transform-gpu"
+            className="h-full w-full scale-[1.35] object-cover object-[70%_65%] blur-xl saturate-[1.85] transform-gpu"
           />
         ) : (
           <div
@@ -147,6 +153,7 @@ export function NowPlayingBackdrop({
 }: NowPlayingBackdropProps) {
   const ambientTint = useTrackAmbientTint(track, "glow");
   const isPlaying = usePlayerStore((state) => state.isPlaying);
+  const isAppVisible = useAppVisibility();
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   const orbsContainerRef = useRef<HTMLDivElement | null>(null);
@@ -164,7 +171,7 @@ export function NowPlayingBackdrop({
 
   const trackId = track?.id ?? "idle";
   const trackDurationSec = track?.durationSec ?? 0;
-  const orbsPaused = !active || !isPlaying;
+  const orbsPaused = !active || !isPlaying || !isAppVisible;
 
   useEffect(() => {
     const previous = prevArtworkRef.current;
@@ -199,7 +206,7 @@ export function NowPlayingBackdrop({
     const orbsEl = orbsContainerRef.current;
     const veilEl = veilLayerRef.current;
     const smoother = smootherRef.current;
-    const effectivePlaying = active && isPlaying;
+    const effectivePlaying = active && isPlaying && isAppVisible;
     const pausedTarget = computeBackdropLightFrame(0, {
       isPlaying: false,
       subdued,
@@ -216,21 +223,33 @@ export function NowPlayingBackdrop({
       return;
     }
 
+    if (!isAppVisible) {
+      return;
+    }
+
     let rafId = 0;
-    let lastTimestamp = 0;
+    let lastFrameTimestamp = 0;
     let disposed = false;
 
     const tick = (timestamp: number) => {
-      if (disposed || document.visibilityState === "hidden") {
+      if (disposed || !isAppCurrentlyVisible()) {
         rafId = 0;
         return;
       }
 
-      if (lastTimestamp === 0) {
-        lastTimestamp = timestamp;
+      if (
+        lastFrameTimestamp !== 0 &&
+        timestamp - lastFrameTimestamp < REACTIVE_FRAME_INTERVAL_MS
+      ) {
+        rafId = window.requestAnimationFrame(tick);
+        return;
       }
-      const dtSec = Math.min(0.05, Math.max(0.001, (timestamp - lastTimestamp) / 1000));
-      lastTimestamp = timestamp;
+
+      const dtSec =
+        lastFrameTimestamp === 0
+          ? 0.016
+          : Math.min(0.1, Math.max(0.001, (timestamp - lastFrameTimestamp) / 1000));
+      lastFrameTimestamp = timestamp;
 
       const state = usePlayerStore.getState();
       const shouldPulse =
@@ -286,41 +305,19 @@ export function NowPlayingBackdrop({
       }
     };
 
-    const startLoop = () => {
-      if (disposed || rafId !== 0 || document.visibilityState === "hidden") {
-        return;
-      }
-      lastTimestamp = 0;
-      rafId = window.requestAnimationFrame(tick);
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        if (rafId !== 0) {
-          window.cancelAnimationFrame(rafId);
-          rafId = 0;
-        }
-      } else if (effectivePlaying || energyRef.current > 0.002) {
-        startLoop();
-      }
-    };
-
     if (effectivePlaying || energyRef.current > 0.002) {
-      startLoop();
+      rafId = window.requestAnimationFrame(tick);
     } else {
       applyLightFrame(orbsEl, veilEl, pausedTarget);
     }
 
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-
     return () => {
       disposed = true;
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
       }
     };
-  }, [active, isPlaying, subdued, trackId, trackDurationSec]);
+  }, [active, isPlaying, isAppVisible, subdued, trackId, trackDurationSec]);
 
   const initialFrame = computeBackdropLightFrame(isPlaying ? 0.35 : 0, {
     isPlaying,
@@ -332,10 +329,10 @@ export function NowPlayingBackdrop({
       aria-hidden="true"
       className="np-backdrop-reduced pointer-events-none absolute inset-0 overflow-hidden bg-[#141416] [contain:strict]"
     >
-      {/* Active Liquid Flow artwork scene (controlled via rAF opacity, never fighting CSS transitions) */}
+      {/* Active Liquid Flow artwork scene (15fps rAF opacity smoothed by compositor transition) */}
       <div
         ref={orbsContainerRef}
-        className="np-backdrop-layer absolute inset-0 overflow-hidden will-change-[opacity]"
+        className="np-backdrop-layer absolute inset-0 overflow-hidden transition-[opacity] duration-[120ms] ease-linear motion-reduce:transition-none"
         style={{ opacity: initialFrame.orbOpacity }}
       >
         <BackdropArtworkScene
@@ -370,10 +367,10 @@ export function NowPlayingBackdrop({
         }}
       />
 
-      {/* Dynamic ambient veil (controlled smoothly by rAF for playing/paused/subdued states) */}
+      {/* Dynamic ambient veil (15fps rAF smoothed by compositor transition for playing/paused/subdued states) */}
       <div
         ref={veilLayerRef}
-        className="np-backdrop-layer absolute inset-0 will-change-[opacity]"
+        className="np-backdrop-layer absolute inset-0 transition-[opacity] duration-[120ms] ease-linear motion-reduce:transition-none"
         style={{
           opacity: initialFrame.veilOpacity,
           backgroundImage:

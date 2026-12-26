@@ -30,12 +30,11 @@ export function AudioController() {
   const playbackControllerRef = useRef(createAudioPlaybackController());
   const recordedTrackIdRef = useRef<string | null>(null);
   const lastSeekSeqRef = useRef<number>(0);
+  const lastSyncedMediaTimeRef = useRef<number>(-Infinity);
 
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const playbackMode = usePlayerStore((state) => state.playbackMode);
-  const currentTime = usePlayerStore((state) => state.currentTime);
-  const duration = usePlayerStore((state) => state.duration);
   const seekRequest = usePlayerStore((state) => state.seekRequest);
   const volume = usePlayerStore((state) => state.volume);
   const isMuted = usePlayerStore((state) => state.isMuted);
@@ -145,13 +144,32 @@ export function AudioController() {
   }, [currentTrack]);
 
   useEffect(() => {
+    const state = usePlayerStore.getState();
+    lastSyncedMediaTimeRef.current = state.currentTime;
     syncMediaSessionPlayback({
       track: currentTrack,
       isPlaying,
-      currentTime,
-      duration,
+      currentTime: state.currentTime,
+      duration: state.duration,
     });
-  }, [currentTrack, isPlaying, currentTime, duration]);
+  }, [currentTrack, isPlaying, seekRequest]);
+
+  useEffect(() => {
+    return usePlayerStore.subscribe((state, prev) => {
+      const durationChanged = state.duration !== prev.duration;
+      const timeDrifted = Math.abs(state.currentTime - lastSyncedMediaTimeRef.current) >= 2;
+      if (!durationChanged && !timeDrifted) {
+        return;
+      }
+      lastSyncedMediaTimeRef.current = state.currentTime;
+      syncMediaSessionPlayback({
+        track: state.currentTrack,
+        isPlaying: state.isPlaying,
+        currentTime: state.currentTime,
+        duration: state.duration,
+      });
+    });
+  }, []);
 
   useEffect(() => {
     return bindMediaSessionHandlers({
