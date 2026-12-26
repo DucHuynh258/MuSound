@@ -426,7 +426,7 @@ export class YouTubeMusicProvider implements MusicProvider {
   }) {
     this.ytdlpPath = options?.ytdlpPath?.trim() || "yt-dlp";
     this.ffmpegPath = options?.ffmpegPath?.trim() || "ffmpeg";
-    this.timeoutMs = options?.timeoutMs ?? 25_000;
+    this.timeoutMs = options?.timeoutMs ?? 45_000;
     this.cookiesFile = options?.cookiesFile?.trim() || undefined;
     this.playerClients = options?.playerClients?.trim() || undefined;
     this.potProviderUrl = options?.potProviderUrl?.trim() || undefined;
@@ -508,9 +508,14 @@ export class YouTubeMusicProvider implements MusicProvider {
         .map((line) => line.trim())
         .filter(Boolean);
       const stderrErrorLine = stderrLines.find((line) => line.startsWith("ERROR:"));
+      const wasKilled =
+        typeof error === "object" &&
+        error !== null &&
+        (error as { killed?: unknown }).killed === true;
       const stderrDetail =
         stderrErrorLine ||
         (stderrLines.length > 0 ? stderrLines[stderrLines.length - 1] : undefined) ||
+        (wasKilled ? `yt-dlp timed out after ${this.timeoutMs}ms` : undefined) ||
         (error instanceof Error ? error.message.split("\n")[0] : "yt-dlp execution failed");
       if (process.env.NODE_ENV !== "test") {
         console.error(`[yt-dlp] failed: ${stderrDetail}`);
