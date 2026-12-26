@@ -276,7 +276,7 @@ export const useSearchStore = create<SearchState>((set, get) => ({
     }
   },
 
-  resolveCandidate: (candidate, resolver = resolveYouTubeUrl) => {
+  resolveCandidate: (candidate, resolver) => {
     const sourceId = candidate.sourceId;
     const existing = findExistingCandidateTrack(sourceId, get().resolvedTracksBySourceId);
     if (existing) {
@@ -303,7 +303,14 @@ export const useSearchStore = create<SearchState>((set, get) => ({
     let promise: Promise<Track> | null = null;
     promise = (async () => {
       try {
-        const track = await resolver(candidate.webpageUrl.trim());
+        const track = resolver
+          ? await resolver(candidate.webpageUrl.trim())
+          : await resolveYouTubeUrl(candidate.webpageUrl.trim(), {
+              title: candidate.title,
+              artist: candidate.artist,
+              durationSec: candidate.durationSec,
+              thumbnailUrl: candidate.thumbnailUrl,
+            });
         if (gen === resolutionGeneration) {
           set((state) => ({
             ...buildSettledQueueState(state, sourceId),

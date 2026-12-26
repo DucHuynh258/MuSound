@@ -502,4 +502,29 @@ describe("YouTube Search, Resolve & StreamProxy HTTP seam", () => {
     expect(chromeRes.status).toBe(200);
     expect(fakeMusic.streamOptions[1]).toBeUndefined();
   });
+
+  it("POST /api/tracks/resolve-youtube uses provided candidate metadata without calling musicProvider.resolveUrl", async () => {
+    const fakeStorage = new InMemoryStorageProvider();
+    const fakeMusic = new FakeMusicProvider();
+    const app = createApp({ storageProvider: fakeStorage, musicProvider: fakeMusic });
+    const { agent } = await registerAuthenticatedAgent(app, "fast-resolve");
+
+    const videoId = `meta${randomUUID().replace(/-/g, "").slice(0, 7)}`;
+    const res = await agent.post("/api/tracks/resolve-youtube").send({
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      title: "Bài Hát Có Sẵn",
+      artist: "Nghệ Sĩ Test",
+      durationSec: 215,
+      thumbnailUrl: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    });
+
+    expect(res.status).toBe(201);
+    const parsed = trackResponseSchema.parse(res.body);
+    createdTrackIds.push(parsed.track.id);
+    expect(parsed.track.sourceId).toBe(videoId);
+    expect(parsed.track.title).toBe("Bài Hát Có Sẵn");
+    expect(parsed.track.artist).toBe("Nghệ Sĩ Test");
+    expect(parsed.track.durationSec).toBe(215);
+    expect(fakeMusic.resolveCalls).toHaveLength(0);
+  });
 });

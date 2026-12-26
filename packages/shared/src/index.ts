@@ -533,6 +533,10 @@ export const resolveYouTubeInputSchema = z.object({
     .refine((val) => extractYouTubeVideoId(val) !== null, {
       message: "Đường dẫn YouTube không hợp lệ. Hãy dán link bài hát từ YouTube hoặc YouTube Music.",
     }),
+  title: z.string().trim().min(1).max(300).optional(),
+  artist: z.string().trim().min(1).max(200).optional(),
+  durationSec: z.coerce.number().int().nonnegative().max(86400).optional(),
+  thumbnailUrl: z.string().trim().max(1000).nullable().optional(),
 });
 export type ResolveYouTubeInput = z.infer<typeof resolveYouTubeInputSchema>;
 

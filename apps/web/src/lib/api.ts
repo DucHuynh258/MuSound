@@ -646,10 +646,33 @@ export async function importExternalCollection(
   });
 }
 
-export async function resolveYouTubeUrl(url: string): Promise<Track> {
+export interface ResolveYouTubeMetadata {
+  title?: string;
+  artist?: string;
+  durationSec?: number;
+  thumbnailUrl?: string | null;
+}
+
+export async function resolveYouTubeUrl(
+  url: string,
+  metadata?: ResolveYouTubeMetadata
+): Promise<Track> {
+  const payload: Record<string, unknown> = { url: url.trim() };
+  if (metadata?.title?.trim()) {
+    payload.title = metadata.title.trim();
+  }
+  if (metadata?.artist?.trim()) {
+    payload.artist = metadata.artist.trim();
+  }
+  if (typeof metadata?.durationSec === "number" && Number.isFinite(metadata.durationSec)) {
+    payload.durationSec = Math.max(0, Math.round(metadata.durationSec));
+  }
+  if (metadata?.thumbnailUrl !== undefined) {
+    payload.thumbnailUrl = metadata.thumbnailUrl;
+  }
   const res = await apiFetch<TrackResponse>("/api/tracks/resolve-youtube", {
     method: "POST",
-    body: JSON.stringify({ url: url.trim() }),
+    body: JSON.stringify(payload),
   });
   return res.track;
 }
