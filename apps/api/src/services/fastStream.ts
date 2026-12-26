@@ -5,6 +5,12 @@ import type { DirectStreamInfo } from "./music.js";
 export const MIN_FAST_STREAM_ABR_KBPS = 96;
 const DEFAULT_FAST_STREAM_TIMEOUT_MS = 6_000;
 
+export const FAST_STREAM_USER_AGENTS: Record<"ANDROID_VR" | "IOS", string> = {
+  ANDROID_VR:
+    "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+  IOS: "com.google.ios.youtube/20.11.6 (iPhone10,4; U; CPU iOS 16_7_7 like Mac OS X)",
+};
+
 export interface InnerTubeAudioFormatLike {
   itag?: number;
   url?: string;
@@ -144,7 +150,8 @@ function pickHighestBitrate(
 }
 
 export function selectBestInnerTubeAudioFormat(
-  formats: readonly InnerTubeAudioFormatLike[]
+  formats: readonly InnerTubeAudioFormatLike[],
+  options?: { userAgent?: string }
 ): DirectStreamInfo | null {
   type NormalizedCandidate = {
     format: InnerTubeAudioFormatLike;
@@ -209,7 +216,7 @@ export function selectBestInnerTubeAudioFormat(
     url: chosen.format.url.trim(),
     contentType: chosen.baseMime,
     contentLength,
-    httpHeaders: {},
+    httpHeaders: options?.userAgent ? { "User-Agent": options.userAgent } : {},
     formatId:
       typeof chosen.format.itag === "number" && Number.isFinite(chosen.format.itag)
         ? String(chosen.format.itag)
@@ -283,20 +290,33 @@ export function createFastInnerTubeStreamResolver(
   async function attemptResolve(
     clientPromise: Promise<FastInnertubeLike>,
     sourceId: string,
-    clientType: "ANDROID_VR" | "IOS"
+    clientType: "ANDROID_VR" | "IOS",
+    label: "anon" | "auth",
+    reasons: string[]
   ): Promise<DirectStreamInfo | null> {
     try {
       const yt = await clientPromise;
       const info = await yt.getBasicInfo(sourceId, { client: clientType });
-      if (info?.playability_status?.status !== "OK") {
+      const status = info?.playability_status?.status;
+      if (status !== "OK") {
+        reasons.push(`${label}:${clientType}=${status ?? "UNKNOWN"}`);
         return null;
       }
       const adaptiveFormats = info.streaming_data?.adaptive_formats;
       if (!Array.isArray(adaptiveFormats) || adaptiveFormats.length === 0) {
+        reasons.push(`${label}:${clientType}=no-adaptive-formats`);
         return null;
       }
-      return selectBestInnerTubeAudioFormat(adaptiveFormats);
-    } catch {
+      const selected = selectBestInnerTubeAudioFormat(adaptiveFormats, {
+        userAgent: FAST_STREAM_USER_AGENTS[clientType],
+      });
+      if (!selected) {
+        reasons.push(`${label}:${clientType}=no-qualifying-format`);
+      }
+      return selected;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message.split("\n")[0] : "error";
+      reasons.push(`${label}:${clientType}=err(${msg})`);
       return null;
     }
   }
@@ -307,9 +327,16 @@ export function createFastInnerTubeStreamResolver(
       return null;
     }
 
+    const startedAt = Date.now();
+    const reasons: string[] = [];
+    const shouldLog = process.env.NODE_ENV !== "test";
+
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeoutPromise = new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), timeoutMs);
+      timer = setTimeout(() => {
+        reasons.push(`timeout(${timeoutMs}ms)`);
+        resolve(null);
+      }, timeoutMs);
       if (typeof timer.unref === "function") {
         timer.unref();
       }
@@ -319,18 +346,30 @@ export function createFastInnerTubeStreamResolver(
       let anonClient: FastInnertubeLike | null = null;
       try {
         anonClient = await getAnonClient();
-      } catch {
+      } catch (error) {
+        const msg = error instanceof Error ? error.message.split("\n")[0] : "init-error";
+        reasons.push(`anon=err(${msg})`);
         anonClient = null;
       }
 
       if (anonClient) {
         const resolvedAnon = Promise.resolve(anonClient);
-        const anonVr = await attemptResolve(resolvedAnon, trimmedId, "ANDROID_VR");
+        const anonVr = await attemptResolve(resolvedAnon, trimmedId, "ANDROID_VR", "anon", reasons);
         if (anonVr) {
+          if (shouldLog) {
+            console.log(
+              `[fastStream] ${trimmedId} hit via anon:ANDROID_VR (${anonVr.formatId ?? "?"} ${anonVr.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
+            );
+          }
           return anonVr;
         }
-        const anonIos = await attemptResolve(resolvedAnon, trimmedId, "IOS");
+        const anonIos = await attemptResolve(resolvedAnon, trimmedId, "IOS", "anon", reasons);
         if (anonIos) {
+          if (shouldLog) {
+            console.log(
+              `[fastStream] ${trimmedId} hit via anon:IOS (${anonIos.formatId ?? "?"} ${anonIos.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
+            );
+          }
           return anonIos;
         }
       }
@@ -340,18 +379,30 @@ export function createFastInnerTubeStreamResolver(
         let authClient: FastInnertubeLike | null = null;
         try {
           authClient = await authClientPromise;
-        } catch {
+        } catch (error) {
+          const msg = error instanceof Error ? error.message.split("\n")[0] : "init-error";
+          reasons.push(`auth=err(${msg})`);
           authClient = null;
         }
 
         if (authClient) {
           const resolvedAuth = Promise.resolve(authClient);
-          const authIos = await attemptResolve(resolvedAuth, trimmedId, "IOS");
+          const authIos = await attemptResolve(resolvedAuth, trimmedId, "IOS", "auth", reasons);
           if (authIos) {
+            if (shouldLog) {
+              console.log(
+                `[fastStream] ${trimmedId} hit via auth:IOS (${authIos.formatId ?? "?"} ${authIos.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
+              );
+            }
             return authIos;
           }
-          const authVr = await attemptResolve(resolvedAuth, trimmedId, "ANDROID_VR");
+          const authVr = await attemptResolve(resolvedAuth, trimmedId, "ANDROID_VR", "auth", reasons);
           if (authVr) {
+            if (shouldLog) {
+              console.log(
+                `[fastStream] ${trimmedId} hit via auth:ANDROID_VR (${authVr.formatId ?? "?"} ${authVr.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
+              );
+            }
             return authVr;
           }
         }
@@ -361,7 +412,13 @@ export function createFastInnerTubeStreamResolver(
     })();
 
     try {
-      return await Promise.race([work, timeoutPromise]);
+      const result = await Promise.race([work, timeoutPromise]);
+      if (!result && shouldLog) {
+        console.log(
+          `[fastStream] ${trimmedId} miss in ${Date.now() - startedAt}ms (${reasons.join(", ") || "no-match"})`
+        );
+      }
+      return result;
     } catch {
       return null;
     } finally {

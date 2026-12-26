@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  FAST_STREAM_USER_AGENTS,
   createFastInnerTubeStreamResolver,
   parseNetscapeCookiesToHeader,
   selectBestInnerTubeAudioFormat,
@@ -222,16 +223,19 @@ describe("fastStream helpers", () => {
 
     const r1 = await resolver("vr-ok");
     expect(r1?.url).toBe("https://rr1.googlevideo.com/vr-ok");
+    expect(r1?.httpHeaders).toEqual({ "User-Agent": FAST_STREAM_USER_AGENTS.ANDROID_VR });
     expect(calls).toEqual(["anon:ANDROID_VR:vr-ok"]);
 
     calls.length = 0;
     const r2 = await resolver("ios-ok");
     expect(r2?.url).toBe("https://rr1.googlevideo.com/ios-ok");
+    expect(r2?.httpHeaders).toEqual({ "User-Agent": FAST_STREAM_USER_AGENTS.IOS });
     expect(calls).toEqual(["anon:ANDROID_VR:ios-ok", "anon:IOS:ios-ok"]);
 
     calls.length = 0;
     const r3 = await resolver("cookie-ok");
     expect(r3?.url).toBe("https://rr1.googlevideo.com/cookie-ok");
+    expect(r3?.httpHeaders).toEqual({ "User-Agent": FAST_STREAM_USER_AGENTS.IOS });
     expect(calls).toEqual([
       "anon:ANDROID_VR:cookie-ok",
       "anon:IOS:cookie-ok",

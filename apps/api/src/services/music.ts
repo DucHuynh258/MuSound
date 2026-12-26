@@ -497,9 +497,26 @@ export class YouTubeMusicProvider implements MusicProvider {
       if (error instanceof StreamUnavailableError) {
         throw error;
       }
-      const detail = error instanceof Error ? error.message : "yt-dlp execution failed";
+      const rawStderr =
+        typeof error === "object" &&
+        error !== null &&
+        typeof (error as { stderr?: unknown }).stderr === "string"
+          ? (error as { stderr: string }).stderr
+          : "";
+      const stderrLines = rawStderr
+        .split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const stderrErrorLine = stderrLines.find((line) => line.startsWith("ERROR:"));
+      const stderrDetail =
+        stderrErrorLine ||
+        (stderrLines.length > 0 ? stderrLines[stderrLines.length - 1] : undefined) ||
+        (error instanceof Error ? error.message.split("\n")[0] : "yt-dlp execution failed");
+      if (process.env.NODE_ENV !== "test") {
+        console.error(`[yt-dlp] failed: ${stderrDetail}`);
+      }
       throw new StreamUnavailableError(
-        `Không thể kết nối nguồn phát YouTube (${detail.split("\n")[0]})`
+        `Không thể kết nối nguồn phát YouTube (${stderrDetail})`
       );
     }
   }
@@ -750,6 +767,7 @@ export class YouTubeMusicProvider implements MusicProvider {
   }
 
   private async extractDirectStreamUrlViaYtDlp(sourceId: string): Promise<DirectStreamInfo> {
+    const startedAt = Date.now();
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
     const stdout = await this.runYtDlp([
       "-f",
@@ -793,6 +811,11 @@ export class YouTubeMusicProvider implements MusicProvider {
     };
     this.fastResolvedSourceIds.delete(sourceId);
     this.directStreamCache.set(sourceId, info);
+    if (process.env.NODE_ENV !== "test") {
+      console.log(
+        `[stream] ${sourceId} resolved via yt-dlp (${info.formatId ?? "?"} ${info.abr ?? "?"}kbps) in ${Date.now() - startedAt}ms`
+      );
+    }
     return info;
   }
 
@@ -1077,6 +1100,11 @@ export class YouTubeMusicProvider implements MusicProvider {
         break;
       }
 
+      if (process.env.NODE_ENV !== "test") {
+        console.warn(
+          `[stream] ${sourceId} upstream ${upstream?.status ?? "ERR"} (fast=${currentIsFastResolved}, attempt=${attempt + 1})`
+        );
+      }
       this.directStreamCache.delete(sourceId);
       if (currentIsFastResolved) {
         this.fastResolvedSourceIds.delete(sourceId);

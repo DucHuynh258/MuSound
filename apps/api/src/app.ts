@@ -2,7 +2,7 @@ import { healthResponseSchema } from "@musound/shared";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
-import rateLimit from "express-rate-limit";
+import { rateLimit } from "express-rate-limit";
 import helmet from "helmet";
 import { checkDatabaseConnection } from "./db/index.js";
 import { env, resolveAllowedOrigins } from "./lib/env.js";

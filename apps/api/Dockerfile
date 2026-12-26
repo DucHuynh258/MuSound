@@ -37,6 +37,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && pip3 install --no-cache-dir --break-system-packages bgutil-ytdlp-pot-provider \
   && curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
   && chmod a+rx /usr/local/bin/yt-dlp \
+  && printf '%s\n' '--js-runtimes node' '--remote-components ejs:github' > /etc/yt-dlp.conf \
+  && chmod 644 /etc/yt-dlp.conf \
   && rm -rf /var/lib/apt/lists/*
 
 COPY --from=pot-builder /src/bgutil/server/build /opt/bgutil-pot-provider/build
