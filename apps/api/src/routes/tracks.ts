@@ -225,15 +225,22 @@ export function createTracksRouter(
         ? Math.min(MAX_TRACKS_LIST_LIMIT, Math.max(1, Math.floor(parsedLimit)))
         : DEFAULT_TRACKS_LIST_LIMIT;
 
+    const rawSourceType = Array.isArray(req.query.sourceType)
+      ? req.query.sourceType[0]
+      : req.query.sourceType;
+    const filterUploadsOnly = rawSourceType === "upload";
+
     const userId = req.user!.id;
     const rows = await db
       .select()
       .from(tracks)
       .where(
-        or(
-          eq(tracks.uploadedBy, userId),
-          and(eq(tracks.sourceType, "youtube"), eq(tracks.cacheStatus, "cached"))
-        )
+        filterUploadsOnly
+          ? and(eq(tracks.sourceType, "upload"), eq(tracks.uploadedBy, userId))
+          : or(
+              eq(tracks.uploadedBy, userId),
+              and(eq(tracks.sourceType, "youtube"), eq(tracks.cacheStatus, "cached"))
+            )
       )
       .orderBy(desc(tracks.createdAt))
       .limit(limit);

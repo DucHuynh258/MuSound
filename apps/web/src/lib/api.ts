@@ -308,8 +308,11 @@ export async function logoutUser(): Promise<LogoutResponse> {
   }
 }
 
-export async function fetchTracks(): Promise<Track[]> {
-  const res = await apiFetch<TrackListResponse>("/api/tracks", {
+export async function fetchTracks(options?: { sourceType?: "upload" }): Promise<Track[]> {
+  const query = options?.sourceType
+    ? `?sourceType=${encodeURIComponent(options.sourceType)}`
+    : "";
+  const res = await apiFetch<TrackListResponse>(`/api/tracks${query}`, {
     method: "GET",
   });
   return res.tracks;

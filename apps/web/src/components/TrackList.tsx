@@ -37,10 +37,14 @@ export function TrackList() {
   const playNext = usePlayerStore((state) => state.playNext);
   const enqueue = usePlayerStore((state) => state.enqueue);
   const startRadio = usePlayerStore((state) => state.startRadio);
-  const paging = usePagination(tracks.length, TRACKS_PAGE_SIZE);
+  const uploadedTracks = useMemo(
+    () => tracks.filter((track) => track.sourceType === "upload"),
+    [tracks]
+  );
+  const paging = usePagination(uploadedTracks.length, TRACKS_PAGE_SIZE);
   const paged = useMemo(
-    () => paginate(tracks, paging.page, TRACKS_PAGE_SIZE),
-    [tracks, paging.page]
+    () => paginate(uploadedTracks, paging.page, TRACKS_PAGE_SIZE),
+    [uploadedTracks, paging.page]
   );
 
   const [queuedFeedback, setQueuedFeedback] = useState<{
@@ -71,14 +75,14 @@ export function TrackList() {
     if (currentTrack?.id === track.id) {
       togglePlayPause();
     } else {
-      playNow(track, tracks);
+      playNow(track, uploadedTracks);
     }
   }
 
   return (
     <section
       ref={paging.containerRef}
-      aria-label="Kho nhạc đã tải lên và đã lưu"
+      aria-label="Kho nhạc cá nhân đã tải lên"
       className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
     >
       <div className="flex items-center justify-between border-b border-[var(--separator)] px-5 py-4">
@@ -87,9 +91,9 @@ export function TrackList() {
             Kho nhạc cá nhân
           </h2>
           <p className="mt-0.5 text-[13px] text-[var(--label-2)]">
-            {tracks.length > 0
-              ? `${tracks.length} bài hát sẵn sàng phát`
-              : "Nhạc bạn đã tải lên và các bài hát đã lưu sẽ hiển thị tại đây"}
+            {uploadedTracks.length > 0
+              ? `${uploadedTracks.length} bài hát đã tải lên`
+              : "Các tệp âm thanh bạn đã tải lên sẽ hiển thị tại đây"}
           </p>
         </div>
 
@@ -128,17 +132,16 @@ export function TrackList() {
             </button>
           </div>
         </div>
-      ) : loading && tracks.length === 0 ? (
+      ) : loading && uploadedTracks.length === 0 ? (
         <div className="flex items-center gap-3 px-5 py-8 text-[14px] text-[var(--label-2)]">
           <Disc3 className="h-4 w-4 animate-spin" aria-hidden="true" />
           <span>Đang tải danh sách bài hát...</span>
         </div>
-      ) : tracks.length === 0 ? (
+      ) : uploadedTracks.length === 0 ? (
         <div className="px-5 py-8 text-center">
-          <p className="text-[15px] font-medium text-[var(--label)]">Chưa có bài hát nào trong kho lưu trữ</p>
+          <p className="text-[15px] font-medium text-[var(--label)]">Chưa có bài hát nào được tải lên</p>
           <p className="mt-1 text-[14px] text-[var(--label-2)]">
-            Tải lên tệp .mp3, .m4a, .flac hoặc .wav ở phía trên, hoặc phát bài hát trên YouTube để
-            lưu vào kho của bạn.
+            Tải lên tệp .mp3, .m4a, .flac hoặc .wav ở phía trên để lưu vào kho nhạc cá nhân của bạn.
           </p>
         </div>
       ) : (

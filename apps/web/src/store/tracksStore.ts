@@ -43,7 +43,8 @@ export const useTracksStore = create<TracksState>((set) => ({
   loadTracks: async () => {
     set({ loading: true, error: null });
     try {
-      const tracks = await fetchTracks();
+      const rawTracks = await fetchTracks({ sourceType: "upload" });
+      const tracks = rawTracks.filter((item) => item.sourceType === "upload");
       set({ tracks, loading: false, loaded: true, error: null });
     } catch (error) {
       set({
@@ -74,18 +75,18 @@ export const useTracksStore = create<TracksState>((set) => ({
 
   upsertTrack: (track) => {
     set((state) => {
+      if (track.sourceType !== "upload") {
+        return state;
+      }
       const exists = state.tracks.some((item) => item.id === track.id);
       if (exists) {
         return {
           tracks: state.tracks.map((item) => (item.id === track.id ? track : item)),
         };
       }
-      if (track.isCached || track.sourceType === "upload") {
-        return {
-          tracks: [track, ...state.tracks],
-        };
-      }
-      return state;
+      return {
+        tracks: [track, ...state.tracks],
+      };
     });
   },
 

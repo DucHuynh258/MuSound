@@ -138,7 +138,7 @@ export function AudioController() {
   useEffect(() => {
     if (currentTrack && !isLocalTrack(currentTrack) && !useAuthStore.getState().isOfflineMode) {
       useLibraryStore.getState().syncTrack(currentTrack);
-      if (currentTrack.isCached || currentTrack.cacheStatus === "cached") {
+      if (currentTrack.sourceType === "upload") {
         useTracksStore.getState().upsertTrack(currentTrack);
       }
     }

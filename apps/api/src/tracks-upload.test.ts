@@ -263,6 +263,15 @@ describe("Tracks Upload & Stream HTTP seam (/api/tracks/*)", () => {
     expect(aliceIds).toContain(aliceTrackId);
     expect(aliceIds).toContain(sharedYt!.id);
     expect(aliceIds).not.toContain(bobTrackId);
+
+    const aliceUploadsOnlyRes = await alice.get("/api/tracks?sourceType=upload");
+    expect(aliceUploadsOnlyRes.status).toBe(200);
+    const aliceUploadsOnly = trackListResponseSchema.parse(aliceUploadsOnlyRes.body);
+    const aliceUploadIds = aliceUploadsOnly.tracks.map((t) => t.id);
+
+    expect(aliceUploadIds).toContain(aliceTrackId);
+    expect(aliceUploadIds).not.toContain(sharedYt!.id);
+    expect(aliceUploadIds).not.toContain(bobTrackId);
   });
 
   it("GET /api/tracks/:id/stream enforces ownership, serves full & HTTP Range bytes in local mode", async () => {
