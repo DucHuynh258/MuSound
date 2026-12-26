@@ -228,20 +228,25 @@ export function NowPlayingBackdrop({
     }
 
     let rafId = 0;
+    let timerId = 0;
     let lastFrameTimestamp = 0;
     let disposed = false;
 
-    const tick = (timestamp: number) => {
+    const scheduleNext = () => {
       if (disposed || !isAppCurrentlyVisible()) {
-        rafId = 0;
         return;
       }
+      timerId = window.setTimeout(() => {
+        timerId = 0;
+        if (!disposed && isAppCurrentlyVisible()) {
+          rafId = window.requestAnimationFrame(tick);
+        }
+      }, REACTIVE_FRAME_INTERVAL_MS);
+    };
 
-      if (
-        lastFrameTimestamp !== 0 &&
-        timestamp - lastFrameTimestamp < REACTIVE_FRAME_INTERVAL_MS
-      ) {
-        rafId = window.requestAnimationFrame(tick);
+    const tick = (timestamp: number) => {
+      rafId = 0;
+      if (disposed || !isAppCurrentlyVisible()) {
         return;
       }
 
@@ -294,14 +299,13 @@ export function NowPlayingBackdrop({
       }
 
       if (effectivePlaying || nextEnergy > 0.002) {
-        rafId = window.requestAnimationFrame(tick);
+        scheduleNext();
       } else {
         applyLightFrame(
           orbsContainerRef.current,
           veilLayerRef.current,
           pausedTarget
         );
-        rafId = 0;
       }
     };
 
@@ -313,6 +317,9 @@ export function NowPlayingBackdrop({
 
     return () => {
       disposed = true;
+      if (timerId !== 0) {
+        window.clearTimeout(timerId);
+      }
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
       }

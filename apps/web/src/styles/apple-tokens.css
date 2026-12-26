@@ -702,8 +702,7 @@
 }
 
 .apple-eq-bar-playing {
-  animation: apple-eq-bounce 0.9s var(--ease-apple) infinite;
-  will-change: transform;
+  animation: apple-eq-bounce 0.9s steps(6, end) infinite;
 }
 
 /* Mobile iOS 26 Liquid Glass Floating Dock */

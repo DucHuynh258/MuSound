@@ -234,7 +234,7 @@ export function ShelfCard({
               event.stopPropagation();
               setMenuOpen((prev) => !prev);
             }}
-            className="apple-press flex h-9 w-9 min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-opacity hover:bg-black/75 min-[900px]:opacity-0 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:opacity-100 max-[899px]:h-11 max-[899px]:w-11 max-[899px]:min-h-[44px] max-[899px]:min-w-[44px]"
+            className="apple-press flex h-9 w-9 min-h-[36px] min-w-[36px] cursor-pointer items-center justify-center rounded-full bg-black/65 text-white transition-opacity hover:bg-black/80 min-[900px]:opacity-0 min-[900px]:group-hover:opacity-100 min-[900px]:group-focus-within:opacity-100 max-[899px]:h-11 max-[899px]:w-11 max-[899px]:min-h-[44px] max-[899px]:min-w-[44px]"
             style={menuOpen ? { opacity: 1 } : undefined}
           >
             <MoreHorizontal className="h-4 w-4" aria-hidden="true" />

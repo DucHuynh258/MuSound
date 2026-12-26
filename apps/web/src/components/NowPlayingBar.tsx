@@ -10,7 +10,6 @@ import {
   SkipBack,
   SkipForward,
 } from "lucide-react";
-import { useState } from "react";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { isLocalTrack } from "../lib/localLibrary";
 import { useLyricsStore } from "../store/lyricsStore";
@@ -54,10 +53,6 @@ export function NowPlayingBar() {
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const upcomingCount = Math.max(0, queue.length - 1);
   const currentIsLocal = isLocalTrack(currentTrack);
-  const [failedArtworkUrl, setFailedArtworkUrl] = useState<string | null>(null);
-  const artworkUrl = currentTrack?.thumbnailUrl ?? null;
-  const resolvedArtworkUrl =
-    artworkUrl && failedArtworkUrl !== artworkUrl ? artworkUrl : null;
   const ambientGlow = useTrackAmbientTint(currentTrack, "glow");
 
   return (
@@ -65,8 +60,12 @@ export function NowPlayingBar() {
       <section
         aria-label="Trình phát hiện tại"
         data-player-dock-target="desktop"
-        className="apple-glass-floating relative overflow-hidden pointer-events-auto mx-auto max-w-5xl rounded-2xl px-4 py-3"
+        className="relative overflow-hidden pointer-events-auto mx-auto max-w-5xl rounded-2xl px-4 py-3"
       >
+        <div
+          aria-hidden="true"
+          className="apple-glass-floating pointer-events-none absolute inset-0 rounded-2xl"
+        />
         <span className="sr-only" aria-live="polite" aria-atomic="true">
           {currentTrack
             ? `${isPlaying ? "Đang phát" : "Tạm dừng"}: ${currentTrack.title} — ${currentTrack.artist}`
@@ -77,37 +76,13 @@ export function NowPlayingBar() {
           {/* Track identity */}
           <div className="flex min-w-0 items-center gap-3">
             <div className="relative flex shrink-0 items-center">
-              {currentTrack && resolvedArtworkUrl ? (
+              {currentTrack && ambientGlow ? (
                 <span
                   aria-hidden="true"
-                  className="np-bar-ambient-tint pointer-events-none absolute -inset-[46px] z-0 transition-opacity duration-500 ease-[var(--ease-apple)] motion-reduce:transition-none"
+                  className="np-bar-ambient-tint pointer-events-none absolute -inset-[36px] z-0 rounded-full transition-opacity duration-500 ease-[var(--ease-apple)] motion-reduce:transition-none"
                   style={{
-                    opacity: isPlaying ? 0.42 : 0.14,
-                    maskImage:
-                      "radial-gradient(circle at center, black 12%, rgba(0, 0, 0, 0.45) 42%, transparent 72%)",
-                    WebkitMaskImage:
-                      "radial-gradient(circle at center, black 12%, rgba(0, 0, 0, 0.45) 42%, transparent 72%)",
-                  }}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    key={resolvedArtworkUrl}
-                    src={resolvedArtworkUrl}
-                    alt=""
-                    aria-hidden="true"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                    onError={() => setFailedArtworkUrl(resolvedArtworkUrl)}
-                    className="h-full w-full scale-150 rounded-full object-cover blur-xl saturate-[1.85] brightness-110 transform-gpu dark:mix-blend-screen"
-                  />
-                </span>
-              ) : currentTrack && ambientGlow ? (
-                <span
-                  aria-hidden="true"
-                  className="np-bar-ambient-tint pointer-events-none absolute -inset-[42px] z-0 rounded-full blur-xl transition-opacity duration-500 ease-[var(--ease-apple)] motion-reduce:transition-none"
-                  style={{
-                    opacity: isPlaying ? 0.55 : 0.18,
-                    backgroundImage: `radial-gradient(circle at center, ${ambientGlow}, transparent 70%)`,
+                    opacity: isPlaying ? 0.65 : 0.2,
+                    backgroundImage: `radial-gradient(circle at center, ${ambientGlow} 0%, transparent 70%)`,
                   }}
                 />
               ) : null}
