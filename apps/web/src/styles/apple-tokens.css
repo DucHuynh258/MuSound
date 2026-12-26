@@ -193,8 +193,8 @@
   background: var(--glass-clear-bg);
   border: 1px solid var(--glass-clear-border);
   box-shadow: var(--glass-clear-shadow);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
 }
 
 /* Scoped dark-canvas tokens for immersive Now Playing panels (contrast >= 4.5:1 over dark scrim) */
@@ -702,7 +702,8 @@
 }
 
 .apple-eq-bar-playing {
-  animation: apple-eq-bounce 0.9s steps(6, end) infinite;
+  animation: apple-eq-bounce 0.9s var(--ease-apple) infinite;
+  will-change: transform;
 }
 
 /* Mobile iOS 26 Liquid Glass Floating Dock */
@@ -1014,47 +1015,6 @@
   }
 }
 
-@keyframes np-liquid-orbit-a {
-  0%,
-  100% {
-    transform: translate3d(0%, 0%, 0) rotate(0deg) scale(1);
-  }
-  50% {
-    transform: translate3d(14%, 10%, 0) rotate(16deg) scale(1.1);
-  }
-}
-
-@keyframes np-liquid-orbit-b {
-  0%,
-  100% {
-    transform: translate3d(0%, 0%, 0) rotate(0deg) scale(1.04);
-  }
-  50% {
-    transform: translate3d(-14%, -11%, 0) rotate(-18deg) scale(1.12);
-  }
-}
-
-.np-liquid-orb-a {
-  animation: np-liquid-orbit-a 18s ease-in-out infinite;
-  will-change: transform;
-}
-
-.np-liquid-orb-b {
-  animation: np-liquid-orbit-b 22s ease-in-out infinite;
-  will-change: transform;
-}
-
-.np-liquid-orb-paused {
-  animation-play-state: paused;
-  will-change: auto;
-}
-
-html[data-app-hidden="true"] .np-liquid-orb-a,
-html[data-app-hidden="true"] .np-liquid-orb-b {
-  animation-play-state: paused !important;
-  will-change: auto;
-}
-
 html[data-app-hidden="true"] .apple-eq-bar-playing,
 html[data-app-hidden="true"] .animate-spin,
 html[data-app-hidden="true"] .animate-pulse {
@@ -1062,10 +1022,6 @@ html[data-app-hidden="true"] .animate-pulse {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .np-liquid-orb-a,
-  .np-liquid-orb-b {
-    animation: none !important;
-  }
   *,
   *::before,
   *::after {
