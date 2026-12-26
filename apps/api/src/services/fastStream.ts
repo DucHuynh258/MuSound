@@ -1,10 +1,13 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import vm from "node:vm";
-import { Innertube, Platform } from "youtubei.js";
+import { Innertube, Log, Platform, UniversalCache } from "youtubei.js";
 import type { DirectStreamInfo } from "./music.js";
 
 export const MIN_FAST_STREAM_ABR_KBPS = 96;
 const DEFAULT_FAST_STREAM_TIMEOUT_MS = 12_000;
+export const DEFAULT_PLAYER_CACHE_DIR = path.join(os.tmpdir(), "musound-yt-cache");
 
 export type FastStreamClientType = "ANDROID_VR" | "IOS" | "YTMUSIC" | "WEB";
 
@@ -23,6 +26,7 @@ export function ensureYoutubeJsEvaluator(): void {
   if (youtubeJsEvaluatorInstalled) {
     return;
   }
+  Log.setLevel(Log.Level.NONE);
   Platform.shim.eval = async (data, env) => {
     const fnCode = `(function(){\n${data.output}\n})()`;
     return vm.runInNewContext(fnCode, { env }, { timeout: 2_000 });
@@ -306,6 +310,7 @@ export async function resolveBestInnerTubeAudioFormat(
 export interface FastInnerTubeStreamResolverOptions {
   cookiesFile?: string;
   timeoutMs?: number;
+  playerCacheDir?: string;
   innertubeFactory?: (config: {
     cookie?: string;
     retrievePlayer?: boolean;
@@ -329,14 +334,20 @@ export function createFastInnerTubeStreamResolver(
   options: FastInnerTubeStreamResolverOptions = {}
 ): (sourceId: string) => Promise<DirectStreamInfo | null> {
   const timeoutMs = Math.max(500, Math.floor(options.timeoutMs ?? DEFAULT_FAST_STREAM_TIMEOUT_MS));
+  const cacheDir =
+    options.playerCacheDir?.trim() ||
+    process.env.YOUTUBE_PLAYER_CACHE_DIR?.trim() ||
+    DEFAULT_PLAYER_CACHE_DIR;
   const innertubeFactory =
     options.innertubeFactory ??
     (async (config: { cookie?: string; retrievePlayer?: boolean }) => {
+      Log.setLevel(Log.Level.NONE);
       if (config.retrievePlayer) {
         ensureYoutubeJsEvaluator();
       }
       const instance = await Innertube.create({
         retrieve_player: Boolean(config.retrievePlayer),
+        ...(config.retrievePlayer ? { cache: new UniversalCache(true, cacheDir) } : {}),
         ...(config.cookie ? { cookie: config.cookie } : {}),
       });
       return instance as unknown as FastInnertubeLike;
