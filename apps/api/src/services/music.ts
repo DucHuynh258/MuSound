@@ -24,6 +24,7 @@ import {
 import { LRUCache } from "lru-cache";
 import type { Env } from "../lib/env.js";
 import { parseByteRange } from "./storage.js";
+import { createFastInnerTubeStreamResolver } from "./fastStream.js";
 import {
   type ArtistProfile,
   type DiscoveryPool,
@@ -165,7 +166,10 @@ export interface MusicProvider {
     genreParams?: readonly string[]
   ): Promise<ArtistCandidate[]>;
   getLyrics?(sourceId: string): Promise<string | null>;
-  getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo>;
+  getDirectStreamUrl(
+    sourceId: string,
+    options?: { skipFastResolver?: boolean }
+  ): Promise<DirectStreamInfo>;
   probeStream?(sourceId: string): Promise<StreamProbeInfo>;
   openStreamProxy(
     sourceId: string,
@@ -392,11 +396,16 @@ export class YouTubeMusicProvider implements MusicProvider {
   private readonly potProviderUrl?: string;
   private readonly customRunYtDlp?: (args: string[]) => Promise<string>;
   private readonly customRunFfmpeg?: (args: string[]) => Promise<void>;
+  private readonly fastDirectStreamResolver?: (
+    sourceId: string
+  ) => Promise<DirectStreamInfo | null>;
   private readonly iosStreamCacheDir: string;
   private readonly directStreamCache: LRUCache<string, DirectStreamInfo>;
   private readonly relatedCache: LRUCache<string, SearchCandidate[]>;
   private readonly preparedM4aCache: LRUCache<string, PreparedM4aEntry>;
   private readonly inFlightDirectStreams = new Map<string, Promise<DirectStreamInfo>>();
+  private readonly inFlightYtDlpStreams = new Map<string, Promise<DirectStreamInfo>>();
+  private readonly fastResolvedSourceIds = new Set<string>();
   private readonly inFlightPreparedM4a = new Map<string, Promise<PreparedM4aEntry>>();
 
   constructor(options?: {
@@ -413,6 +422,7 @@ export class YouTubeMusicProvider implements MusicProvider {
     potProviderUrl?: string;
     runYtDlp?: (args: string[]) => Promise<string>;
     runFfmpeg?: (args: string[]) => Promise<void>;
+    fastDirectStreamResolver?: (sourceId: string) => Promise<DirectStreamInfo | null>;
   }) {
     this.ytdlpPath = options?.ytdlpPath?.trim() || "yt-dlp";
     this.ffmpegPath = options?.ffmpegPath?.trim() || "ffmpeg";
@@ -422,6 +432,7 @@ export class YouTubeMusicProvider implements MusicProvider {
     this.potProviderUrl = options?.potProviderUrl?.trim() || undefined;
     this.customRunYtDlp = options?.runYtDlp;
     this.customRunFfmpeg = options?.runFfmpeg;
+    this.fastDirectStreamResolver = options?.fastDirectStreamResolver;
     this.iosStreamCacheDir =
       options?.iosStreamCacheDir?.trim() || path.join(os.tmpdir(), "musound-ios-stream");
     this.directStreamCache = new LRUCache<string, DirectStreamInfo>({
@@ -673,7 +684,35 @@ export class YouTubeMusicProvider implements MusicProvider {
     return candidates.slice(0, safeLimit);
   }
 
-  async getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
+  async getDirectStreamUrl(
+    sourceId: string,
+    options?: { skipFastResolver?: boolean }
+  ): Promise<DirectStreamInfo> {
+    if (options?.skipFastResolver) {
+      if (this.fastResolvedSourceIds.has(sourceId)) {
+        this.directStreamCache.delete(sourceId);
+        this.fastResolvedSourceIds.delete(sourceId);
+      } else {
+        const cached = this.directStreamCache.get(sourceId);
+        if (cached) {
+          return cached;
+        }
+      }
+
+      const inFlightYtDlp = this.inFlightYtDlpStreams.get(sourceId);
+      if (inFlightYtDlp) {
+        return inFlightYtDlp;
+      }
+
+      const task = this.extractDirectStreamUrlViaYtDlp(sourceId).finally(() => {
+        if (this.inFlightYtDlpStreams.get(sourceId) === task) {
+          this.inFlightYtDlpStreams.delete(sourceId);
+        }
+      });
+      this.inFlightYtDlpStreams.set(sourceId, task);
+      return task;
+    }
+
     const cached = this.directStreamCache.get(sourceId);
     if (cached) {
       return cached;
@@ -694,10 +733,28 @@ export class YouTubeMusicProvider implements MusicProvider {
   }
 
   private async extractDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
+    if (this.fastDirectStreamResolver) {
+      try {
+        const fastInfo = await this.fastDirectStreamResolver(sourceId);
+        if (fastInfo) {
+          this.directStreamCache.set(sourceId, fastInfo);
+          this.fastResolvedSourceIds.add(sourceId);
+          return fastInfo;
+        }
+      } catch {
+        // Fail-open to yt-dlp fallback below
+      }
+    }
+
+    return this.extractDirectStreamUrlViaYtDlp(sourceId);
+  }
+
+  private async extractDirectStreamUrlViaYtDlp(sourceId: string): Promise<DirectStreamInfo> {
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
     const stdout = await this.runYtDlp([
       "-f",
       DIRECT_AUDIO_FORMAT_SELECTOR,
+      "--no-check-formats",
       "--dump-single-json",
       "--no-playlist",
       "--no-warnings",
@@ -734,14 +791,20 @@ export class YouTubeMusicProvider implements MusicProvider {
       acodec: typeof parsed.acodec === "string" && parsed.acodec.trim() ? parsed.acodec.trim() : undefined,
       protocol: typeof parsed.protocol === "string" && parsed.protocol.trim() ? parsed.protocol.trim() : undefined,
     };
+    this.fastResolvedSourceIds.delete(sourceId);
     this.directStreamCache.set(sourceId, info);
     return info;
   }
 
   async probeStream(sourceId: string): Promise<StreamProbeInfo> {
     const maxAttempts = 2;
+    let skipFastResolver = false;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-      const direct = await this.getDirectStreamUrl(sourceId);
+      const direct = await this.getDirectStreamUrl(
+        sourceId,
+        skipFastResolver ? { skipFastResolver: true } : undefined
+      );
+      const wasFastResolved = this.fastResolvedSourceIds.has(sourceId);
       let upstream: Response | null = null;
       try {
         upstream = await fetch(direct.url, {
@@ -787,6 +850,10 @@ export class YouTubeMusicProvider implements MusicProvider {
 
       upstream?.body?.cancel().catch(() => {});
       this.directStreamCache.delete(sourceId);
+      if (wasFastResolved) {
+        this.fastResolvedSourceIds.delete(sourceId);
+        skipFastResolver = true;
+      }
     }
 
     throw new StreamUnavailableError();
@@ -974,6 +1041,7 @@ export class YouTubeMusicProvider implements MusicProvider {
     const maxAttempts = 3;
     const trimmedRange = rangeHeader?.trim();
     let direct = await this.getDirectStreamUrl(sourceId);
+    let currentIsFastResolved = this.fastResolvedSourceIds.has(sourceId);
     let controller = new AbortController();
 
     let upstream: Response | null = null;
@@ -1010,9 +1078,16 @@ export class YouTubeMusicProvider implements MusicProvider {
       }
 
       this.directStreamCache.delete(sourceId);
+      if (currentIsFastResolved) {
+        this.fastResolvedSourceIds.delete(sourceId);
+      }
       if (attempt < maxAttempts - 1) {
         controller = new AbortController();
-        direct = await this.getDirectStreamUrl(sourceId);
+        direct = await this.getDirectStreamUrl(
+          sourceId,
+          currentIsFastResolved ? { skipFastResolver: true } : undefined
+        );
+        currentIsFastResolved = this.fastResolvedSourceIds.has(sourceId);
         continue;
       }
 
@@ -1513,8 +1588,11 @@ export class HybridMusicProvider implements MusicProvider {
     return this.fallbackProvider.getRelated(sourceId, limit);
   }
 
-  getDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
-    return this.fallbackProvider.getDirectStreamUrl(sourceId);
+  getDirectStreamUrl(
+    sourceId: string,
+    options?: { skipFastResolver?: boolean }
+  ): Promise<DirectStreamInfo> {
+    return this.fallbackProvider.getDirectStreamUrl(sourceId, options);
   }
 
   probeStream(sourceId: string): Promise<StreamProbeInfo> {
@@ -1566,12 +1644,16 @@ export function resolveCookiesFilePath(
 
 export function createMusicProvider(appEnv: Env): MusicProvider {
   const cookiesFile = resolveCookiesFilePath(appEnv);
+  const fastDirectStreamResolver = appEnv.YTMUSIC_INNERTUBE_ENABLED
+    ? createFastInnerTubeStreamResolver({ cookiesFile })
+    : undefined;
   const ytDlpProvider = new YouTubeMusicProvider({
     ytdlpPath: appEnv.YTDLP_PATH,
     ffmpegPath: appEnv.FFMPEG_PATH,
     cookiesFile,
     playerClients: appEnv.YTDLP_PLAYER_CLIENTS,
     potProviderUrl: appEnv.YTDLP_POT_PROVIDER_URL,
+    fastDirectStreamResolver,
   });
 
   if (appEnv.YTMUSIC_INNERTUBE_ENABLED) {

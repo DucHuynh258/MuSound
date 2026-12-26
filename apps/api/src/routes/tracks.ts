@@ -263,6 +263,26 @@ export function createTracksRouter(
       return;
     }
 
+    const sanitizeThumbnailUrl = (raw: string | null | undefined, sourceId: string): string => {
+      if (typeof raw === "string" && raw.trim()) {
+        try {
+          const parsedThumb = new URL(raw.trim());
+          if (parsedThumb.protocol === "http:" || parsedThumb.protocol === "https:") {
+            return parsedThumb.toString();
+          }
+        } catch {
+          // Fallback below
+        }
+      }
+      return `https://i.ytimg.com/vi/${encodeURIComponent(sourceId)}/hqdefault.jpg`;
+    };
+
+    const prewarmTrackStream = (track: { sourceType: string; sourceId: string | null; cacheStatus: string }) => {
+      if (track.sourceType === "youtube" && track.sourceId && track.cacheStatus !== "cached") {
+        void musicProvider.getDirectStreamUrl(track.sourceId).catch(() => {});
+      }
+    };
+
     const extractedId = extractYouTubeVideoId(parsed.data.url);
     if (extractedId) {
       const [existing] = await db
@@ -271,24 +291,36 @@ export function createTracksRouter(
         .where(eq(tracks.sourceId, extractedId))
         .limit(1);
       if (existing) {
+        prewarmTrackStream(existing);
         res.status(200).json(trackResponseSchema.parse({ track: toPublicTrack(existing) }));
         return;
       }
     }
 
     let candidate;
-    try {
-      candidate = await musicProvider.resolveUrl(parsed.data.url);
-    } catch (error) {
-      if (error instanceof StreamUnavailableError) {
-        res.status(503).json({
-          code: STREAM_UNAVAILABLE,
-          message: error.message,
-          error: error.message,
-        });
-        return;
+    if (extractedId && parsed.data.title && parsed.data.artist) {
+      candidate = {
+        sourceId: extractedId,
+        title: parsed.data.title,
+        artist: parsed.data.artist,
+        durationSec: parsed.data.durationSec ?? 0,
+        thumbnailUrl: sanitizeThumbnailUrl(parsed.data.thumbnailUrl, extractedId),
+        webpageUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(extractedId)}`,
+      };
+    } else {
+      try {
+        candidate = await musicProvider.resolveUrl(parsed.data.url);
+      } catch (error) {
+        if (error instanceof StreamUnavailableError) {
+          res.status(503).json({
+            code: STREAM_UNAVAILABLE,
+            message: error.message,
+            error: error.message,
+          });
+          return;
+        }
+        throw error;
       }
-      throw error;
     }
 
     const [existingByResolvedId] = await db
@@ -297,6 +329,7 @@ export function createTracksRouter(
       .where(eq(tracks.sourceId, candidate.sourceId))
       .limit(1);
     if (existingByResolvedId) {
+      prewarmTrackStream(existingByResolvedId);
       res
         .status(200)
         .json(trackResponseSchema.parse({ track: toPublicTrack(existingByResolvedId) }));
@@ -337,6 +370,7 @@ export function createTracksRouter(
       return;
     }
 
+    prewarmTrackStream(upserted);
     res.status(201).json(trackResponseSchema.parse({ track: toPublicTrack(upserted) }));
   });
 

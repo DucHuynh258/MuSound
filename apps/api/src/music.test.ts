@@ -922,4 +922,80 @@ describe("YouTubeMusicProvider direct stream LRU cache & lightweight download fo
       globalThis.fetch = originalFetch;
     }
   });
+
+  it("prefers fastDirectStreamResolver without calling yt-dlp, falls back cleanly, and skips fast resolver after upstream 403", async () => {
+    let ytdlpCalls = 0;
+    let fastCalls = 0;
+    const originalFetch = globalThis.fetch;
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.includes("fast-blocked")) {
+        return new Response("Forbidden", { status: 403 });
+      }
+      return new Response("AUDIO-OK", {
+        status: 200,
+        headers: { "content-type": "audio/mp4", "content-length": "8" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const provider = new YouTubeMusicProvider({
+        fastDirectStreamResolver: async (sourceId) => {
+          fastCalls += 1;
+          if (sourceId === "fast-hit") {
+            return {
+              url: "https://cdn.example.test/fast-hit.m4a",
+              contentType: "audio/mp4",
+              httpHeaders: {},
+              formatId: "140",
+            };
+          }
+          if (sourceId === "fast-throw") {
+            throw new Error("boom");
+          }
+          if (sourceId === "fast-403") {
+            return {
+              url: "https://cdn.example.test/fast-blocked.m4a",
+              contentType: "audio/mp4",
+              httpHeaders: {},
+              formatId: "140",
+            };
+          }
+          return null;
+        },
+        runYtDlp: async (args) => {
+          ytdlpCalls += 1;
+          expect(args).toContain("--no-check-formats");
+          return JSON.stringify({
+            url: `https://cdn.example.test/ytdlp-${ytdlpCalls}.m4a`,
+            ext: "m4a",
+          });
+        },
+      });
+
+      const hit = await provider.getDirectStreamUrl("fast-hit");
+      expect(hit.url).toBe("https://cdn.example.test/fast-hit.m4a");
+      expect(ytdlpCalls).toBe(0);
+
+      const miss = await provider.getDirectStreamUrl("fast-miss");
+      expect(miss.url).toBe("https://cdn.example.test/ytdlp-1.m4a");
+      expect(ytdlpCalls).toBe(1);
+
+      const threw = await provider.getDirectStreamUrl("fast-throw");
+      expect(threw.url).toBe("https://cdn.example.test/ytdlp-2.m4a");
+      expect(ytdlpCalls).toBe(2);
+
+      // Fast URL returns 403 -> retries immediately via yt-dlp (skipFastResolver)
+      const beforeFastCalls = fastCalls;
+      const proxyResult = await provider.openStreamProxy("fast-403");
+      expect(fastCalls).toBe(beforeFastCalls + 1);
+      expect(ytdlpCalls).toBe(3);
+      expect(proxyResult.contentType).toBe("audio/mp4");
+      proxyResult.cleanup?.();
+      proxyResult.stream.destroy();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
