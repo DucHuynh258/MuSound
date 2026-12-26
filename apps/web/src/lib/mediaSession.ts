@@ -1,4 +1,4 @@
-import { resolveApiBaseUrl } from "./api";
+import { resolveAbsoluteApiBaseUrl } from "./api";
 import { getMediaSessionArtwork } from "./artworkUrl";
 import type { PlayableTrack } from "./localLibrary";
 
@@ -42,7 +42,7 @@ export function syncMediaSessionMetadata(
   track: PlayableTrack | null,
   session: MediaSessionLike | null = getBrowserMediaSession(),
   createMetadata?: (init: MediaMetadataInitLike) => unknown,
-  apiBaseUrl: string = resolveApiBaseUrl()
+  apiBaseUrl: string = resolveAbsoluteApiBaseUrl()
 ): void {
   if (!session) {
     return;

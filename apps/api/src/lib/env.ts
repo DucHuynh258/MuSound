@@ -53,6 +53,7 @@ const optionalTrimmedString = z
   .transform((val) => (val?.trim() ? val.trim() : undefined));
 
 const DEFAULT_CACHE_MAX_BYTES = 8 * 1024 * 1024 * 1024;
+const DEFAULT_MAX_USER_UPLOAD_BYTES = 500 * 1024 * 1024;
 
 const envSchema = z
   .object({
@@ -88,6 +89,10 @@ const envSchema = z
     YTDLP_POT_PROVIDER_URL: optionalTrimmedString,
     CACHE_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(2),
     CACHE_MAX_BYTES: z.coerce.number().int().min(0).default(DEFAULT_CACHE_MAX_BYTES),
+    ALLOW_REGISTRATION: z.string().optional().transform(parseBooleanEnv),
+    REGISTRATION_INVITE_CODE: optionalTrimmedString,
+    MAX_USER_UPLOAD_BYTES: z.coerce.number().int().min(0).default(DEFAULT_MAX_USER_UPLOAD_BYTES),
+    RUN_MIGRATIONS_ON_STARTUP: z.string().optional().transform(parseBooleanEnv),
   })
   .superRefine((data, ctx) => {
     if (data.NODE_ENV === "production" && data.JWT_SECRET === "musound-dev-secret-change-in-production") {

@@ -9,6 +9,23 @@ RUN git clone --depth 1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.
 WORKDIR /src/bgutil/server
 RUN npm ci && npx tsc && npm prune --omit=dev
 
+FROM node:22-slim AS app-builder
+
+RUN corepack enable && corepack prepare pnpm@12.26.0 --activate
+
+WORKDIR /app
+
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml tsconfig.base.json ./
+COPY packages/shared/package.json packages/shared/
+COPY apps/api/package.json apps/api/
+
+RUN pnpm install --filter @musound/api... --frozen-lockfile
+
+COPY packages/shared packages/shared
+COPY apps/api apps/api
+
+RUN pnpm --filter @musound/shared build && pnpm --filter @musound/api build
+
 FROM node:22-slim AS base
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -30,16 +47,15 @@ RUN corepack enable && corepack prepare pnpm@12.26.0 --activate
 
 WORKDIR /app
 
-COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* tsconfig.base.json ./
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY packages/shared/package.json packages/shared/
 COPY apps/api/package.json apps/api/
 
-RUN pnpm install --filter @musound/api... --frozen-lockfile || pnpm install --filter @musound/api...
+RUN pnpm install --filter @musound/api... --prod --frozen-lockfile
 
-COPY packages/shared packages/shared
-COPY apps/api apps/api
-
-RUN pnpm --filter @musound/shared build && pnpm --filter @musound/api build
+COPY --from=app-builder /app/packages/shared/dist /app/packages/shared/dist
+COPY --from=app-builder /app/apps/api/dist /app/apps/api/dist
+COPY --from=app-builder /app/apps/api/drizzle /app/apps/api/drizzle
 
 COPY apps/api/scripts/start-container.sh /usr/local/bin/start-container.sh
 RUN sed -i 's/\r$//' /usr/local/bin/start-container.sh \
@@ -55,5 +71,8 @@ ENV NODE_ENV=production \
     HOME=/home/node
 
 EXPOSE 7860
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT:-7860}/api/ping" || exit 1
 
 CMD ["/usr/local/bin/start-container.sh"]

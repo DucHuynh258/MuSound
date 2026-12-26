@@ -1,4 +1,8 @@
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
+import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
   MAX_UPLOAD_SIZE_BYTES,
   type NonMusicSegment,
@@ -24,8 +28,9 @@ import multer from "multer";
 import { z } from "zod";
 import { db } from "../db/index.js";
 import { trackLyrics, tracks } from "../db/schema.js";
+import { env } from "../lib/env.js";
 import { deriveTitleFromFilename, toPublicTrack } from "../lib/tracks.js";
-import { requireAuth } from "../middleware/auth.js";
+import { requireAuth, requireStreamAuth } from "../middleware/auth.js";
 import { type CacheManager, createCacheManager } from "../services/cacheManager.js";
 import { recordPlayHistory, shouldRecordStreamHistory } from "../services/history.js";
 import {
@@ -89,8 +94,28 @@ function parseExcludeTrackIds(raw: unknown): string[] {
   return ids;
 }
 
+const DEFAULT_TRACKS_LIST_LIMIT = 200;
+const MAX_TRACKS_LIST_LIMIT = 500;
+const UPLOAD_TEMP_DIR = path.join(os.tmpdir(), "musound-uploads");
+
+const uploadStorage = multer.diskStorage({
+  destination(_req, _file, callback) {
+    fs.mkdir(UPLOAD_TEMP_DIR, { recursive: true }, (err) => {
+      if (err) {
+        callback(err, UPLOAD_TEMP_DIR);
+        return;
+      }
+      callback(null, UPLOAD_TEMP_DIR);
+    });
+  },
+  filename(_req, file, callback) {
+    const ext = getAudioExtension(file.originalname) ?? "";
+    callback(null, `${randomUUID()}${ext}`);
+  },
+});
+
 const upload = multer({
-  storage: multer.memoryStorage(),
+  storage: uploadStorage,
   limits: {
     fileSize: MAX_UPLOAD_SIZE_BYTES,
     files: 1,
@@ -136,14 +161,23 @@ function handleSingleUpload(req: Request, res: Response, next: NextFunction): vo
   });
 }
 
+export interface TracksRouterOptions {
+  maxUserUploadBytes?: number;
+}
+
 export function createTracksRouter(
   storageProvider: StorageProvider,
   musicProvider: MusicProvider,
   cacheManager?: CacheManager,
   lyricsProvider?: LyricsProvider,
-  sponsorBlockProvider?: SponsorBlockProvider
+  sponsorBlockProvider?: SponsorBlockProvider,
+  options: TracksRouterOptions = {}
 ): Router {
   const router = Router();
+  const maxUserUploadBytes = Math.max(
+    0,
+    Math.floor(options.maxUserUploadBytes ?? env.MAX_USER_UPLOAD_BYTES)
+  );
   const resolvedCacheManager =
     cacheManager ?? createCacheManager({ storageProvider, musicProvider });
   const resolvedLyricsProvider =
@@ -184,6 +218,13 @@ export function createTracksRouter(
       return;
     }
 
+    const rawLimit = Array.isArray(req.query.limit) ? req.query.limit[0] : req.query.limit;
+    const parsedLimit = Number(rawLimit);
+    const limit =
+      Number.isFinite(parsedLimit) && parsedLimit > 0
+        ? Math.min(MAX_TRACKS_LIST_LIMIT, Math.max(1, Math.floor(parsedLimit)))
+        : DEFAULT_TRACKS_LIST_LIMIT;
+
     const userId = req.user!.id;
     const rows = await db
       .select()
@@ -194,7 +235,8 @@ export function createTracksRouter(
           and(eq(tracks.sourceType, "youtube"), eq(tracks.cacheStatus, "cached"))
         )
       )
-      .orderBy(desc(tracks.createdAt));
+      .orderBy(desc(tracks.createdAt))
+      .limit(limit);
 
     res.status(200).json({
       tracks: rows.map(toPublicTrack),
@@ -299,98 +341,126 @@ export function createTracksRouter(
   });
 
   router.post("/upload", requireAuth, handleSingleUpload, async (req, res) => {
-    if (!db) {
-      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
-      return;
-    }
-
     const file = req.file;
-    if (!file) {
-      res.status(400).json({
-        error: "Vui lòng chọn tệp âm thanh (.mp3, .m4a, .flac, .wav)",
-        code: "FILE_REQUIRED",
-      });
-      return;
-    }
-
-    const ext = getAudioExtension(file.originalname);
-    if (!ext) {
-      res.status(400).json({
-        error: "Định dạng không được hỗ trợ. Chỉ chấp nhận .mp3, .m4a, .flac, .wav",
-        code: "INVALID_AUDIO_FORMAT",
-      });
-      return;
-    }
-
-    const parsedMeta = uploadTrackMetadataSchema.safeParse(req.body ?? {});
-    if (!parsedMeta.success) {
-      const flattened = parsedMeta.error.flatten();
-      const firstErr =
-        Object.values(flattened.fieldErrors).flat().find(Boolean) ??
-        "Thông tin bài hát không hợp lệ";
-      res.status(400).json({
-        error: firstErr,
-        code: "VALIDATION_ERROR",
-        fieldErrors: flattened.fieldErrors,
-      });
-      return;
-    }
-
-    const title = parsedMeta.data.title?.trim() || deriveTitleFromFilename(file.originalname);
-    const artist = parsedMeta.data.artist?.trim() || "Nghệ sĩ chưa rõ";
-    const durationSec = parsedMeta.data.durationSec ?? 0;
-
-    const rawMime = file.mimetype?.trim().toLowerCase();
-    const mimeType =
-      rawMime && rawMime !== "application/octet-stream"
-        ? rawMime
-        : getDefaultMimeTypeForExtension(ext);
-
-    const userId = req.user!.id;
-    const storageKey = `uploads/${userId}/${randomUUID()}${ext}`;
-
-    await storageProvider.putObject({
-      key: storageKey,
-      body: file.buffer,
-      contentType: mimeType,
-      contentLength: file.size,
-    });
-
+    let readStream: fs.ReadStream | null = null;
     try {
-      const [created] = await db
-        .insert(tracks)
-        .values({
-          sourceType: "upload",
-          sourceId: null,
-          title,
-          artist,
-          durationSec,
-          thumbnailUrl: null,
-          storageKey,
-          mimeType,
-          fileSizeBytes: file.size,
-          cacheStatus: "cached",
-          uploadedBy: userId,
-        })
-        .returning();
+      if (!db) {
+        res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+        return;
+      }
 
-      if (!created) {
-        await storageProvider.deleteObject(storageKey).catch(() => {});
-        res.status(500).json({
-          error: "Không thể lưu thông tin bài hát lúc này",
-          code: "INTERNAL_ERROR",
+      if (!file) {
+        res.status(400).json({
+          error: "Vui lòng chọn tệp âm thanh (.mp3, .m4a, .flac, .wav)",
+          code: "FILE_REQUIRED",
         });
         return;
       }
 
-      res.status(201).json({ track: toPublicTrack(created) });
-    } catch (error) {
-      await storageProvider.deleteObject(storageKey).catch(() => {});
-      throw error;
+      const ext = getAudioExtension(file.originalname);
+      if (!ext) {
+        res.status(400).json({
+          error: "Định dạng không được hỗ trợ. Chỉ chấp nhận .mp3, .m4a, .flac, .wav",
+          code: "INVALID_AUDIO_FORMAT",
+        });
+        return;
+      }
+
+      const parsedMeta = uploadTrackMetadataSchema.safeParse(req.body ?? {});
+      if (!parsedMeta.success) {
+        const flattened = parsedMeta.error.flatten();
+        const firstErr =
+          Object.values(flattened.fieldErrors).flat().find(Boolean) ??
+          "Thông tin bài hát không hợp lệ";
+        res.status(400).json({
+          error: firstErr,
+          code: "VALIDATION_ERROR",
+          fieldErrors: flattened.fieldErrors,
+        });
+        return;
+      }
+
+      const userId = req.user!.id;
+      if (maxUserUploadBytes > 0) {
+        const [usageRow] = await db
+          .select({
+            usedBytes: sql<string>`COALESCE(SUM(${tracks.fileSizeBytes}), 0)`,
+          })
+          .from(tracks)
+          .where(and(eq(tracks.sourceType, "upload"), eq(tracks.uploadedBy, userId)));
+        const usedBytes = Number(usageRow?.usedBytes ?? 0);
+        if (Number.isFinite(usedBytes) && usedBytes + file.size > maxUserUploadBytes) {
+          res.status(413).json({
+            error: "Bạn đã vượt quá hạn mức dung lượng tải lên cá nhân",
+            code: "UPLOAD_QUOTA_EXCEEDED",
+          });
+          return;
+        }
+      }
+
+      const title = parsedMeta.data.title?.trim() || deriveTitleFromFilename(file.originalname);
+      const artist = parsedMeta.data.artist?.trim() || "Nghệ sĩ chưa rõ";
+      const durationSec = parsedMeta.data.durationSec ?? 0;
+
+      const rawMime = file.mimetype?.trim().toLowerCase();
+      const mimeType =
+        rawMime && rawMime !== "application/octet-stream"
+          ? rawMime
+          : getDefaultMimeTypeForExtension(ext);
+
+      const storageKey = `uploads/${userId}/${randomUUID()}${ext}`;
+      readStream = fs.createReadStream(file.path);
+
+      await storageProvider.putObject({
+        key: storageKey,
+        body: readStream,
+        contentType: mimeType,
+        contentLength: file.size,
+      });
+
+      try {
+        const [created] = await db
+          .insert(tracks)
+          .values({
+            sourceType: "upload",
+            sourceId: null,
+            title,
+            artist,
+            durationSec,
+            thumbnailUrl: null,
+            storageKey,
+            mimeType,
+            fileSizeBytes: file.size,
+            cacheStatus: "cached",
+            uploadedBy: userId,
+          })
+          .returning();
+
+        if (!created) {
+          await storageProvider.deleteObject(storageKey).catch(() => {});
+          res.status(500).json({
+            error: "Không thể lưu thông tin bài hát lúc này",
+            code: "INTERNAL_ERROR",
+          });
+          return;
+        }
+
+        res.status(201).json({ track: toPublicTrack(created) });
+      } catch (error) {
+        await storageProvider.deleteObject(storageKey).catch(() => {});
+        throw error;
+      }
+    } finally {
+      if (readStream && !readStream.destroyed) {
+        readStream.destroy();
+      }
+      if (file?.path) {
+        await fsp.rm(file.path, { force: true }).catch(() => {});
+      }
     }
   });
 
-  router.get("/:id/stream", requireAuth, async (req, res) => {
+  router.get("/:id/stream", requireStreamAuth, async (req, res) => {
     if (!db) {
       res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
       return;

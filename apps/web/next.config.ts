@@ -1,11 +1,17 @@
 import type { NextConfig } from "next";
 
-const isTauriBuild = process.env.TAURI_BUILD === "1";
+const isStaticExport =
+  process.env.STATIC_EXPORT === "1" || process.env.TAURI_BUILD === "1";
+
+const allowedDevOrigins = (process.env.ALLOWED_DEV_ORIGINS ?? "")
+  .split(",")
+  .map((entry) => entry.trim())
+  .filter(Boolean);
 
 const nextConfig: NextConfig = {
   transpilePackages: ["@musound/shared"],
-  allowedDevOrigins: ["192.168.1.51", "192.168.1.132"],
-  ...(isTauriBuild
+  ...(allowedDevOrigins.length > 0 ? { allowedDevOrigins } : {}),
+  ...(isStaticExport
     ? {
         output: "export",
         images: { unoptimized: true },

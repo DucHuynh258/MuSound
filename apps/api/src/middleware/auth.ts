@@ -3,7 +3,12 @@ import { eq } from "drizzle-orm";
 import type { NextFunction, Request, Response } from "express";
 import { db } from "../db/index.js";
 import { users } from "../db/schema.js";
-import { SESSION_COOKIE_NAME, toPublicUser, verifySessionToken } from "../lib/auth.js";
+import {
+  SESSION_COOKIE_NAME,
+  toPublicUser,
+  verifySessionToken,
+  verifyStreamToken,
+} from "../lib/auth.js";
 
 declare global {
   namespace Express {
@@ -73,6 +78,45 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
       });
       return;
     }
+    req.user = user;
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function requireStreamAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  if (!db) {
+    res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+    return;
+  }
+
+  try {
+    let user = await resolveSessionUser(req);
+    if (!user && typeof req.query.st === "string" && req.query.st.length > 0) {
+      const payload = verifyStreamToken(req.query.st);
+      if (payload) {
+        const [row] = await db
+          .select()
+          .from(users)
+          .where(eq(users.id, payload.sub))
+          .limit(1);
+        user = row ? toPublicUser(row) : undefined;
+      }
+    }
+
+    if (!user) {
+      res.status(401).json({
+        error: "Vui lòng đăng nhập để tiếp tục",
+        code: "UNAUTHORIZED",
+      });
+      return;
+    }
+
     req.user = user;
     next();
   } catch (error) {

@@ -57,6 +57,7 @@ export const registerInputSchema = z.object({
   email: z.string().trim().email("Email không hợp lệ"),
   password: z.string().min(6, "Mật khẩu phải có ít nhất 6 ký tự").max(128),
   displayName: z.string().trim().min(1, "Vui lòng nhập tên hiển thị").max(80),
+  inviteCode: z.string().trim().max(128).optional(),
 });
 export type RegisterInput = z.infer<typeof registerInputSchema>;
 
@@ -80,8 +81,15 @@ export const DESKTOP_CLIENT_VALUE = "desktop";
 export const authResponseSchema = z.object({
   user: userSchema,
   token: z.string().optional(),
+  streamToken: z.string().optional(),
 });
 export type AuthResponse = z.infer<typeof authResponseSchema>;
+
+export const authConfigResponseSchema = z.object({
+  allowRegistration: z.boolean(),
+  inviteCodeRequired: z.boolean(),
+});
+export type AuthConfigResponse = z.infer<typeof authConfigResponseSchema>;
 
 export const logoutResponseSchema = z.object({
   ok: z.literal(true),
@@ -729,7 +737,7 @@ export const recordHistoryResponseSchema = z.object({
 export type RecordHistoryResponse = z.infer<typeof recordHistoryResponseSchema>;
 
 export const healthResponseSchema = z.object({
-  status: z.literal("ok"),
+  status: z.enum(["ok", "degraded"]),
   service: z.literal("musound-api"),
   storageProvider: z.enum(["local", "s3"]),
   databaseConfigured: z.boolean(),

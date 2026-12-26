@@ -4,12 +4,15 @@ import {
   DESKTOP_TOKEN_STORAGE_KEY,
   apiFetch,
   getDesktopAuthToken,
+  getDesktopStreamToken,
+  getTrackStreamUrl,
   loginUser,
   logoutUser,
   probeTrackStream,
   registerUser,
   resolveApiBaseUrl,
   setDesktopAuthToken,
+  setDesktopStreamToken,
 } from "./api";
 
 const sampleUser: User = {
@@ -80,7 +83,9 @@ describe("api desktop bearer auth integration", () => {
 
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ user: sampleUser, token: "ignored-on-web" }))
+      .mockResolvedValueOnce(
+        jsonResponse({ user: sampleUser, token: "ignored-on-web", streamToken: "ignored-st" })
+      )
       .mockResolvedValueOnce(jsonResponse({ tracks: [] }))
       .mockResolvedValueOnce(new Response(null, { status: 200 }));
     vi.stubGlobal("fetch", fetchMock);
@@ -93,6 +98,8 @@ describe("api desktop bearer auth integration", () => {
     expect(loginHeaders.has(DESKTOP_CLIENT_HEADER)).toBe(false);
     expect(loginHeaders.has("Authorization")).toBe(false);
     expect(getDesktopAuthToken()).toBeNull();
+    expect(getDesktopStreamToken()).toBeNull();
+    expect(getTrackStreamUrl("track-1")).not.toContain("?st=");
 
     const apiHeaders = new Headers(fetchMock.mock.calls[1]![1]?.headers);
     expect(apiHeaders.has("Authorization")).toBe(false);
@@ -108,8 +115,18 @@ describe("api desktop bearer auth integration", () => {
 
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockResolvedValueOnce(jsonResponse({ user: sampleUser, token: "jwt-reg-token" }, 201))
-      .mockResolvedValueOnce(jsonResponse({ user: sampleUser, token: "jwt-login-token" }, 200))
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { user: sampleUser, token: "jwt-reg-token", streamToken: "st-reg-token" },
+          201
+        )
+      )
+      .mockResolvedValueOnce(
+        jsonResponse(
+          { user: sampleUser, token: "jwt-login-token", streamToken: "st-login-token" },
+          200
+        )
+      )
       .mockResolvedValueOnce(jsonResponse({ user: sampleUser }, 200))
       .mockResolvedValueOnce(new Response(null, { status: 200 }))
       .mockResolvedValueOnce(jsonResponse({ ok: true }, 200));
@@ -124,12 +141,15 @@ describe("api desktop bearer auth integration", () => {
       DESKTOP_CLIENT_VALUE
     );
     expect(localStorage.getItem(DESKTOP_TOKEN_STORAGE_KEY)).toBe("jwt-reg-token");
+    expect(getDesktopStreamToken()).toBe("st-reg-token");
 
     await loginUser({ email: "desktop@example.com", password: "secret" });
     expect(new Headers(fetchMock.mock.calls[1]![1]?.headers).get(DESKTOP_CLIENT_HEADER)).toBe(
       DESKTOP_CLIENT_VALUE
     );
     expect(getDesktopAuthToken()).toBe("jwt-login-token");
+    expect(getDesktopStreamToken()).toBe("st-login-token");
+    expect(getTrackStreamUrl("track-42")).toContain("/api/tracks/track-42/stream?st=st-login-token");
 
     await apiFetch("/api/auth/me", { method: "GET" });
     expect(new Headers(fetchMock.mock.calls[2]![1]?.headers).get("Authorization")).toBe(
@@ -143,12 +163,18 @@ describe("api desktop bearer auth integration", () => {
 
     await logoutUser();
     expect(getDesktopAuthToken()).toBeNull();
+    expect(getDesktopStreamToken()).toBeNull();
     expect(localStorage.getItem(DESKTOP_TOKEN_STORAGE_KEY)).toBeNull();
 
     setDesktopAuthToken("temp-token");
     expect(getDesktopAuthToken()).toBe("temp-token");
     setDesktopAuthToken(null);
     expect(getDesktopAuthToken()).toBeNull();
+
+    setDesktopStreamToken("temp-st");
+    expect(getDesktopStreamToken()).toBe("temp-st");
+    setDesktopStreamToken(null);
+    expect(getDesktopStreamToken()).toBeNull();
   });
 });
 
@@ -163,10 +189,13 @@ describe("resolveApiBaseUrl", () => {
     );
   });
 
-  it("keeps explicit non-local API URLs unchanged", () => {
+  it("keeps explicit non-local API URLs unchanged and supports same-origin settings", () => {
     expect(resolveApiBaseUrl("https://api.musound.example.com", "192.168.1.51")).toBe(
       "https://api.musound.example.com"
     );
     expect(resolveApiBaseUrl("http://localhost:4000", undefined)).toBe("http://localhost:4000");
+    expect(resolveApiBaseUrl("/", "musound.pages.dev")).toBe("");
+    expect(resolveApiBaseUrl("same-origin", "musound.pages.dev")).toBe("");
+    expect(resolveApiBaseUrl("", "musound.pages.dev")).toBe("");
   });
 });

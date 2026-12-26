@@ -326,4 +326,66 @@ describe("Tracks Upload & Stream HTTP seam (/api/tracks/*)", () => {
     );
     expect(streamRes.headers.location).toContain("X-Amz-Expires=3600");
   });
+
+  it("POST /api/tracks/upload enforces per-user upload quota with 413 UPLOAD_QUOTA_EXCEEDED", async () => {
+    const fakeStorage = new InMemoryStorageProvider();
+    const app = createApp({ storageProvider: fakeStorage, maxUserUploadBytes: 20 });
+    const { agent } = await registerAuthenticatedAgent(app, "quota");
+
+    const first = await agent
+      .post("/api/tracks/upload")
+      .attach("file", Buffer.alloc(12, 0x41), { filename: "first.mp3", contentType: "audio/mpeg" });
+    expect(first.status).toBe(201);
+    createdTrackIds.push(first.body.track.id as string);
+
+    const second = await agent
+      .post("/api/tracks/upload")
+      .attach("file", Buffer.alloc(12, 0x42), { filename: "second.mp3", contentType: "audio/mpeg" });
+    expect(second.status).toBe(413);
+    expect(second.body.code).toBe("UPLOAD_QUOTA_EXCEEDED");
+    expect(fakeStorage.objects.size).toBe(1);
+  });
+
+  it("GET /api/tracks/:id/stream authenticates Desktop streamToken query param without cookies or Bearer header", async () => {
+    const fakeStorage = new InMemoryStorageProvider({ mode: "local" });
+    const app = createApp({ storageProvider: fakeStorage });
+    const email = `tracks-test-streamtoken-${randomUUID()}@example.com`;
+    createdEmails.push(email);
+
+    const regRes = await request(app)
+      .post("/api/auth/register")
+      .set("x-musound-client", "desktop")
+      .send({
+        email,
+        password: "secret-password",
+        displayName: "Desktop Streamer",
+      });
+    expect(regRes.status).toBe(201);
+    const token = regRes.body.token as string;
+    const streamToken = regRes.body.streamToken as string;
+    expect(typeof streamToken).toBe("string");
+
+    const payload = Buffer.from("STREAM-TOKEN-AUDIO-BYTES", "utf8");
+    const uploadRes = await request(app)
+      .post("/api/tracks/upload")
+      .set("Authorization", `Bearer ${token}`)
+      .attach("file", payload, { filename: "desktop.mp3", contentType: "audio/mpeg" });
+    expect(uploadRes.status).toBe(201);
+    const trackId = uploadRes.body.track.id as string;
+    createdTrackIds.push(trackId);
+
+    const unauth = await request(app).get(`/api/tracks/${trackId}/stream`);
+    expect(unauth.status).toBe(401);
+
+    const regularTokenQuery = await request(app)
+      .get(`/api/tracks/${trackId}/stream`)
+      .query({ st: token });
+    expect(regularTokenQuery.status).toBe(401);
+
+    const streamRes = await request(app)
+      .get(`/api/tracks/${trackId}/stream`)
+      .query({ st: streamToken });
+    expect(streamRes.status).toBe(200);
+    expect(Buffer.from(streamRes.body).toString("utf8")).toBe(payload.toString("utf8"));
+  });
 });

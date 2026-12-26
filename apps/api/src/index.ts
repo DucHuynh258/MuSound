@@ -1,4 +1,5 @@
 import { createApp } from "./app.js";
+import { pool } from "./db/index.js";
 import { env } from "./lib/env.js";
 import { resetStaleCachingTracks } from "./services/cacheManager.js";
 
@@ -16,9 +17,47 @@ async function start(): Promise<void> {
   }
 
   const app = createApp();
-  app.listen(env.PORT, "0.0.0.0", () => {
+  const server = app.listen(env.PORT, "0.0.0.0", () => {
     console.log(`MuSound API listening on http://0.0.0.0:${env.PORT}`);
   });
+
+  let shuttingDown = false;
+  const shutdown = (signal: NodeJS.Signals) => {
+    if (shuttingDown) {
+      return;
+    }
+    shuttingDown = true;
+    console.log(`Received ${signal}, shutting down gracefully...`);
+
+    const forceExitTimer = setTimeout(() => {
+      console.error("Forced shutdown after timeout.");
+      process.exit(1);
+    }, 10_000);
+    forceExitTimer.unref();
+
+    server.close(async (closeError) => {
+      if (closeError) {
+        console.error("Error closing HTTP server:", closeError.message);
+      }
+      try {
+        if (pool) {
+          await pool.end();
+        }
+        clearTimeout(forceExitTimer);
+        process.exit(closeError ? 1 : 0);
+      } catch (poolError) {
+        console.error(
+          "Error closing Postgres pool:",
+          poolError instanceof Error ? poolError.message : poolError
+        );
+        clearTimeout(forceExitTimer);
+        process.exit(1);
+      }
+    });
+  };
+
+  process.once("SIGTERM", () => shutdown("SIGTERM"));
+  process.once("SIGINT", () => shutdown("SIGINT"));
 }
 
 void start();

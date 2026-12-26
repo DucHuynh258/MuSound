@@ -1,7 +1,9 @@
 import { healthResponseSchema } from "@musound/shared";
 import cookieParser from "cookie-parser";
 import cors from "cors";
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
+import rateLimit from "express-rate-limit";
+import helmet from "helmet";
 import { checkDatabaseConnection } from "./db/index.js";
 import { env, resolveAllowedOrigins } from "./lib/env.js";
 import { createArtworkRouter } from "./routes/artwork.js";
@@ -21,6 +23,13 @@ import { type MusicProvider, createMusicProvider } from "./services/music.js";
 import { type SponsorBlockProvider, createSponsorBlockProvider } from "./services/sponsorblock.js";
 import { type StorageProvider, createStorageProvider } from "./services/storage.js";
 
+export interface RateLimitOverrides {
+  authMax?: number;
+  artworkMax?: number;
+  uploadMax?: number;
+  apiMax?: number;
+}
+
 export interface AppDependencies {
   storageProvider?: StorageProvider;
   musicProvider?: MusicProvider;
@@ -29,11 +38,39 @@ export interface AppDependencies {
   sponsorBlockProvider?: SponsorBlockProvider;
   artworkService?: ArtworkService;
   allowedOrigins?: string[];
+  checkDatabaseConnection?: typeof checkDatabaseConnection;
+  allowRegistration?: boolean;
+  registrationInviteCode?: string;
+  maxUserUploadBytes?: number;
+  enableRateLimit?: boolean;
+  rateLimitOverrides?: RateLimitOverrides;
+}
+
+function createApiRateLimiter(windowMs: number, max: number, skip?: (req: Request) => boolean) {
+  return rateLimit({
+    windowMs,
+    max,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    skip,
+    handler: (_req, res) => {
+      res.status(429).json({
+        error: "Quá nhiều yêu cầu, vui lòng thử lại sau.",
+        code: "RATE_LIMITED",
+      });
+    },
+  });
 }
 
 export function createApp(deps: AppDependencies = {}) {
   const app = express();
+  app.disable("x-powered-by");
   app.set("trust proxy", 1);
+  app.use(
+    helmet({
+      crossOriginResourcePolicy: { policy: "cross-origin" },
+    })
+  );
   const storageProvider = deps.storageProvider ?? createStorageProvider(env);
   const musicProvider = deps.musicProvider ?? createMusicProvider(env);
   const cacheManager =
@@ -77,6 +114,9 @@ export function createApp(deps: AppDependencies = {}) {
   app.use(express.json());
   app.use(cookieParser());
 
+  const healthCheckDb = deps.checkDatabaseConnection ?? checkDatabaseConnection;
+  const enableRateLimit = deps.enableRateLimit ?? env.NODE_ENV !== "test";
+
   app.get("/api/ping", (_req, res) => {
     res.status(200).json({
       status: "ok",
@@ -86,9 +126,10 @@ export function createApp(deps: AppDependencies = {}) {
   });
 
   app.get("/api/health", async (_req, res) => {
-    const dbCheck = await checkDatabaseConnection();
+    const dbCheck = await healthCheckDb();
+    const isDegraded = Boolean(env.DATABASE_URL) && !dbCheck.connected;
     const payload = healthResponseSchema.parse({
-      status: "ok",
+      status: isDegraded ? "degraded" : "ok",
       service: "musound-api",
       storageProvider: storageProvider.mode,
       databaseConfigured: Boolean(env.DATABASE_URL),
@@ -96,11 +137,43 @@ export function createApp(deps: AppDependencies = {}) {
       ...(dbCheck.postgresVersion ? { postgresVersion: dbCheck.postgresVersion } : {}),
       timestamp: new Date().toISOString(),
     });
-    res.json(payload);
+    res.status(isDegraded ? 503 : 200).json(payload);
   });
 
+  if (enableRateLimit) {
+    const apiLimiter = createApiRateLimiter(
+      60 * 1000,
+      deps.rateLimitOverrides?.apiMax ?? 300,
+      (req) => req.path === "/ping" || req.path === "/health"
+    );
+    const authLimiter = createApiRateLimiter(
+      15 * 60 * 1000,
+      deps.rateLimitOverrides?.authMax ?? 20
+    );
+    const artworkLimiter = createApiRateLimiter(
+      60 * 1000,
+      deps.rateLimitOverrides?.artworkMax ?? 120
+    );
+    const uploadLimiter = createApiRateLimiter(
+      15 * 60 * 1000,
+      deps.rateLimitOverrides?.uploadMax ?? 15
+    );
+
+    app.use("/api", apiLimiter);
+    app.use("/api/auth/login", authLimiter);
+    app.use("/api/auth/register", authLimiter);
+    app.use("/api/artwork", artworkLimiter);
+    app.use("/api/tracks/upload", uploadLimiter);
+  }
+
   app.use("/api/artwork", createArtworkRouter(artworkService));
-  app.use("/api/auth", createAuthRouter());
+  app.use(
+    "/api/auth",
+    createAuthRouter({
+      allowRegistration: deps.allowRegistration,
+      registrationInviteCode: deps.registrationInviteCode,
+    })
+  );
   app.use("/api/explore", createExploreRouter(musicProvider));
   app.use("/api/onboarding", createOnboardingRouter(musicProvider));
   app.use("/api/search", createSearchRouter(musicProvider));
@@ -111,13 +184,39 @@ export function createApp(deps: AppDependencies = {}) {
       musicProvider,
       cacheManager,
       lyricsProvider,
-      sponsorBlockProvider
+      sponsorBlockProvider,
+      { maxUserUploadBytes: deps.maxUserUploadBytes }
     )
   );
   app.use("/api/playlists", createPlaylistsRouter(cacheManager, musicProvider));
   app.use("/api/preferences", createPreferencesRouter());
   app.use("/api/recommendations", createRecommendationsRouter(musicProvider));
   app.use("/api", createLibraryRouter(cacheManager));
+
+  app.use("/api", (_req, res) => {
+    res.status(404).json({
+      error: "Không tìm thấy endpoint",
+      code: "NOT_FOUND",
+    });
+  });
+
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (res.headersSent) {
+      return;
+    }
+    if (err instanceof SyntaxError && (err as { status?: number }).status === 400) {
+      res.status(400).json({
+        error: "Dữ liệu JSON không hợp lệ",
+        code: "INVALID_JSON",
+      });
+      return;
+    }
+    console.error("Unhandled API error:", err instanceof Error ? err.stack ?? err.message : err);
+    res.status(500).json({
+      error: "Đã xảy ra lỗi máy chủ nội bộ",
+      code: "INTERNAL_ERROR",
+    });
+  });
 
   return app;
 }

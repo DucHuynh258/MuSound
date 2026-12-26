@@ -1,5 +1,6 @@
 import {
   type ApiErrorResponse,
+  type AuthConfigResponse,
   type AuthResponse,
   type CacheTriggerResponse,
   type CompleteOnboardingInput,
@@ -62,6 +63,23 @@ import { desktopBridge } from "./desktopBridge";
 
 export const DESKTOP_TOKEN_STORAGE_KEY = "musound_desktop_token";
 
+let desktopStreamToken: string | null = null;
+
+export function getDesktopStreamToken(): string | null {
+  if (!desktopBridge.isDesktop()) {
+    return null;
+  }
+  return desktopStreamToken && desktopStreamToken.trim().length > 0 ? desktopStreamToken : null;
+}
+
+export function setDesktopStreamToken(token: string | null): void {
+  if (!desktopBridge.isDesktop()) {
+    desktopStreamToken = null;
+    return;
+  }
+  desktopStreamToken = token && token.trim().length > 0 ? token.trim() : null;
+}
+
 export function getDesktopAuthToken(): string | null {
   if (!desktopBridge.isDesktop() || typeof window === "undefined") {
     return null;
@@ -91,6 +109,7 @@ export function setDesktopAuthToken(token: string | null): void {
 
 export function clearDesktopAuthToken(): void {
   setDesktopAuthToken(null);
+  setDesktopStreamToken(null);
 }
 
 function attachDesktopAuthHeader(headers: Headers): void {
@@ -109,8 +128,19 @@ function createDesktopClientHeaders(): HeadersInit | undefined {
   return { [DESKTOP_CLIENT_HEADER]: DESKTOP_CLIENT_VALUE };
 }
 
-export const API_BASE_URL =
-  process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "") || "http://localhost:4000";
+const RAW_API_URL = process.env.NEXT_PUBLIC_API_URL?.trim();
+
+function isSameOriginApiSetting(value: string | undefined): boolean {
+  if (!value) {
+    return false;
+  }
+  const normalized = value.trim().toLowerCase();
+  return normalized === "/" || normalized === "same-origin";
+}
+
+export const API_BASE_URL = isSameOriginApiSetting(RAW_API_URL)
+  ? ""
+  : RAW_API_URL?.replace(/\/+$/, "") || "http://localhost:4000";
 
 export function resolveApiBaseUrl(
   configuredBaseUrl: string = API_BASE_URL,
@@ -119,7 +149,11 @@ export function resolveApiBaseUrl(
       ? window.location?.hostname
       : undefined
 ): string {
-  const base = configuredBaseUrl.replace(/\/+$/, "");
+  const trimmed = configuredBaseUrl.trim();
+  if (trimmed === "" || isSameOriginApiSetting(trimmed)) {
+    return "";
+  }
+  const base = trimmed.replace(/\/+$/, "");
   if (!browserHostname) {
     return base;
   }
@@ -136,6 +170,17 @@ export function resolveApiBaseUrl(
     return base;
   }
   return base;
+}
+
+export function resolveAbsoluteApiBaseUrl(): string {
+  const base = resolveApiBaseUrl();
+  if (base) {
+    return base;
+  }
+  if (typeof window !== "undefined" && window.location?.origin) {
+    return window.location.origin.replace(/\/+$/, "");
+  }
+  return "";
 }
 
 export class ApiError extends Error {
@@ -202,14 +247,25 @@ export async function apiFetch<T>(path: string, init: RequestInit = {}): Promise
   return payload as T;
 }
 
+export async function fetchAuthConfig(): Promise<AuthConfigResponse> {
+  return apiFetch<AuthConfigResponse>("/api/auth/config", {
+    method: "GET",
+  });
+}
+
 export async function registerUser(input: RegisterInput): Promise<User> {
   const res = await apiFetch<AuthResponse>("/api/auth/register", {
     method: "POST",
     headers: createDesktopClientHeaders(),
     body: JSON.stringify(input),
   });
-  if (desktopBridge.isDesktop() && res.token) {
-    setDesktopAuthToken(res.token);
+  if (desktopBridge.isDesktop()) {
+    if (res.token) {
+      setDesktopAuthToken(res.token);
+    }
+    if (res.streamToken) {
+      setDesktopStreamToken(res.streamToken);
+    }
   }
   return res.user;
 }
@@ -220,8 +276,13 @@ export async function loginUser(input: LoginInput): Promise<User> {
     headers: createDesktopClientHeaders(),
     body: JSON.stringify(input),
   });
-  if (desktopBridge.isDesktop() && res.token) {
-    setDesktopAuthToken(res.token);
+  if (desktopBridge.isDesktop()) {
+    if (res.token) {
+      setDesktopAuthToken(res.token);
+    }
+    if (res.streamToken) {
+      setDesktopStreamToken(res.streamToken);
+    }
   }
   return res.user;
 }
@@ -229,7 +290,11 @@ export async function loginUser(input: LoginInput): Promise<User> {
 export async function fetchCurrentUser(): Promise<User> {
   const res = await apiFetch<AuthResponse>("/api/auth/me", {
     method: "GET",
+    headers: createDesktopClientHeaders(),
   });
+  if (desktopBridge.isDesktop() && res.streamToken) {
+    setDesktopStreamToken(res.streamToken);
+  }
   return res.user;
 }
 
@@ -492,7 +557,12 @@ export async function uploadTrack(input: UploadTrackInput): Promise<Track> {
 }
 
 export function getTrackStreamUrl(trackId: string): string {
-  return `${resolveApiBaseUrl()}/api/tracks/${encodeURIComponent(trackId)}/stream`;
+  const base = `${resolveApiBaseUrl()}/api/tracks/${encodeURIComponent(trackId)}/stream`;
+  const streamToken = getDesktopStreamToken();
+  if (streamToken) {
+    return `${base}?st=${encodeURIComponent(streamToken)}`;
+  }
+  return base;
 }
 
 export async function searchYouTube(

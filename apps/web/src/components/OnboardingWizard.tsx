@@ -255,13 +255,17 @@ export function OnboardingWizard({ open, mode, onClose }: OnboardingWizardProps)
   }
 
   function handleToggleGenre(item: MoodGenreItem) {
+    const exists = selectedGenres.some((g) => g.params === item.params || g.id === item.id);
+    if (!exists && selectedGenres.length >= MAX_TASTE_GENRES) {
+      showToast(`Bạn có thể chọn tối đa ${MAX_TASTE_GENRES} thể loại.`, { tone: "default" });
+      return;
+    }
     setSelectedGenres((prev) => {
-      const exists = prev.some((g) => g.params === item.params || g.id === item.id);
-      if (exists) {
+      const alreadySelected = prev.some((g) => g.params === item.params || g.id === item.id);
+      if (alreadySelected) {
         return prev.filter((g) => g.params !== item.params && g.id !== item.id);
       }
       if (prev.length >= MAX_TASTE_GENRES) {
-        showToast(`Bạn có thể chọn tối đa ${MAX_TASTE_GENRES} thể loại.`, { tone: "default" });
         return prev;
       }
       return [...prev, { id: item.id, title: item.title, params: item.params }];
@@ -269,14 +273,18 @@ export function OnboardingWizard({ open, mode, onClose }: OnboardingWizardProps)
   }
 
   function handleToggleArtist(candidate: ArtistCandidate) {
+    const key = candidate.id.toLowerCase();
+    const exists = selectedArtists.some((a) => a.id.toLowerCase() === key);
+    if (!exists && selectedArtists.length >= MAX_TASTE_ARTISTS) {
+      showToast(`Bạn có thể chọn tối đa ${MAX_TASTE_ARTISTS} nghệ sĩ.`, { tone: "default" });
+      return;
+    }
     setSelectedArtists((prev) => {
-      const key = candidate.id.toLowerCase();
-      const exists = prev.some((a) => a.id.toLowerCase() === key);
-      if (exists) {
+      const alreadySelected = prev.some((a) => a.id.toLowerCase() === key);
+      if (alreadySelected) {
         return prev.filter((a) => a.id.toLowerCase() !== key);
       }
       if (prev.length >= MAX_TASTE_ARTISTS) {
-        showToast(`Bạn có thể chọn tối đa ${MAX_TASTE_ARTISTS} nghệ sĩ.`, { tone: "default" });
         return prev;
       }
       return [

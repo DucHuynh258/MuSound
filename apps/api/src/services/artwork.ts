@@ -31,6 +31,8 @@ export interface ProcessedArtwork {
 export interface ArtworkServiceOptions {
   ffmpegPath?: string;
   fetchFn?: typeof fetch;
+  maxCropConcurrency?: number;
+  maxCropQueue?: number;
   cropFn?: (
     input: Buffer,
     options: { size: number; letterboxed: boolean; dimensions: ImageDimensions | null }
@@ -311,9 +313,38 @@ function cropWithFfmpeg(
 export function createArtworkService(options?: ArtworkServiceOptions): ArtworkService {
   const ffmpegPath = options?.ffmpegPath?.trim() || "ffmpeg";
   const fetchFn = options?.fetchFn ?? fetch;
-  const cropFn =
+  const maxCropConcurrency = Math.max(1, Math.floor(options?.maxCropConcurrency ?? 2));
+  const maxCropQueue = Math.max(0, Math.floor(options?.maxCropQueue ?? 16));
+  const rawCropFn =
     options?.cropFn ??
     ((input, cropOptions) => cropWithFfmpeg(ffmpegPath, input, cropOptions));
+
+  let activeCrops = 0;
+  const cropWaitQueue: Array<() => void> = [];
+
+  async function cropFn(
+    input: Buffer,
+    cropOptions: { size: number; letterboxed: boolean; dimensions: ImageDimensions | null }
+  ): Promise<Buffer> {
+    if (activeCrops >= maxCropConcurrency) {
+      if (cropWaitQueue.length >= maxCropQueue) {
+        throw new Error("Artwork crop queue saturated");
+      }
+      await new Promise<void>((resolve) => {
+        cropWaitQueue.push(resolve);
+      });
+    }
+    activeCrops += 1;
+    try {
+      return await rawCropFn(input, cropOptions);
+    } finally {
+      activeCrops = Math.max(0, activeCrops - 1);
+      const next = cropWaitQueue.shift();
+      if (next) {
+        next();
+      }
+    }
+  }
 
   const cache = new LRUCache<string, ProcessedArtwork>({
     max: 150,

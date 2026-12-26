@@ -1,6 +1,8 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
   DESKTOP_CLIENT_HEADER,
   DESKTOP_CLIENT_VALUE,
+  authConfigResponseSchema,
   loginInputSchema,
   registerInputSchema,
 } from "@musound/shared";
@@ -14,10 +16,26 @@ import {
   hashPassword,
   setSessionCookie,
   signSessionToken,
+  signStreamToken,
   toPublicUser,
   verifyPassword,
 } from "../lib/auth.js";
+import { env } from "../lib/env.js";
 import { requireAuth } from "../middleware/auth.js";
+
+export interface AuthRouterOptions {
+  allowRegistration?: boolean;
+  registrationInviteCode?: string;
+}
+
+function inviteCodesMatch(provided: string | undefined, expected: string): boolean {
+  if (!provided) {
+    return false;
+  }
+  const providedDigest = createHash("sha256").update(provided, "utf8").digest();
+  const expectedDigest = createHash("sha256").update(expected, "utf8").digest();
+  return timingSafeEqual(providedDigest, expectedDigest);
+}
 
 function formatZodError(error: ZodError) {
   const flattened = error.flatten();
@@ -41,8 +59,23 @@ function isDesktopClient(req: Request): boolean {
   return typeof header === "string" && header.trim().toLowerCase() === DESKTOP_CLIENT_VALUE;
 }
 
-export function createAuthRouter(): Router {
+export function createAuthRouter(options: AuthRouterOptions = {}): Router {
   const router = Router();
+  const allowRegistration = options.allowRegistration ?? env.ALLOW_REGISTRATION;
+  const registrationInviteCode = (
+    options.registrationInviteCode !== undefined
+      ? options.registrationInviteCode
+      : env.REGISTRATION_INVITE_CODE
+  )?.trim();
+
+  router.get("/config", (_req, res) => {
+    res.status(200).json(
+      authConfigResponseSchema.parse({
+        allowRegistration,
+        inviteCodeRequired: Boolean(registrationInviteCode),
+      })
+    );
+  });
 
   router.post("/register", async (req, res) => {
     if (!db) {
@@ -50,9 +83,28 @@ export function createAuthRouter(): Router {
       return;
     }
 
+    if (!allowRegistration) {
+      res.status(403).json({
+        error: "Đăng ký tài khoản mới hiện đang đóng",
+        code: "REGISTRATION_DISABLED",
+      });
+      return;
+    }
+
     const parsed = registerInputSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json(formatZodError(parsed.error));
+      return;
+    }
+
+    if (
+      registrationInviteCode &&
+      !inviteCodesMatch(parsed.data.inviteCode, registrationInviteCode)
+    ) {
+      res.status(403).json({
+        error: "Mã mời không hợp lệ hoặc bị thiếu",
+        code: "INVALID_INVITE_CODE",
+      });
       return;
     }
 
@@ -89,9 +141,15 @@ export function createAuthRouter(): Router {
 
       const token = signSessionToken({ sub: created.id, email: created.email });
       setSessionCookie(res, token);
-      res
-        .status(201)
-        .json(isDesktopClient(req) ? { user: toPublicUser(created), token } : { user: toPublicUser(created) });
+      res.status(201).json(
+        isDesktopClient(req)
+          ? {
+              user: toPublicUser(created),
+              token,
+              streamToken: signStreamToken({ sub: created.id, email: created.email }),
+            }
+          : { user: toPublicUser(created) }
+      );
     } catch (error) {
       if (isPgUniqueViolation(error)) {
         res.status(409).json({
@@ -142,12 +200,25 @@ export function createAuthRouter(): Router {
 
     const token = signSessionToken({ sub: user.id, email: user.email });
     setSessionCookie(res, token);
-    res
-      .status(200)
-      .json(isDesktopClient(req) ? { user: toPublicUser(user), token } : { user: toPublicUser(user) });
+    res.status(200).json(
+      isDesktopClient(req)
+        ? {
+            user: toPublicUser(user),
+            token,
+            streamToken: signStreamToken({ sub: user.id, email: user.email }),
+          }
+        : { user: toPublicUser(user) }
+    );
   });
 
   router.get("/me", requireAuth, (req, res) => {
+    if (isDesktopClient(req) && req.user) {
+      res.status(200).json({
+        user: req.user,
+        streamToken: signStreamToken({ sub: req.user.id, email: req.user.email }),
+      });
+      return;
+    }
     res.status(200).json({ user: req.user });
   });
 

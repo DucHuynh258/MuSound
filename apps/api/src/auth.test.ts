@@ -3,6 +3,7 @@ import {
   DESKTOP_CLIENT_HEADER,
   DESKTOP_CLIENT_VALUE,
   apiErrorSchema,
+  authConfigResponseSchema,
   authResponseSchema,
   logoutResponseSchema,
 } from "@musound/shared";
@@ -276,5 +277,102 @@ describe("Auth HTTP seam (/api/auth/*)", () => {
       secure: true,
       path: "/",
     });
+  });
+
+  it("GET /api/auth/config reflects allowRegistration and inviteCodeRequired and enforces them on register", async () => {
+    const closedApp = createApp({ allowRegistration: false });
+    const closedConfig = await request(closedApp).get("/api/auth/config");
+    expect(closedConfig.status).toBe(200);
+    expect(authConfigResponseSchema.parse(closedConfig.body)).toEqual({
+      allowRegistration: false,
+      inviteCodeRequired: false,
+    });
+
+    const closedReg = await request(closedApp).post("/api/auth/register").send({
+      email: uniqueEmail("closed"),
+      password: "secret-password",
+      displayName: "Blocked User",
+    });
+    expect(closedReg.status).toBe(403);
+    expect(closedReg.body.code).toBe("REGISTRATION_DISABLED");
+
+    const inviteApp = createApp({
+      allowRegistration: true,
+      registrationInviteCode: "MUSOUND-VIP-2026",
+    });
+    const inviteConfig = await request(inviteApp).get("/api/auth/config");
+    expect(inviteConfig.status).toBe(200);
+    expect(authConfigResponseSchema.parse(inviteConfig.body)).toEqual({
+      allowRegistration: true,
+      inviteCodeRequired: true,
+    });
+
+    const missingCode = await request(inviteApp).post("/api/auth/register").send({
+      email: uniqueEmail("missing-invite"),
+      password: "secret-password",
+      displayName: "No Code",
+    });
+    expect(missingCode.status).toBe(403);
+    expect(missingCode.body.code).toBe("INVALID_INVITE_CODE");
+
+    const wrongCode = await request(inviteApp).post("/api/auth/register").send({
+      email: uniqueEmail("wrong-invite"),
+      password: "secret-password",
+      displayName: "Wrong Code",
+      inviteCode: "WRONG",
+    });
+    expect(wrongCode.status).toBe(403);
+    expect(wrongCode.body.code).toBe("INVALID_INVITE_CODE");
+
+    const validEmail = uniqueEmail("valid-invite");
+    const validReg = await request(inviteApp).post("/api/auth/register").send({
+      email: validEmail,
+      password: "secret-password",
+      displayName: "Invited User",
+      inviteCode: "MUSOUND-VIP-2026",
+    });
+    expect(validReg.status).toBe(201);
+    expect(authResponseSchema.parse(validReg.body).user.email).toBe(validEmail);
+  });
+
+  it("issues scoped streamToken for desktop on register/login/me and rejects it on requireAuth routes", async () => {
+    const app = createApp();
+    const email = uniqueEmail("desktop-stream-token");
+
+    const regRes = await request(app)
+      .post("/api/auth/register")
+      .set(DESKTOP_CLIENT_HEADER, DESKTOP_CLIENT_VALUE)
+      .send({
+        email,
+        password: "secret-password",
+        displayName: "Desktop User",
+      });
+    expect(regRes.status).toBe(201);
+    const parsedReg = authResponseSchema.parse(regRes.body);
+    expect(typeof parsedReg.streamToken).toBe("string");
+    expect(parsedReg.streamToken).not.toBe(parsedReg.token);
+
+    const loginRes = await request(app)
+      .post("/api/auth/login")
+      .set(DESKTOP_CLIENT_HEADER, DESKTOP_CLIENT_VALUE)
+      .send({
+        email,
+        password: "secret-password",
+      });
+    expect(loginRes.status).toBe(200);
+    const parsedLogin = authResponseSchema.parse(loginRes.body);
+    expect(typeof parsedLogin.streamToken).toBe("string");
+
+    const meRes = await request(app)
+      .get("/api/auth/me")
+      .set(DESKTOP_CLIENT_HEADER, DESKTOP_CLIENT_VALUE)
+      .set("Authorization", `Bearer ${parsedLogin.token!}`);
+    expect(meRes.status).toBe(200);
+    expect(typeof authResponseSchema.parse(meRes.body).streamToken).toBe("string");
+
+    const streamTokenOnAuthRoute = await request(app)
+      .get("/api/auth/me")
+      .set("Authorization", `Bearer ${parsedLogin.streamToken!}`);
+    expect(streamTokenOnAuthRoute.status).toBe(401);
   });
 });

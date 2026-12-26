@@ -173,4 +173,68 @@ describe("GET /api/artwork", () => {
     expect(res.status).toBe(200);
     expect(Buffer.compare(res.body, maxres)).toBe(0);
   });
+
+  it("caps concurrent crop operations and falls back to raw image bytes when queue is full", async () => {
+    const maxres = makeMinimalJpeg(1280, 720);
+    const cropped = makeMinimalJpeg(800, 800);
+    let currentRunning = 0;
+    let peakRunning = 0;
+    const releases: Array<() => void> = [];
+
+    const fetchFn = vi.fn(async () => {
+      return new Response(new Uint8Array(maxres), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    });
+
+    const cropFn = vi.fn(async () => {
+      currentRunning += 1;
+      peakRunning = Math.max(peakRunning, currentRunning);
+      await new Promise<void>((resolve) => {
+        releases.push(resolve);
+      });
+      currentRunning -= 1;
+      return cropped;
+    });
+
+    const artworkService = createArtworkService({
+      fetchFn,
+      cropFn,
+      maxCropConcurrency: 1,
+      maxCropQueue: 1,
+    });
+
+    const p1 = artworkService.getSquareArtwork(
+      "https://i.ytimg.com/vi/vid11111111/hqdefault.jpg",
+      800
+    );
+    const p2 = artworkService.getSquareArtwork(
+      "https://i.ytimg.com/vi/vid22222222/hqdefault.jpg",
+      800
+    );
+    const p3 = artworkService.getSquareArtwork(
+      "https://i.ytimg.com/vi/vid33333333/hqdefault.jpg",
+      800
+    );
+
+    // Wait briefly so p1 enters cropFn, p2 queues, and p3 overflows queue and falls back
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    const r3 = await p3;
+    expect(r3).not.toBeNull();
+    expect(Buffer.compare(r3!.buffer, maxres)).toBe(0);
+    expect(peakRunning).toBe(1);
+
+    // Release queued crop jobs one by one
+    releases.shift()?.();
+    const r1 = await p1;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    releases.shift()?.();
+    const r2 = await p2;
+
+    expect(r1 && Buffer.compare(r1.buffer, cropped)).toBe(0);
+    expect(r2 && Buffer.compare(r2.buffer, cropped)).toBe(0);
+    expect(peakRunning).toBe(1);
+    expect(cropFn).toHaveBeenCalledTimes(2);
+  });
 });

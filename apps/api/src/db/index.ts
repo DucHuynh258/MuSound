@@ -5,7 +5,12 @@ import { env } from "../lib/env.js";
 import * as schema from "./schema.js";
 
 export const pool = env.DATABASE_URL
-  ? new Pool({ connectionString: env.DATABASE_URL })
+  ? new Pool({
+      connectionString: env.DATABASE_URL,
+      max: 10,
+      idleTimeoutMillis: 30_000,
+      connectionTimeoutMillis: 15_000,
+    })
   : null;
 
 if (pool) {
