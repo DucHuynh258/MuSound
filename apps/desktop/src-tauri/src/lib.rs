@@ -1,6 +1,7 @@
 mod local_library;
 mod offline_cache;
 mod tray;
+mod updater;
 mod utils;
 
 use local_library::{
@@ -262,9 +263,11 @@ fn clear_offline_cache(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(QuitState::default())
         .manage(OfflineCacheState::default())
         .manage(TrayState::default())
+        .manage(updater::PendingUpdateState::default())
         .invoke_handler(tauri::generate_handler![
             update_tray_state,
             pick_local_folder,
@@ -276,7 +279,10 @@ pub fn run() {
             get_offline_track_path,
             download_track_offline,
             delete_offline_track,
-            clear_offline_cache
+            clear_offline_cache,
+            updater::get_desktop_app_info,
+            updater::check_desktop_update,
+            updater::install_desktop_update
         ])
         .setup(|app| {
             tray::setup_tray(app.handle())?;

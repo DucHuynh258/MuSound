@@ -11,3 +11,7 @@ Default triage label vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`
 ### Domain docs
 
 Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/agents/domain.md`.
+
+## Deployment
+
+Production API (`apps/api`) is deployed on **Render** (superseding the earlier Hugging Face Spaces guide in `deploy/DEPLOY_FREE_CLOUD.md`); Web (`apps/web`) remains on static hosting (Cloudflare Pages).

@@ -27,6 +27,7 @@ import { desktopBridge } from "../lib/desktopBridge";
 import { clearHomeRecommendationsCache } from "../lib/homeRecommendations";
 import { formatExploreRegionLabel, shouldShowOnboardingWizard } from "../lib/onboarding";
 import { useAuthStore } from "../store/authStore";
+import { useDesktopUpdateStore } from "../store/desktopUpdateStore";
 import { useExploreStore } from "../store/exploreStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { useLocalLibraryStore } from "../store/localLibraryStore";
@@ -39,6 +40,7 @@ import { useSearchStore } from "../store/searchStore";
 import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
+import { DesktopUpdateBanner } from "./DesktopUpdateBanner";
 import { ExploreView } from "./ExploreView";
 import { ExternalCollectionDetailView } from "./ExternalCollectionDetailView";
 import { HomeView } from "./HomeView";
@@ -118,6 +120,15 @@ export function AppShell() {
   const loadLocalLibrary = useLocalLibraryStore((state) => state.loadLibrary);
   const loadOfflineCache = useOfflineStore((state) => state.loadOfflineCache);
   const subscribeDownloadProgress = useOfflineStore((state) => state.subscribeDownloadProgress);
+  const desktopVersion = useDesktopUpdateStore((state) => state.currentVersion);
+  const desktopUpdateStatus = useDesktopUpdateStore((state) => state.status);
+  const desktopAvailableUpdate = useDesktopUpdateStore((state) => state.availableUpdate);
+  const desktopUpdateProgress = useDesktopUpdateStore((state) => state.progress);
+  const desktopUpdateError = useDesktopUpdateStore((state) => state.error);
+  const loadDesktopAppInfo = useDesktopUpdateStore((state) => state.loadAppInfo);
+  const checkForDesktopUpdate = useDesktopUpdateStore((state) => state.checkForUpdate);
+  const installDesktopUpdate = useDesktopUpdateStore((state) => state.installUpdate);
+  const subscribeUpdateProgress = useDesktopUpdateStore((state) => state.subscribeProgress);
   const resetLyrics = useLyricsStore((state) => state.reset);
   const resetPlayer = usePlayerStore((state) => state.reset);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
@@ -165,9 +176,27 @@ export function AppShell() {
     }
     void loadLocalLibrary();
     void loadOfflineCache();
+    void loadDesktopAppInfo();
 
-    return subscribeDesktopListener(subscribeDownloadProgress);
-  }, [loadLocalLibrary, loadOfflineCache, subscribeDownloadProgress]);
+    const unsubDownload = subscribeDesktopListener(subscribeDownloadProgress);
+    const unsubUpdate = subscribeDesktopListener(subscribeUpdateProgress);
+    const updateCheckTimer = setTimeout(() => {
+      void checkForDesktopUpdate({ silent: true });
+    }, 2500);
+
+    return () => {
+      clearTimeout(updateCheckTimer);
+      unsubDownload();
+      unsubUpdate();
+    };
+  }, [
+    loadLocalLibrary,
+    loadOfflineCache,
+    loadDesktopAppInfo,
+    subscribeDownloadProgress,
+    subscribeUpdateProgress,
+    checkForDesktopUpdate,
+  ]);
 
   useEffect(() => {
     if (isOfflineMode && !user && !offlineInitializedRef.current) {
@@ -315,6 +344,28 @@ export function AppShell() {
   });
   const onboardingOpen = manualWizardMode !== null || shouldAutoShowOnboarding;
   const onboardingMode: "initial" | "edit" = manualWizardMode ?? "initial";
+  const isDesktopUpdateBusy =
+    desktopUpdateStatus === "checking" ||
+    desktopUpdateStatus === "downloading" ||
+    desktopUpdateStatus === "installing";
+  const desktopUpdateStatusText =
+    desktopUpdateStatus === "checking"
+      ? "Đang kiểm tra bản cập nhật..."
+      : desktopUpdateStatus === "up-to-date"
+        ? "Bạn đang dùng phiên bản mới nhất."
+        : desktopUpdateStatus === "unconfigured"
+          ? "Chưa cấu hình khóa ký cập nhật."
+          : desktopUpdateStatus === "installing"
+            ? "Đang cài đặt và khởi động lại..."
+            : desktopUpdateStatus === "downloading"
+              ? desktopUpdateProgress !== null
+                ? `Đang tải bản cập nhật (${desktopUpdateProgress}%)...`
+                : "Đang tải bản cập nhật..."
+              : desktopUpdateStatus === "error"
+                ? desktopUpdateError ?? "Không thể kiểm tra bản cập nhật."
+                : desktopAvailableUpdate
+                  ? `Có bản cập nhật mới v${desktopAvailableUpdate.version}.`
+                  : "Tự động kiểm tra bản mới từ GitHub Releases.";
 
   return (
     <div className="flex min-h-dvh flex-col overflow-x-clip min-[900px]:flex-row">
@@ -569,22 +620,91 @@ export function AppShell() {
 
         {/* Account footer inside Desktop Sidebar */}
         <div className="shrink-0 space-y-2 border-t border-[var(--separator)] pt-3">
-          <div className="flex items-center gap-2.5 px-1.5">
-            <span
-              aria-hidden="true"
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill-subtle)] text-[13px] font-semibold text-[var(--label)]"
+          {user ? (
+            <button
+              type="button"
+              onClick={handleOpenAccount}
+              className="apple-press flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-[var(--fill-subtle)]"
             >
-              {user ? initial : <WifiOff className="h-4 w-4 text-[var(--accent-text)]" />}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[14px] font-semibold text-[var(--label)]">
-                {displayName}
-              </p>
-              <p className="truncate text-[12px] text-[var(--label-2)]">
-                {user ? user.email : "Không kết nối máy chủ"}
-              </p>
+              <span
+                aria-hidden="true"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill-subtle)] text-[13px] font-semibold text-[var(--label)]"
+              >
+                {initial}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[14px] font-semibold text-[var(--label)]">
+                  {displayName}
+                </p>
+                <p className="truncate text-[12px] text-[var(--label-2)]">
+                  {user.email}
+                </p>
+              </div>
+            </button>
+          ) : (
+            <div className="flex items-center gap-2.5 px-1.5">
+              <span
+                aria-hidden="true"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--fill-subtle)] text-[13px] font-semibold text-[var(--label)]"
+              >
+                <WifiOff className="h-4 w-4 text-[var(--accent-text)]" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[14px] font-semibold text-[var(--label)]">
+                  {displayName}
+                </p>
+                <p className="truncate text-[12px] text-[var(--label-2)]">
+                  Không kết nối máy chủ
+                </p>
+              </div>
             </div>
-          </div>
+          )}
+
+          {isDesktop ? (
+            <div className="space-y-1 rounded-lg bg-[var(--fill-subtle)] px-2.5 py-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--label-2)]">
+                <span className="truncate font-medium">
+                  {desktopVersion ? `MuSound v${desktopVersion}` : "MuSound Desktop"}
+                </span>
+                <button
+                  type="button"
+                  disabled={isDesktopUpdateBusy}
+                  onClick={() => {
+                    if (desktopAvailableUpdate) {
+                      void installDesktopUpdate();
+                    } else {
+                      void checkForDesktopUpdate({ silent: false });
+                    }
+                  }}
+                  title={desktopUpdateError ?? undefined}
+                  className="apple-press shrink-0 font-semibold text-[var(--accent-text)] hover:opacity-80 disabled:opacity-60"
+                >
+                  {desktopUpdateStatus === "installing"
+                    ? "Đang cài..."
+                    : desktopUpdateStatus === "downloading"
+                      ? desktopUpdateProgress !== null
+                        ? `${desktopUpdateProgress}%`
+                        : "Đang tải..."
+                      : desktopUpdateStatus === "checking"
+                        ? "Đang kiểm tra..."
+                        : desktopAvailableUpdate
+                          ? `Cập nhật v${desktopAvailableUpdate.version}`
+                          : "Kiểm tra cập nhật"}
+                </button>
+              </div>
+              {desktopUpdateStatus === "up-to-date" ||
+              desktopUpdateStatus === "unconfigured" ||
+              desktopUpdateStatus === "error" ? (
+                <p className="truncate text-[11px] text-[var(--label-2)]">
+                  {desktopUpdateStatus === "up-to-date"
+                    ? "Đã mới nhất"
+                    : desktopUpdateStatus === "unconfigured"
+                      ? "Chưa cấu hình khóa ký"
+                      : desktopUpdateError ?? "Lỗi kiểm tra cập nhật"}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           {user ? (
             <button
@@ -657,6 +777,8 @@ export function AppShell() {
             </div>
           </div>
         ) : null}
+
+        <DesktopUpdateBanner isDesktop={isDesktop} />
 
         {offlineActive ? (
           <LibraryView
@@ -805,6 +927,75 @@ export function AppShell() {
                 </button>
               </div>
             </div>
+
+            {isDesktop ? (
+              <div className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)] p-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Download
+                        className="h-4 w-4 shrink-0 text-[var(--accent-text)]"
+                        aria-hidden="true"
+                      />
+                      <h2 className="text-[17px] font-semibold text-[var(--label)]">
+                        Ứng dụng Desktop
+                      </h2>
+                    </div>
+                    <p className="mt-1 text-[13px] text-[var(--label-2)]">
+                      {desktopVersion
+                        ? `Phiên bản hiện tại: v${desktopVersion}`
+                        : "Phiên bản Desktop (Tauri v2)"}
+                    </p>
+                    <p className="mt-1 text-[13px] text-[var(--label-2)]">
+                      {desktopUpdateStatusText}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-5 border-t border-[var(--separator)] pt-4">
+                  <button
+                    type="button"
+                    disabled={isDesktopUpdateBusy}
+                    onClick={() => {
+                      if (desktopAvailableUpdate) {
+                        void installDesktopUpdate();
+                      } else {
+                        void checkForDesktopUpdate({ silent: false });
+                      }
+                    }}
+                    className={`apple-press flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 text-[15px] font-semibold hover:opacity-90 disabled:opacity-60 ${
+                      desktopAvailableUpdate
+                        ? "text-white"
+                        : "bg-[var(--fill-subtle)] text-[var(--accent-text)]"
+                    }`}
+                    style={
+                      desktopAvailableUpdate
+                        ? { backgroundColor: "var(--accent-fill)" }
+                        : undefined
+                    }
+                  >
+                    {isDesktopUpdateBusy ? (
+                      <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>
+                      {desktopUpdateStatus === "installing"
+                        ? "Đang cài đặt..."
+                        : desktopUpdateStatus === "downloading"
+                          ? desktopUpdateProgress !== null
+                            ? `Đang tải ${desktopUpdateProgress}%...`
+                            : "Đang tải..."
+                          : desktopUpdateStatus === "checking"
+                            ? "Đang kiểm tra..."
+                            : desktopAvailableUpdate
+                              ? `Cập nhật ngay v${desktopAvailableUpdate.version}`
+                              : "Kiểm tra cập nhật"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </section>
         ) : activeTab === "explore" ? (
           <ExploreView

@@ -1,0 +1,84 @@
+name: Release Desktop (Windows)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publish-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate release secrets and config
+        shell: pwsh
+        env:
+          NEXT_PUBLIC_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:NEXT_PUBLIC_API_URL) -or -not ($env:NEXT_PUBLIC_API_URL -match '^https?://')) {
+            throw "Missing or invalid secret NEXT_PUBLIC_API_URL (must start with http:// or https://)."
+          }
+          if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            throw "Missing secret TAURI_SIGNING_PRIVATE_KEY."
+          }
+
+          $tauriConf = Get-Content -Raw "apps/desktop/src-tauri/tauri.conf.json" | ConvertFrom-Json
+          $pubkey = $tauriConf.plugins.updater.pubkey
+          if ([string]::IsNullOrWhiteSpace($pubkey) -or $pubkey.StartsWith("REPLACE_WITH_")) {
+            throw "apps/desktop/src-tauri/tauri.conf.json still has a placeholder plugins.updater.pubkey."
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq "tag") {
+            $expectedTag = "v$($tauriConf.version)"
+            if ($env:GITHUB_REF_NAME -ne $expectedTag) {
+              throw "Tag '$($env:GITHUB_REF_NAME)' does not match tauri.conf.json version '$($tauriConf.version)' (expected '$expectedTag')."
+            }
+          }
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "apps/desktop/src-tauri -> target"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared package
+        run: pnpm --filter @musound/shared build
+
+      - name: Build and publish Tauri Windows installer
+        uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NEXT_PUBLIC_API_URL: ${{ secrets.NEXT_PUBLIC_API_URL }}
+        with:
+          projectPath: apps/desktop
+          tagName: v__VERSION__
+          releaseName: "MuSound v__VERSION__"
+          releaseBody: "Bản phát hành MuSound Desktop v__VERSION__ cho Windows (NSIS). Người dùng đang cài bản cũ có thể cập nhật trực tiếp ngay trong ứng dụng."
+          releaseDraft: false
+          prerelease: false
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+          args: --bundles nsis
