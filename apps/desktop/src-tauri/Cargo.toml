@@ -1,6 +1,6 @@
 [package]
 name = "musound-desktop"
-version = "1.0.0"
+version = "1.0.1"
 description = "MuSound v2 Desktop Shell (Tauri v2)"
 authors = ["MuSound"]
 edition = "2021"
