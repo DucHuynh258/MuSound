@@ -15,6 +15,7 @@ import { likes, playHistory, tracks } from "../db/schema.js";
 import { requireAuth } from "../middleware/auth.js";
 import { type MusicProvider, StreamUnavailableError } from "../services/music.js";
 import { getUserPreferences } from "../services/preferences.js";
+import type { UserFeedCache } from "../services/userFeedCache.js";
 
 async function resolveRegion(rawRegion: unknown, userId: string): Promise<ExploreRegion> {
   if (typeof rawRegion === "string" && rawRegion.trim()) {
@@ -27,7 +28,10 @@ async function resolveRegion(rawRegion: unknown, userId: string): Promise<Explor
   return prefs.exploreRegion;
 }
 
-export function createExploreRouter(musicProvider: MusicProvider): Router {
+export function createExploreRouter(
+  musicProvider: MusicProvider,
+  userFeedCache?: UserFeedCache
+): Router {
   const router = Router();
 
   router.get("/", requireAuth, async (req, res) => {
@@ -107,6 +111,12 @@ export function createExploreRouter(musicProvider: MusicProvider): Router {
     }
 
     const userId = req.user!.id;
+    const cachedAlbums = userFeedCache?.getHomeAlbums(userId);
+    if (cachedAlbums) {
+      res.status(200).json(homeAlbumsResponseSchema.parse({ albums: cachedAlbums }));
+      return;
+    }
+
     const [recentRows, likedRows, prefs] = await Promise.all([
       db
         .select({
@@ -191,6 +201,7 @@ export function createExploreRouter(musicProvider: MusicProvider): Router {
       artistIds.length > 0
         ? await musicProvider.getAlbumsForArtists(seedSourceIds, artistNames, artistIds)
         : await musicProvider.getAlbumsForArtists(seedSourceIds, artistNames);
+    userFeedCache?.setHomeAlbums(userId, albums);
     res.status(200).json(homeAlbumsResponseSchema.parse({ albums }));
   });
 

@@ -7,7 +7,11 @@ import { db } from "../db/index.js";
 import { requireAuth } from "../middleware/auth.js";
 import { getUserPreferences, updateUserPreferences } from "../services/preferences.js";
 
-export function createPreferencesRouter(): Router {
+export interface PreferencesRouterOptions {
+  onUserActivity?: (userId: string) => void;
+}
+
+export function createPreferencesRouter(options: PreferencesRouterOptions = {}): Router {
   const router = Router();
 
   router.get("/", requireAuth, async (req, res) => {
@@ -48,6 +52,7 @@ export function createPreferencesRouter(): Router {
     }
 
     const preferences = await updateUserPreferences(req.user!.id, parsed.data);
+    options.onUserActivity?.(req.user!.id);
     res.status(200).json(userPreferencesResponseSchema.parse({ preferences }));
   });
 

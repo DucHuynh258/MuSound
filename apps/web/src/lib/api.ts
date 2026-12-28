@@ -568,6 +568,11 @@ export function getTrackStreamUrl(trackId: string): string {
   return base;
 }
 
+export function getTrackPreloadStreamUrl(trackId: string): string {
+  const base = getTrackStreamUrl(trackId);
+  return base.includes("?") ? `${base}&preload=1` : `${base}?preload=1`;
+}
+
 export async function searchYouTube(
   query: string,
   options?: { source?: SearchSource; type?: SearchFilterType }

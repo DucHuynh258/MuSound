@@ -49,7 +49,14 @@ async function findAccessibleTrack(
   return track;
 }
 
-export function createLibraryRouter(cacheManager: CacheManager): Router {
+export interface LibraryRouterOptions {
+  onUserActivity?: (userId: string) => void;
+}
+
+export function createLibraryRouter(
+  cacheManager: CacheManager,
+  options: LibraryRouterOptions = {}
+): Router {
   const router = Router();
 
   router.get("/likes", requireAuth, async (req, res) => {
@@ -101,6 +108,7 @@ export function createLibraryRouter(cacheManager: CacheManager): Router {
       .onConflictDoNothing();
 
     await clearTrackFeedback(userId, track.id);
+    options.onUserActivity?.(userId);
 
     let responseTrack = toPublicTrack(track);
     let cacheTriggered = false;
@@ -142,6 +150,7 @@ export function createLibraryRouter(cacheManager: CacheManager): Router {
     await db
       .delete(likes)
       .where(and(eq(likes.userId, userId), eq(likes.trackId, track.id)));
+    options.onUserActivity?.(userId);
 
     res.status(200).json(
       toggleLikeResponseSchema.parse({
@@ -265,6 +274,7 @@ export function createLibraryRouter(cacheManager: CacheManager): Router {
     }
 
     const recorded = await recordPlayHistory(userId, track.id);
+    options.onUserActivity?.(userId);
     res.status(201).json(
       recordHistoryResponseSchema.parse({
         recorded: true,
@@ -296,6 +306,7 @@ export function createLibraryRouter(cacheManager: CacheManager): Router {
     }
 
     const result = await applyTrackFeedback(userId, track.id, parsed.data.event);
+    options.onUserActivity?.(userId);
     res.status(200).json(recordTrackFeedbackResponseSchema.parse(result));
   });
 

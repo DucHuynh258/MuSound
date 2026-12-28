@@ -5,6 +5,7 @@ import {
   apiFetch,
   getDesktopAuthToken,
   getDesktopStreamToken,
+  getTrackPreloadStreamUrl,
   getTrackStreamUrl,
   loginUser,
   logoutUser,
@@ -150,6 +151,9 @@ describe("api desktop bearer auth integration", () => {
     expect(getDesktopAuthToken()).toBe("jwt-login-token");
     expect(getDesktopStreamToken()).toBe("st-login-token");
     expect(getTrackStreamUrl("track-42")).toContain("/api/tracks/track-42/stream?st=st-login-token");
+    expect(getTrackPreloadStreamUrl("track-42")).toContain(
+      "/api/tracks/track-42/stream?st=st-login-token&preload=1"
+    );
 
     await apiFetch("/api/auth/me", { method: "GET" });
     expect(new Headers(fetchMock.mock.calls[2]![1]?.headers).get("Authorization")).toBe(
@@ -175,6 +179,7 @@ describe("api desktop bearer auth integration", () => {
     expect(getDesktopStreamToken()).toBe("temp-st");
     setDesktopStreamToken(null);
     expect(getDesktopStreamToken()).toBeNull();
+    expect(getTrackPreloadStreamUrl("track-99")).toContain("/api/tracks/track-99/stream?preload=1");
   });
 });
 

@@ -71,12 +71,26 @@ export class CacheManager {
   private activeCount = 0;
   private readonly waitQueue: Array<() => void> = [];
   private evictionInFlight: Promise<number> | null = null;
+  private readonly invalidationListeners = new Set<(trackId: string) => void>();
 
   constructor(deps: CacheManagerDeps) {
     this.storageProvider = deps.storageProvider;
     this.musicProvider = deps.musicProvider;
     this.maxConcurrency = Math.max(1, Math.floor(deps.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY));
     this.maxCacheBytes = Math.max(0, Math.floor(deps.maxCacheBytes ?? 0));
+  }
+
+  onTrackInvalidated(listener: (trackId: string) => void): () => void {
+    this.invalidationListeners.add(listener);
+    return () => {
+      this.invalidationListeners.delete(listener);
+    };
+  }
+
+  private notifyTrackInvalidated(trackId: string): void {
+    for (const listener of this.invalidationListeners) {
+      listener(trackId);
+    }
   }
 
   private acquireSlot(): Promise<void> {
@@ -208,6 +222,7 @@ export class CacheManager {
         })
         .where(eq(tracks.id, trackId));
 
+      this.notifyTrackInvalidated(trackId);
       cachedSuccessfully = true;
     } catch (error) {
       console.error(
@@ -219,6 +234,7 @@ export class CacheManager {
         .set({ cacheStatus: "failed" })
         .where(eq(tracks.id, trackId))
         .catch(() => {});
+      this.notifyTrackInvalidated(trackId);
     } finally {
       if (readStream && !readStream.destroyed) {
         readStream.destroy();
@@ -327,6 +343,8 @@ export class CacheManager {
           cacheStatus: "none",
         })
         .where(and(eq(tracks.id, candidate.id), eq(tracks.storageKey, candidate.storageKey)));
+
+      this.notifyTrackInvalidated(candidate.id);
 
       const freed =
         typeof candidate.fileSizeBytes === "number" && Number.isFinite(candidate.fileSizeBytes)

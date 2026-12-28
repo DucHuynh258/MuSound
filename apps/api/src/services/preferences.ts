@@ -12,6 +12,7 @@ import {
   type UserPreferences,
 } from "@musound/shared";
 import { eq } from "drizzle-orm";
+import { LRUCache } from "lru-cache";
 import { db } from "../db/index.js";
 import { type UserPreferencesRow, userPreferences } from "../db/schema.js";
 import { normalizeText } from "./feedback.js";
@@ -19,6 +20,21 @@ import { normalizeText } from "./feedback.js";
 export const DEFAULT_DISCOVERY_MODE: DiscoveryMode = "balanced";
 export const DEFAULT_EXPLORE_REGION: ExploreRegion = "VN";
 export const DEFAULT_ONBOARDING_STATUS: OnboardingStatus = "pending";
+
+const PREFERENCES_CACHE_MAX_ITEMS = 500;
+const PREFERENCES_CACHE_TTL_MS = 5 * 60 * 1000;
+const preferencesCache = new LRUCache<string, UserPreferences>({
+  max: PREFERENCES_CACHE_MAX_ITEMS,
+  ttl: PREFERENCES_CACHE_TTL_MS,
+});
+
+export function clearUserPreferencesCache(userId?: string): void {
+  if (userId) {
+    preferencesCache.delete(userId);
+    return;
+  }
+  preferencesCache.clear();
+}
 
 function normalizeArtistNameKey(raw: string): string {
   return normalizeText(raw)
@@ -154,12 +170,18 @@ export async function getUserPreferences(userId: string): Promise<UserPreference
   if (!db) {
     return toPublicPreferences(undefined);
   }
+  const cached = preferencesCache.get(userId);
+  if (cached) {
+    return cached;
+  }
   const [row] = await db
     .select()
     .from(userPreferences)
     .where(eq(userPreferences.userId, userId))
     .limit(1);
-  return toPublicPreferences(row);
+  const result = toPublicPreferences(row);
+  preferencesCache.set(userId, result);
+  return result;
 }
 
 export async function updateUserPreferences(
@@ -226,7 +248,9 @@ export async function updateUserPreferences(
     })
     .returning();
 
-  return toPublicPreferences(row);
+  const result = toPublicPreferences(row);
+  preferencesCache.set(userId, result);
+  return result;
 }
 
 export async function completeOnboarding(

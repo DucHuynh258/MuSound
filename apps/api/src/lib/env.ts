@@ -54,6 +54,8 @@ const optionalTrimmedString = z
 
 const DEFAULT_CACHE_MAX_BYTES = 8 * 1024 * 1024 * 1024;
 const DEFAULT_MAX_USER_UPLOAD_BYTES = 500 * 1024 * 1024;
+const DEFAULT_PLAY_HISTORY_RETENTION_DAYS = 30;
+const DEFAULT_PLAY_HISTORY_MAX_PER_USER = 500;
 
 const envSchema = z
   .object({
@@ -80,6 +82,8 @@ const envSchema = z
     S3_BUCKET: z.string().optional(),
     S3_ACCESS_KEY_ID: z.string().optional(),
     S3_SECRET_ACCESS_KEY: z.string().optional(),
+    CDN_BASE_URL: optionalTrimmedString,
+    CDN_SIGNING_SECRET: optionalTrimmedString,
     YTDLP_PATH: z.string().default("yt-dlp"),
     FFMPEG_PATH: z.string().default("ffmpeg"),
     YTMUSIC_INNERTUBE_ENABLED: z.string().optional().transform(parseBooleanEnv),
@@ -89,6 +93,16 @@ const envSchema = z
     YTDLP_POT_PROVIDER_URL: optionalTrimmedString,
     CACHE_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(2),
     CACHE_MAX_BYTES: z.coerce.number().int().min(0).default(DEFAULT_CACHE_MAX_BYTES),
+    PLAY_HISTORY_RETENTION_DAYS: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .default(DEFAULT_PLAY_HISTORY_RETENTION_DAYS),
+    PLAY_HISTORY_MAX_PER_USER: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .default(DEFAULT_PLAY_HISTORY_MAX_PER_USER),
     ALLOW_REGISTRATION: z.string().optional().transform(parseBooleanEnv),
     REGISTRATION_INVITE_CODE: optionalTrimmedString,
     MAX_USER_UPLOAD_BYTES: z.coerce.number().int().min(0).default(DEFAULT_MAX_USER_UPLOAD_BYTES),
@@ -118,6 +132,29 @@ const envSchema = z
             message: `${key} is required when STORAGE_PROVIDER=s3`,
           });
         }
+      }
+    }
+    if (data.CDN_BASE_URL) {
+      let validCdnUrl = false;
+      try {
+        const parsed = new URL(data.CDN_BASE_URL);
+        validCdnUrl = parsed.protocol === "http:" || parsed.protocol === "https:";
+      } catch {
+        validCdnUrl = false;
+      }
+      if (!validCdnUrl) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["CDN_BASE_URL"],
+          message: "CDN_BASE_URL must be a valid http(s) URL",
+        });
+      }
+      if (!data.CDN_SIGNING_SECRET || data.CDN_SIGNING_SECRET.length < 16) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["CDN_SIGNING_SECRET"],
+          message: "CDN_SIGNING_SECRET (>= 16 chars) is required when CDN_BASE_URL is set",
+        });
       }
     }
   });

@@ -71,6 +71,13 @@
       "when": 1798230000000,
       "tag": "0009_play_history_played_at_idx",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798316400000,
+      "tag": "0010_performance_indexes",
+      "breakpoints": true
     }
   ]
 }

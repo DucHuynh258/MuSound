@@ -701,7 +701,42 @@ export async function getRecommendations({
   }
 
   const excludeIds = new Set<string>(rawExcludeIds);
-  const tasteSignals = providedTasteSignals ?? (await getUserTasteSignals(userId));
+  const seedIdSet = new Set<string>(limitedSeeds.map((seed) => seed.id));
+  const seedSourceIds = new Set<string>();
+  for (const seed of limitedSeeds) {
+    excludeIds.add(seed.id);
+    if (seed.sourceType === "youtube" && seed.sourceId) {
+      seedSourceIds.add(seed.sourceId.trim());
+    }
+  }
+
+  const youtubeSeeds = limitedSeeds.filter(
+    (seed): seed is TrackRow & { sourceId: string } =>
+      seed.sourceType === "youtube" && Boolean(seed.sourceId)
+  );
+  const initialNonSeedExcludeIds = Array.from(excludeIds).filter((id) => !seedIdSet.has(id));
+  const initialNonSeedExcludeSet = new Set<string>(initialNonSeedExcludeIds);
+  const needsPrefs =
+    !radio && providedTasteArtists === undefined && providedTasteArtistKeys === undefined;
+  const hasDiscoveryPool =
+    youtubeSeeds.length > 0 && typeof musicProvider.getDiscoveryPool === "function";
+
+  const [tasteSignals, loadedPrefs, initialExcludedRows, discoveryPoolsSettled] = await Promise.all([
+    providedTasteSignals ? Promise.resolve(providedTasteSignals) : getUserTasteSignals(userId),
+    needsPrefs ? getUserPreferences(userId) : Promise.resolve(null),
+    initialNonSeedExcludeIds.length > 0
+      ? database
+          .select({ sourceId: tracks.sourceId, title: tracks.title, artist: tracks.artist })
+          .from(tracks)
+          .where(inArray(tracks.id, initialNonSeedExcludeIds))
+      : Promise.resolve([]),
+    hasDiscoveryPool
+      ? Promise.allSettled(
+          youtubeSeeds.map((seed) => musicProvider.getDiscoveryPool!(seed.sourceId))
+        )
+      : Promise.resolve(null),
+  ]);
+
   for (const id of tasteSignals.suppressedTrackIds) {
     excludeIds.add(id);
   }
@@ -712,23 +747,14 @@ export async function getRecommendations({
     ? undefined
     : providedTasteArtistKeys;
 
-  if (!radio && providedTasteArtists === undefined && providedTasteArtistKeys === undefined) {
-    const prefs = await getUserPreferences(userId);
-    resolvedTasteArtists = prefs.tasteArtists;
+  if (needsPrefs && loadedPrefs) {
+    resolvedTasteArtists = loadedPrefs.tasteArtists;
     if (providedExploreRegion === undefined) {
-      resolvedExploreRegion = prefs.exploreRegion;
+      resolvedExploreRegion = loadedPrefs.exploreRegion;
     }
-    resolvedTasteArtistKeys = prefs.tasteArtists.map((artist) => artist.name);
+    resolvedTasteArtistKeys = loadedPrefs.tasteArtists.map((artist) => artist.name);
   } else if (!radio && resolvedTasteArtistKeys === undefined && resolvedTasteArtists.length > 0) {
     resolvedTasteArtistKeys = resolvedTasteArtists.map((artist) => artist.name);
-  }
-
-  const seedSourceIds = new Set<string>();
-  for (const seed of limitedSeeds) {
-    excludeIds.add(seed.id);
-    if (seed.sourceType === "youtube" && seed.sourceId) {
-      seedSourceIds.add(seed.sourceId.trim());
-    }
   }
 
   const seenSongKeys = new Set<string>();
@@ -736,16 +762,23 @@ export async function getRecommendations({
     seenSongKeys.add(songKey(seed.title, seed.artist));
   }
 
-  const nonSeedExcludeIds = Array.from(excludeIds).filter(
-    (id) => !limitedSeeds.some((seed) => seed.id === id)
-  );
   const excludedSourceIds = new Set<string>(seedSourceIds);
-  if (nonSeedExcludeIds.length > 0) {
-    const excludedRows = await database
+  for (const row of initialExcludedRows) {
+    if (row.sourceId) {
+      excludedSourceIds.add(row.sourceId.trim());
+    }
+    seenSongKeys.add(songKey(row.title, row.artist));
+  }
+
+  const extraSuppressedIds = Array.from(tasteSignals.suppressedTrackIds).filter(
+    (id) => !seedIdSet.has(id) && !initialNonSeedExcludeSet.has(id)
+  );
+  if (extraSuppressedIds.length > 0) {
+    const extraExcludedRows = await database
       .select({ sourceId: tracks.sourceId, title: tracks.title, artist: tracks.artist })
       .from(tracks)
-      .where(inArray(tracks.id, nonSeedExcludeIds));
-    for (const row of excludedRows) {
+      .where(inArray(tracks.id, extraSuppressedIds));
+    for (const row of extraExcludedRows) {
       if (row.sourceId) {
         excludedSourceIds.add(row.sourceId.trim());
       }
@@ -759,11 +792,6 @@ export async function getRecommendations({
   let gotFromProvider = false;
   let gotFromFallback = false;
 
-  const youtubeSeeds = limitedSeeds.filter(
-    (seed): seed is TrackRow & { sourceId: string } =>
-      seed.sourceType === "youtube" && Boolean(seed.sourceId)
-  );
-
   if (youtubeSeeds.length > 0) {
     const perSeedLimit = Math.min(
       MAX_RECOMMENDATION_LIMIT,
@@ -775,10 +803,8 @@ export async function getRecommendations({
     const seedLanguages = limitedSeeds.map((seed) =>
       detectTrackLanguage(seed.title, seed.artist)
     );
-    if (typeof musicProvider.getDiscoveryPool === "function") {
-      const settled = await Promise.allSettled(
-        youtubeSeeds.map((seed) => musicProvider.getDiscoveryPool!(seed.sourceId))
-      );
+    if (discoveryPoolsSettled) {
+      const settled = discoveryPoolsSettled;
       for (let i = 0; i < settled.length; i += 1) {
         const outcome = settled[i]!;
         const seed = youtubeSeeds[i]!;

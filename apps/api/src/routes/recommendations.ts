@@ -22,6 +22,7 @@ import {
   MAX_RECOMMENDATION_SEEDS,
   getRecommendations,
 } from "../services/recommendations.js";
+import type { UserFeedCache } from "../services/userFeedCache.js";
 
 const uuidSchema = z.string().uuid();
 
@@ -53,7 +54,10 @@ function parseLimit(raw: unknown, fallback = DEFAULT_RECOMMENDATION_LIMIT): numb
   return Math.min(MAX_RECOMMENDATION_LIMIT, Math.max(1, Math.floor(num)));
 }
 
-export function createRecommendationsRouter(musicProvider: MusicProvider): Router {
+export function createRecommendationsRouter(
+  musicProvider: MusicProvider,
+  userFeedCache?: UserFeedCache
+): Router {
   const router = Router();
 
   router.get("/home", requireAuth, async (req, res) => {
@@ -66,6 +70,14 @@ export function createRecommendationsRouter(musicProvider: MusicProvider): Route
     const limit = parseLimit(req.query.limit, DEFAULT_HOME_FEED_LIMIT);
     const refresh = req.query.refresh === "1" || req.query.refresh === "true";
 
+    if (!refresh) {
+      const cached = userFeedCache?.getHomeFeed(userId, limit);
+      if (cached) {
+        res.status(200).json(cached);
+        return;
+      }
+    }
+
     const feed = await getHomeRecommendationsFeed({
       musicProvider,
       userId,
@@ -73,7 +85,9 @@ export function createRecommendationsRouter(musicProvider: MusicProvider): Route
       refresh,
     });
 
-    res.status(200).json(homeFeedResponseSchema.parse(feed));
+    const parsed = homeFeedResponseSchema.parse(feed);
+    userFeedCache?.setHomeFeed(userId, limit, parsed);
+    res.status(200).json(parsed);
   });
 
   router.get("/", requireAuth, async (req, res) => {
@@ -89,7 +103,18 @@ export function createRecommendationsRouter(musicProvider: MusicProvider): Route
     }
 
     const userId = req.user!.id;
-    const rows = await db.select().from(tracks).where(inArray(tracks.id, seedIds));
+    const excludeIds = parseUuidList(req.query.exclude);
+    const limit = parseLimit(req.query.limit);
+    const radio = req.query.radio === "1" || req.query.radio === "true";
+
+    const rawMode = typeof req.query.mode === "string" ? req.query.mode.trim() : "";
+    const parsedMode = rawMode ? discoveryModeSchema.safeParse(rawMode) : null;
+    const needsPrefs = !parsedMode?.success || !radio;
+
+    const [rows, prefs] = await Promise.all([
+      db.select().from(tracks).where(inArray(tracks.id, seedIds)),
+      needsPrefs ? getUserPreferences(userId) : Promise.resolve(null),
+    ]);
     const rowById = new Map<string, TrackRow>();
     for (const row of rows) {
       if (row.sourceType === "upload" && row.uploadedBy !== userId) {
@@ -107,13 +132,6 @@ export function createRecommendationsRouter(musicProvider: MusicProvider): Route
       return;
     }
 
-    const excludeIds = parseUuidList(req.query.exclude);
-    const limit = parseLimit(req.query.limit);
-    const radio = req.query.radio === "1" || req.query.radio === "true";
-
-    const rawMode = typeof req.query.mode === "string" ? req.query.mode.trim() : "";
-    const parsedMode = rawMode ? discoveryModeSchema.safeParse(rawMode) : null;
-    const prefs = !parsedMode?.success || !radio ? await getUserPreferences(userId) : null;
     const mode = parsedMode && parsedMode.success ? parsedMode.data : prefs!.discoveryMode;
 
     const result = await getRecommendations({

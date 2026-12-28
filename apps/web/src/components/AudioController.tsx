@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { getTrackStreamUrl, probeTrackStream } from "../lib/api";
+import { getTrackPreloadStreamUrl, getTrackStreamUrl, probeTrackStream } from "../lib/api";
 import {
   clearPrimingAudio,
   isPrimingAudio,
@@ -21,12 +21,14 @@ import { resolveAudioErrorFallback } from "../lib/playbackFallback";
 import { useAuthStore } from "../store/authStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { useOfflineStore } from "../store/offlineStore";
-import { usePlayerStore } from "../store/playerStore";
+import { PREFETCH_REMAINING_SEC, usePlayerStore } from "../store/playerStore";
 import { useTracksStore } from "../store/tracksStore";
 import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
 
 export function AudioController() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const preloadAudioRef = useRef<HTMLAudioElement | null>(null);
+  const preloadedTrackIdRef = useRef<string | null>(null);
   const playbackControllerRef = useRef(createAudioPlaybackController());
   const recordedTrackIdRef = useRef<string | null>(null);
   const lastSeekSeqRef = useRef<number>(0);
@@ -169,6 +171,73 @@ export function AudioController() {
         duration: state.duration,
       });
     });
+  }, []);
+
+  useEffect(() => {
+    const clearPreload = (preloadAudio: HTMLAudioElement | null) => {
+      if (preloadedTrackIdRef.current !== null) {
+        preloadedTrackIdRef.current = null;
+        if (preloadAudio) {
+          preloadAudio.removeAttribute("src");
+          preloadAudio.load();
+        }
+      }
+    };
+
+    const evaluatePreload = (state: ReturnType<typeof usePlayerStore.getState>) => {
+      const preloadAudio = preloadAudioRef.current;
+      if (!preloadAudio) {
+        return;
+      }
+      if (
+        !state.currentTrack ||
+        state.playbackMode !== "audio" ||
+        useAuthStore.getState().isOfflineMode
+      ) {
+        clearPreload(preloadAudio);
+        return;
+      }
+
+      const nextUp = state.queue[1];
+      if (!nextUp || isLocalTrack(nextUp)) {
+        clearPreload(preloadAudio);
+        return;
+      }
+
+      if (preloadedTrackIdRef.current && preloadedTrackIdRef.current !== nextUp.id) {
+        clearPreload(preloadAudio);
+      }
+
+      const isCachedNext = nextUp.isCached || nextUp.cacheStatus === "cached";
+      if (!state.isPlaying || !isCachedNext) {
+        return;
+      }
+      if (useOfflineStore.getState().getOfflinePath(nextUp.id)) {
+        clearPreload(preloadAudio);
+        return;
+      }
+
+      const effectiveDuration =
+        state.currentTrack.durationSec > 0 ? state.currentTrack.durationSec : state.duration;
+      const shouldPreload =
+        effectiveDuration > 0 &&
+        effectiveDuration - state.currentTime <= PREFETCH_REMAINING_SEC;
+
+      if (shouldPreload && preloadedTrackIdRef.current !== nextUp.id) {
+        preloadedTrackIdRef.current = nextUp.id;
+        preloadAudio.src = getTrackPreloadStreamUrl(nextUp.id);
+        preloadAudio.load();
+      }
+    };
+
+    evaluatePreload(usePlayerStore.getState());
+    const unsubscribe = usePlayerStore.subscribe((state) => {
+      evaluatePreload(state);
+    });
+    return () => {
+      unsubscribe();
+      clearPreload(preloadAudioRef.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -329,6 +398,13 @@ export function AudioController() {
             });
           }
         }}
+      />
+      <audio
+        ref={preloadAudioRef}
+        preload="auto"
+        muted
+        aria-hidden="true"
+        tabIndex={-1}
       />
       <YouTubeIframePlayer />
     </>

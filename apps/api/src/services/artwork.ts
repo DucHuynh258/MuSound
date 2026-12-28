@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { LRUCache } from "lru-cache";
+import sharp from "sharp";
 
 const GOOGLE_THUMB_HOST_RE =
   /(?:^|\.)(?:lh3\.googleusercontent\.com|yt3\.ggpht\.com|yt3\.googleusercontent\.com)$/i;
@@ -310,14 +311,51 @@ function cropWithFfmpeg(
   });
 }
 
+async function cropWithSharp(
+  input: Buffer,
+  options: { size: number; letterboxed: boolean; dimensions: ImageDimensions | null }
+): Promise<Buffer> {
+  let width = options.dimensions?.width ?? 0;
+  let height = options.dimensions?.height ?? 0;
+  if (width <= 0 || height <= 0) {
+    const meta = await sharp(input).metadata();
+    width = meta.width ?? 0;
+    height = meta.height ?? 0;
+  }
+  if (width <= 0 || height <= 0) {
+    throw new Error("Unable to determine image dimensions for sharp crop");
+  }
+
+  const isFourByThree =
+    options.letterboxed && Math.abs(width / height - 4 / 3) < 0.06;
+  const cropSide = Math.max(
+    1,
+    Math.floor(isFourByThree ? Math.min(width, (width * 9) / 16) : Math.min(width, height))
+  );
+  const left = Math.max(0, Math.floor((width - cropSide) / 2));
+  const top = Math.max(0, Math.floor((height - cropSide) / 2));
+
+  return sharp(input)
+    .extract({ left, top, width: cropSide, height: cropSide })
+    .resize(options.size, options.size, { kernel: sharp.kernel.lanczos3 })
+    .jpeg({ quality: 85, mozjpeg: true })
+    .toBuffer();
+}
+
 export function createArtworkService(options?: ArtworkServiceOptions): ArtworkService {
   const ffmpegPath = options?.ffmpegPath?.trim() || "ffmpeg";
   const fetchFn = options?.fetchFn ?? fetch;
-  const maxCropConcurrency = Math.max(1, Math.floor(options?.maxCropConcurrency ?? 2));
+  const maxCropConcurrency = Math.max(1, Math.floor(options?.maxCropConcurrency ?? 4));
   const maxCropQueue = Math.max(0, Math.floor(options?.maxCropQueue ?? 16));
   const rawCropFn =
     options?.cropFn ??
-    ((input, cropOptions) => cropWithFfmpeg(ffmpegPath, input, cropOptions));
+    (async (input, cropOptions) => {
+      try {
+        return await cropWithSharp(input, cropOptions);
+      } catch {
+        return cropWithFfmpeg(ffmpegPath, input, cropOptions);
+      }
+    });
 
   let activeCrops = 0;
   const cropWaitQueue: Array<() => void> = [];

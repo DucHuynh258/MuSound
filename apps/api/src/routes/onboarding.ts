@@ -49,7 +49,14 @@ function parseGenreParams(raw: unknown): string[] {
   );
 }
 
-export function createOnboardingRouter(musicProvider: MusicProvider): Router {
+export interface OnboardingRouterOptions {
+  onUserActivity?: (userId: string) => void;
+}
+
+export function createOnboardingRouter(
+  musicProvider: MusicProvider,
+  options: OnboardingRouterOptions = {}
+): Router {
   const router = Router();
 
   router.get("/suggestions", requireAuth, async (req, res) => {
@@ -154,6 +161,7 @@ export function createOnboardingRouter(musicProvider: MusicProvider): Router {
       tasteArtists: normalizedArtists,
       tasteGenres: normalizedGenres,
     });
+    options.onUserActivity?.(req.user!.id);
     res.status(200).json(userPreferencesResponseSchema.parse({ preferences }));
   });
 
@@ -167,6 +175,7 @@ export function createOnboardingRouter(musicProvider: MusicProvider): Router {
     }
 
     const preferences = await skipOnboarding(req.user!.id);
+    options.onUserActivity?.(req.user!.id);
     res.status(200).json(userPreferencesResponseSchema.parse({ preferences }));
   });
 

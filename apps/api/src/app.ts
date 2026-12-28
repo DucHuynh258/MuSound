@@ -1,4 +1,5 @@
 import { healthResponseSchema } from "@musound/shared";
+import compression from "compression";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type NextFunction, type Request, type Response } from "express";
@@ -22,6 +23,7 @@ import { type LyricsProvider, createLyricsProvider } from "./services/lyrics.js"
 import { type MusicProvider, createMusicProvider } from "./services/music.js";
 import { type SponsorBlockProvider, createSponsorBlockProvider } from "./services/sponsorblock.js";
 import { type StorageProvider, createStorageProvider } from "./services/storage.js";
+import { type UserFeedCache, createUserFeedCache } from "./services/userFeedCache.js";
 
 export interface RateLimitOverrides {
   authMax?: number;
@@ -44,6 +46,7 @@ export interface AppDependencies {
   maxUserUploadBytes?: number;
   enableRateLimit?: boolean;
   rateLimitOverrides?: RateLimitOverrides;
+  userFeedCache?: UserFeedCache;
 }
 
 function createApiRateLimiter(windowMs: number, max: number, skip?: (req: Request) => boolean) {
@@ -97,6 +100,11 @@ export function createApp(deps: AppDependencies = {}) {
     )
   );
 
+  const userFeedCache = deps.userFeedCache ?? createUserFeedCache();
+  const invalidateUserFeed = (userId: string) => {
+    userFeedCache.invalidateUser(userId);
+  };
+
   app.locals.cacheManager = cacheManager;
 
   app.use(
@@ -113,6 +121,23 @@ export function createApp(deps: AppDependencies = {}) {
   );
   app.use(express.json());
   app.use(cookieParser());
+  app.use(
+    compression({
+      threshold: 1024,
+      filter: (req, res) => {
+        if (req.headers["x-no-compression"]) {
+          return false;
+        }
+        if (
+          /^\/api\/tracks\/[^/]+\/stream(?:\/|$)/.test(req.path) ||
+          req.path.startsWith("/api/artwork")
+        ) {
+          return false;
+        }
+        return compression.filter(req, res);
+      },
+    })
+  );
 
   const healthCheckDb = deps.checkDatabaseConnection ?? checkDatabaseConnection;
   const enableRateLimit = deps.enableRateLimit ?? env.NODE_ENV !== "test";
@@ -174,8 +199,8 @@ export function createApp(deps: AppDependencies = {}) {
       registrationInviteCode: deps.registrationInviteCode,
     })
   );
-  app.use("/api/explore", createExploreRouter(musicProvider));
-  app.use("/api/onboarding", createOnboardingRouter(musicProvider));
+  app.use("/api/explore", createExploreRouter(musicProvider, userFeedCache));
+  app.use("/api/onboarding", createOnboardingRouter(musicProvider, { onUserActivity: invalidateUserFeed }));
   app.use("/api/search", createSearchRouter(musicProvider));
   app.use(
     "/api/tracks",
@@ -185,13 +210,16 @@ export function createApp(deps: AppDependencies = {}) {
       cacheManager,
       lyricsProvider,
       sponsorBlockProvider,
-      { maxUserUploadBytes: deps.maxUserUploadBytes }
+      {
+        maxUserUploadBytes: deps.maxUserUploadBytes,
+        onUserActivity: invalidateUserFeed,
+      }
     )
   );
   app.use("/api/playlists", createPlaylistsRouter(cacheManager, musicProvider));
-  app.use("/api/preferences", createPreferencesRouter());
-  app.use("/api/recommendations", createRecommendationsRouter(musicProvider));
-  app.use("/api", createLibraryRouter(cacheManager));
+  app.use("/api/preferences", createPreferencesRouter({ onUserActivity: invalidateUserFeed }));
+  app.use("/api/recommendations", createRecommendationsRouter(musicProvider, userFeedCache));
+  app.use("/api", createLibraryRouter(cacheManager, { onUserActivity: invalidateUserFeed }));
 
   app.use("/api", (_req, res) => {
     res.status(404).json({

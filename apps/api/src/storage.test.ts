@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -114,5 +115,55 @@ describe("S3StorageProvider", () => {
     expect(parsed.pathname).toContain("/musound-private/uploads/user-1/track.m4a");
     expect(parsed.searchParams.get("X-Amz-Expires")).toBe("3600");
     expect(parsed.searchParams.get("X-Amz-Signature")).toBeTruthy();
+  });
+
+  it("caches default-TTL signed URLs and skips cache for custom TTLs", async () => {
+    const s3 = new S3StorageProvider({
+      endpoint: "https://s3.us-west-004.backblazeb2.com",
+      region: "us-west-004",
+      bucket: "musound-private",
+      accessKeyId: "test-key-id",
+      secretAccessKey: "test-secret-key",
+    });
+
+    const first = await s3.getSignedReadUrl("tracks/youtube/abc.m4a", 3600);
+    const second = await s3.getSignedReadUrl("tracks/youtube/abc.m4a", 3600);
+    expect(second).toBe(first);
+
+    const customTtl = await s3.getSignedReadUrl("tracks/youtube/abc.m4a", 600);
+    expect(customTtl).not.toBe(first);
+    expect(new URL(customTtl).searchParams.get("X-Amz-Expires")).toBe("600");
+  });
+
+  it("generates verifiable HMAC-SHA256 CDN URLs when CDN config is provided", async () => {
+    const secret = "super-secret-cdn-signing-key-1234";
+    const s3 = new S3StorageProvider({
+      endpoint: "https://s3.us-west-004.backblazeb2.com",
+      region: "us-west-004",
+      bucket: "musound-private",
+      accessKeyId: "test-key-id",
+      secretAccessKey: "test-secret-key",
+      cdnBaseUrl: "https://cdn.musound.example.com/",
+      cdnSigningSecret: secret,
+    });
+
+    const key = "tracks/youtube/dQw4w9WgXcQ.m4a";
+    const url = await s3.getSignedReadUrl(key, 3600);
+    const parsed = new URL(url);
+    expect(parsed.origin).toBe("https://cdn.musound.example.com");
+    expect(parsed.pathname).toBe(`/${key}`);
+
+    const exp = parsed.searchParams.get("exp");
+    const sig = parsed.searchParams.get("sig");
+    expect(exp).toMatch(/^\d+$/);
+    expect(sig).toBeTruthy();
+
+    const expectedSig = createHmac("sha256", secret)
+      .update(`${key}:${exp}`)
+      .digest("base64url");
+    expect(sig).toBe(expectedSig);
+
+    // Default TTL returns the exact cached URL
+    expect(await s3.getSignedReadUrl(key, 3600)).toBe(url);
   });
 });

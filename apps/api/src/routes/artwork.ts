@@ -25,7 +25,7 @@ export function createArtworkRouter(artworkService: ArtworkService) {
     }
 
     res.setHeader("Content-Type", result.contentType);
-    res.setHeader("Cache-Control", "public, max-age=86400");
+    res.setHeader("Cache-Control", "public, max-age=604800, immutable");
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.status(200).send(result.buffer);

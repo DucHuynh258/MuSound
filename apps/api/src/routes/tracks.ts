@@ -24,6 +24,7 @@ import {
 } from "@musound/shared";
 import { and, desc, eq, or, sql } from "drizzle-orm";
 import { type NextFunction, type Request, type Response, Router } from "express";
+import { LRUCache } from "lru-cache";
 import multer from "multer";
 import { z } from "zod";
 import { db } from "../db/index.js";
@@ -163,7 +164,21 @@ function handleSingleUpload(req: Request, res: Response, next: NextFunction): vo
 
 export interface TracksRouterOptions {
   maxUserUploadBytes?: number;
+  onUserActivity?: (userId: string) => void;
 }
+
+interface StreamTrackMeta {
+  id: string;
+  sourceType: string;
+  sourceId: string | null;
+  storageKey: string | null;
+  mimeType: string | null;
+  cacheStatus: string;
+  uploadedBy: string | null;
+}
+
+const STREAM_TRACK_CACHE_MAX_ITEMS = 1000;
+const STREAM_TRACK_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export function createTracksRouter(
   storageProvider: StorageProvider,
@@ -189,6 +204,36 @@ export function createTracksRouter(
     );
   const resolvedSponsorBlockProvider = sponsorBlockProvider ?? createSponsorBlockProvider();
   const inFlightLyricsRevalidations = new Set<string>();
+  const streamTrackCache = new LRUCache<string, StreamTrackMeta>({
+    max: STREAM_TRACK_CACHE_MAX_ITEMS,
+    ttl: STREAM_TRACK_CACHE_TTL_MS,
+  });
+
+  if (typeof resolvedCacheManager.onTrackInvalidated === "function") {
+    resolvedCacheManager.onTrackInvalidated((trackId) => {
+      streamTrackCache.delete(trackId);
+    });
+  }
+
+  async function dispatchPlayHistory(userId: string, trackId: string): Promise<void> {
+    options.onUserActivity?.(userId);
+    const task = recordPlayHistory(userId, trackId).catch(() => {});
+    if (env.NODE_ENV === "test") {
+      await task;
+    }
+  }
+
+  function primeStreamTrackCache(track: StreamTrackMeta): void {
+    streamTrackCache.set(track.id, {
+      id: track.id,
+      sourceType: track.sourceType,
+      sourceId: track.sourceId,
+      storageKey: track.storageKey,
+      mimeType: track.mimeType,
+      cacheStatus: track.cacheStatus,
+      uploadedBy: track.uploadedBy,
+    });
+  }
 
   async function resolveEffectiveDurationSec(
     track: { sourceType: string; sourceId: string | null; durationSec: number },
@@ -291,6 +336,83 @@ export function createTracksRouter(
     };
 
     const extractedId = extractYouTubeVideoId(parsed.data.url);
+    const upsertYouTubeCandidate = async (candidate: {
+      sourceId: string;
+      title: string;
+      artist: string;
+      durationSec: number;
+      thumbnailUrl: string | null;
+    }) => {
+      const [row] = await db!
+        .insert(tracks)
+        .values({
+          sourceType: "youtube",
+          sourceId: candidate.sourceId,
+          title: candidate.title,
+          artist: candidate.artist,
+          durationSec: candidate.durationSec,
+          thumbnailUrl: candidate.thumbnailUrl,
+          storageKey: null,
+          mimeType: null,
+          fileSizeBytes: null,
+          cacheStatus: "none",
+          uploadedBy: null,
+        })
+        .onConflictDoUpdate({
+          target: tracks.sourceId,
+          set: {
+            sourceId: sql`${tracks.sourceId}`,
+          },
+        })
+        .returning({
+          id: tracks.id,
+          sourceType: tracks.sourceType,
+          sourceId: tracks.sourceId,
+          title: tracks.title,
+          artist: tracks.artist,
+          durationSec: tracks.durationSec,
+          thumbnailUrl: tracks.thumbnailUrl,
+          storageKey: tracks.storageKey,
+          mimeType: tracks.mimeType,
+          fileSizeBytes: tracks.fileSizeBytes,
+          cacheStatus: tracks.cacheStatus,
+          uploadedBy: tracks.uploadedBy,
+          createdAt: tracks.createdAt,
+          inserted: sql<boolean>`(xmax = 0)`,
+        });
+
+      if (!row) {
+        return null;
+      }
+      const { inserted, ...trackRow } = row;
+      return { trackRow, inserted: Boolean(inserted) };
+    };
+
+    if (extractedId && parsed.data.title && parsed.data.artist) {
+      const result = await upsertYouTubeCandidate({
+        sourceId: extractedId,
+        title: parsed.data.title,
+        artist: parsed.data.artist,
+        durationSec: parsed.data.durationSec ?? 0,
+        thumbnailUrl: sanitizeThumbnailUrl(parsed.data.thumbnailUrl, extractedId),
+      });
+
+      if (!result) {
+        res.status(500).json({
+          error: "Không thể lưu thông tin bài hát YouTube lúc này",
+          code: "INTERNAL_ERROR",
+        });
+        return;
+      }
+
+      primeStreamTrackCache(result.trackRow);
+      prewarmTrackStream(result.trackRow);
+      res
+        .status(result.inserted ? 201 : 200)
+        .json(trackResponseSchema.parse({ track: toPublicTrack(result.trackRow) }));
+      return;
+    }
+
     if (extractedId) {
       const [existing] = await db
         .select()
@@ -298,6 +420,7 @@ export function createTracksRouter(
         .where(eq(tracks.sourceId, extractedId))
         .limit(1);
       if (existing) {
+        primeStreamTrackCache(existing);
         prewarmTrackStream(existing);
         res.status(200).json(trackResponseSchema.parse({ track: toPublicTrack(existing) }));
         return;
@@ -305,71 +428,22 @@ export function createTracksRouter(
     }
 
     let candidate;
-    if (extractedId && parsed.data.title && parsed.data.artist) {
-      candidate = {
-        sourceId: extractedId,
-        title: parsed.data.title,
-        artist: parsed.data.artist,
-        durationSec: parsed.data.durationSec ?? 0,
-        thumbnailUrl: sanitizeThumbnailUrl(parsed.data.thumbnailUrl, extractedId),
-        webpageUrl: `https://www.youtube.com/watch?v=${encodeURIComponent(extractedId)}`,
-      };
-    } else {
-      try {
-        candidate = await musicProvider.resolveUrl(parsed.data.url);
-      } catch (error) {
-        if (error instanceof StreamUnavailableError) {
-          res.status(503).json({
-            code: STREAM_UNAVAILABLE,
-            message: error.message,
-            error: error.message,
-          });
-          return;
-        }
-        throw error;
+    try {
+      candidate = await musicProvider.resolveUrl(parsed.data.url);
+    } catch (error) {
+      if (error instanceof StreamUnavailableError) {
+        res.status(503).json({
+          code: STREAM_UNAVAILABLE,
+          message: error.message,
+          error: error.message,
+        });
+        return;
       }
+      throw error;
     }
 
-    const [existingByResolvedId] = await db
-      .select()
-      .from(tracks)
-      .where(eq(tracks.sourceId, candidate.sourceId))
-      .limit(1);
-    if (existingByResolvedId) {
-      prewarmTrackStream(existingByResolvedId);
-      res
-        .status(200)
-        .json(trackResponseSchema.parse({ track: toPublicTrack(existingByResolvedId) }));
-      return;
-    }
-
-    const [upserted] = await db
-      .insert(tracks)
-      .values({
-        sourceType: "youtube",
-        sourceId: candidate.sourceId,
-        title: candidate.title,
-        artist: candidate.artist,
-        durationSec: candidate.durationSec,
-        thumbnailUrl: candidate.thumbnailUrl,
-        storageKey: null,
-        mimeType: null,
-        fileSizeBytes: null,
-        cacheStatus: "none",
-        uploadedBy: null,
-      })
-      .onConflictDoUpdate({
-        target: tracks.sourceId,
-        set: {
-          title: candidate.title,
-          artist: candidate.artist,
-          durationSec: candidate.durationSec,
-          thumbnailUrl: candidate.thumbnailUrl,
-        },
-      })
-      .returning();
-
-    if (!upserted) {
+    const result = await upsertYouTubeCandidate(candidate);
+    if (!result) {
       res.status(500).json({
         error: "Không thể lưu thông tin bài hát YouTube lúc này",
         code: "INTERNAL_ERROR",
@@ -377,8 +451,11 @@ export function createTracksRouter(
       return;
     }
 
-    prewarmTrackStream(upserted);
-    res.status(201).json(trackResponseSchema.parse({ track: toPublicTrack(upserted) }));
+    primeStreamTrackCache(result.trackRow);
+    prewarmTrackStream(result.trackRow);
+    res
+      .status(result.inserted ? 201 : 200)
+      .json(trackResponseSchema.parse({ track: toPublicTrack(result.trackRow) }));
   });
 
   router.post("/upload", requireAuth, handleSingleUpload, async (req, res) => {
@@ -486,6 +563,7 @@ export function createTracksRouter(
           return;
         }
 
+        primeStreamTrackCache(created);
         res.status(201).json({ track: toPublicTrack(created) });
       } catch (error) {
         await storageProvider.deleteObject(storageKey).catch(() => {});
@@ -513,15 +591,28 @@ export function createTracksRouter(
       return;
     }
 
-    const [track] = await db
-      .select()
-      .from(tracks)
-      .where(eq(tracks.id, parsedId.data))
-      .limit(1);
-
+    let track = streamTrackCache.get(parsedId.data);
     if (!track) {
-      res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
-      return;
+      const [row] = await db
+        .select({
+          id: tracks.id,
+          sourceType: tracks.sourceType,
+          sourceId: tracks.sourceId,
+          storageKey: tracks.storageKey,
+          mimeType: tracks.mimeType,
+          cacheStatus: tracks.cacheStatus,
+          uploadedBy: tracks.uploadedBy,
+        })
+        .from(tracks)
+        .where(eq(tracks.id, parsedId.data))
+        .limit(1);
+
+      if (!row) {
+        res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
+        return;
+      }
+      track = row;
+      streamTrackCache.set(parsedId.data, row);
     }
 
     if (track.sourceType === "upload" && track.uploadedBy !== req.user!.id) {
@@ -533,6 +624,8 @@ export function createTracksRouter(
     }
 
     const isProbe = req.query.probe === "1" || req.headers["x-musound-probe"] === "1";
+    const isPreload = req.query.preload === "1" || req.headers["x-musound-preload"] === "1";
+    const skipHistory = isProbe || isPreload;
 
     if (!track.storageKey || track.cacheStatus !== "cached") {
       if (track.sourceType === "youtube" && !track.storageKey) {
@@ -619,8 +712,8 @@ export function createTracksRouter(
           return;
         }
 
-        if (shouldRecordStreamHistory(req.method, req.headers.range, isProbe)) {
-          await recordPlayHistory(req.user!.id, track.id).catch(() => {});
+        if (shouldRecordStreamHistory(req.method, req.headers.range, skipHistory)) {
+          await dispatchPlayHistory(req.user!.id, track.id);
         }
 
         res.on("close", () => {
@@ -659,8 +752,8 @@ export function createTracksRouter(
       DEFAULT_SIGNED_URL_EXPIRES_SEC
     );
     if (signedUrl) {
-      if (shouldRecordStreamHistory(req.method, req.headers.range, isProbe)) {
-        await recordPlayHistory(req.user!.id, track.id).catch(() => {});
+      if (shouldRecordStreamHistory(req.method, req.headers.range, skipHistory)) {
+        await dispatchPlayHistory(req.user!.id, track.id);
       }
       res.redirect(302, signedUrl);
       return;
@@ -700,8 +793,8 @@ export function createTracksRouter(
       return;
     }
 
-    if (shouldRecordStreamHistory(req.method, req.headers.range, isProbe)) {
-      await recordPlayHistory(req.user!.id, track.id).catch(() => {});
+    if (shouldRecordStreamHistory(req.method, req.headers.range, skipHistory)) {
+      await dispatchPlayHistory(req.user!.id, track.id);
     }
 
     const streamResult = await storageProvider.openReadStream(

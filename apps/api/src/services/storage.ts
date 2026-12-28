@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import path from "node:path";
@@ -11,9 +12,12 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { LRUCache } from "lru-cache";
 import type { Env } from "../lib/env.js";
 
 export const DEFAULT_SIGNED_URL_EXPIRES_SEC = 3600;
+const SIGNED_URL_CACHE_MAX_ITEMS = 1000;
+const SIGNED_URL_CACHE_TTL_MS = 10 * 60 * 1000;
 
 export interface PutObjectInput {
   key: string;
@@ -246,15 +250,27 @@ export interface S3StorageConfig {
   bucket: string;
   accessKeyId: string;
   secretAccessKey: string;
+  cdnBaseUrl?: string;
+  cdnSigningSecret?: string;
 }
 
 export class S3StorageProvider implements StorageProvider {
   readonly mode = "s3" as const;
   private readonly client: S3Client;
   private readonly bucket: string;
+  private readonly cdnBaseUrl: string | null;
+  private readonly cdnSigningSecret: string | null;
+  private readonly signedUrlCache = new LRUCache<string, string>({
+    max: SIGNED_URL_CACHE_MAX_ITEMS,
+    ttl: SIGNED_URL_CACHE_TTL_MS,
+  });
 
   constructor(config: S3StorageConfig) {
     this.bucket = config.bucket;
+    this.cdnBaseUrl = config.cdnBaseUrl?.trim()
+      ? config.cdnBaseUrl.trim().replace(/\/+$/, "")
+      : null;
+    this.cdnSigningSecret = config.cdnSigningSecret?.trim() || null;
     this.client = new S3Client({
       endpoint: config.endpoint,
       region: config.region,
@@ -276,6 +292,7 @@ export class S3StorageProvider implements StorageProvider {
         ContentLength: input.contentLength,
       })
     );
+    this.signedUrlCache.delete(input.key);
   }
 
   async exists(key: string): Promise<boolean> {
@@ -290,20 +307,47 @@ export class S3StorageProvider implements StorageProvider {
         Key: key,
       })
     );
+    this.signedUrlCache.delete(key);
+  }
+
+  private signCdnReadUrl(key: string, expiresInSeconds: number): string {
+    const normalizedKey = key.replace(/\\/g, "/").replace(/^\/+/, "");
+    const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
+    const sig = createHmac("sha256", this.cdnSigningSecret!)
+      .update(`${normalizedKey}:${exp}`)
+      .digest("base64url");
+    const encodedKey = normalizedKey.split("/").map(encodeURIComponent).join("/");
+    return `${this.cdnBaseUrl}/${encodedKey}?exp=${exp}&sig=${sig}`;
   }
 
   async getSignedReadUrl(
     key: string,
     expiresInSeconds = DEFAULT_SIGNED_URL_EXPIRES_SEC
   ): Promise<string> {
-    return getSignedUrl(
-      this.client,
-      new GetObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-      }),
-      { expiresIn: expiresInSeconds }
-    );
+    const canCache = expiresInSeconds === DEFAULT_SIGNED_URL_EXPIRES_SEC;
+    if (canCache) {
+      const cached = this.signedUrlCache.get(key);
+      if (cached) {
+        return cached;
+      }
+    }
+
+    const url =
+      this.cdnBaseUrl && this.cdnSigningSecret
+        ? this.signCdnReadUrl(key, expiresInSeconds)
+        : await getSignedUrl(
+            this.client,
+            new GetObjectCommand({
+              Bucket: this.bucket,
+              Key: key,
+            }),
+            { expiresIn: expiresInSeconds }
+          );
+
+    if (canCache) {
+      this.signedUrlCache.set(key, url);
+    }
+    return url;
   }
 
   async statObject(key: string): Promise<StoredObjectStat | null> {
@@ -372,6 +416,8 @@ export function createStorageProvider(env: Env): StorageProvider {
       bucket: env.S3_BUCKET!,
       accessKeyId: env.S3_ACCESS_KEY_ID!,
       secretAccessKey: env.S3_SECRET_ACCESS_KEY!,
+      cdnBaseUrl: env.CDN_BASE_URL,
+      cdnSigningSecret: env.CDN_SIGNING_SECRET,
     });
   }
   return new LocalStorageProvider(env.LOCAL_STORAGE_DIR);

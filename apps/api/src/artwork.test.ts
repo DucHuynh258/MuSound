@@ -1,3 +1,4 @@
+import sharp from "sharp";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
@@ -126,7 +127,8 @@ describe("GET /api/artwork", () => {
 
     expect(res1.status).toBe(200);
     expect(res1.headers["content-type"]).toContain("image/jpeg");
-    expect(res1.headers["cache-control"]).toContain("max-age=86400");
+    expect(res1.headers["cache-control"]).toContain("max-age=604800");
+    expect(res1.headers["cache-control"]).toContain("immutable");
     expect(res1.headers["cross-origin-resource-policy"]).toBe("cross-origin");
     expect(Buffer.compare(res1.body, croppedSquare)).toBe(0);
 
@@ -236,5 +238,38 @@ describe("GET /api/artwork", () => {
     expect(r2 && Buffer.compare(r2.buffer, cropped)).toBe(0);
     expect(peakRunning).toBe(1);
     expect(cropFn).toHaveBeenCalledTimes(2);
+  });
+
+  it("crops 4:3 letterboxed YouTube thumbnails to square JPEG via sharp by default", async () => {
+    const source4x3 = await sharp({
+      create: {
+        width: 640,
+        height: 480,
+        channels: 3,
+        background: { r: 220, g: 40, b: 80 },
+      },
+    })
+      .jpeg()
+      .toBuffer();
+
+    const fetchFn = vi.fn(async () => {
+      return new Response(new Uint8Array(source4x3), {
+        status: 200,
+        headers: { "content-type": "image/jpeg" },
+      });
+    });
+
+    const artworkService = createArtworkService({ fetchFn });
+    const result = await artworkService.getSquareArtwork(
+      "https://i.ytimg.com/vi/sharpTest11/sddefault.jpg",
+      512
+    );
+
+    expect(result).not.toBeNull();
+    expect(result!.contentType).toBe("image/jpeg");
+    const meta = await sharp(result!.buffer).metadata();
+    expect(meta.format).toBe("jpeg");
+    expect(meta.width).toBe(512);
+    expect(meta.height).toBe(512);
   });
 });
