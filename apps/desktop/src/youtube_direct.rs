@@ -1,3 +1,4 @@
+use futures_util::StreamExt;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -333,6 +334,63 @@ pub async fn resolve_direct_audio(
     }
 }
 
+pub(crate) fn is_valid_mp4_bytes(bytes: &[u8]) -> bool {
+    bytes.len() >= 1024 && &bytes[4..8] == b"ftyp"
+}
+
+pub async fn download_direct_audio_bytes(
+    client: &reqwest::Client,
+    video_id: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    let resolved = resolve_direct_audio(client, video_id).await?;
+    let response = client
+        .get(&resolved.url)
+        .header(reqwest::header::USER_AGENT, resolved.user_agent)
+        .timeout(Duration::from_secs(60))
+        .send()
+        .await
+        .map_err(|err| {
+            invalidate_cached_direct_audio(video_id);
+            format!("Direct audio download request failed: {err}")
+        })?;
+
+    if !response.status().is_success() {
+        let code = response.status().as_u16();
+        invalidate_cached_direct_audio(video_id);
+        return Err(format!("Direct audio HTTP {code}"));
+    }
+
+    if let Some(len) = response.content_length() {
+        if len as usize > max_bytes {
+            return Err("Direct audio exceeds max allowed size".to_string());
+        }
+    }
+
+    let mut out = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk_res) = stream.next().await {
+        let chunk = match chunk_res {
+            Ok(c) => c,
+            Err(err) => {
+                invalidate_cached_direct_audio(video_id);
+                return Err(format!("Direct audio stream interrupted: {err}"));
+            }
+        };
+        if out.len().saturating_add(chunk.len()) > max_bytes {
+            return Err("Direct audio exceeds max allowed size".to_string());
+        }
+        out.extend_from_slice(&chunk);
+    }
+
+    if !is_valid_mp4_bytes(&out) {
+        invalidate_cached_direct_audio(video_id);
+        return Err("Downloaded audio is not a valid MP4/M4A file".to_string());
+    }
+
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,5 +497,18 @@ mod tests {
             .expect("expected fallback");
         assert_eq!(fb.url, "https://rr1.googlevideo.com/low-only");
         assert_eq!(fb.user_agent, ANDROID_VR_USER_AGENT);
+    }
+
+    #[test]
+    fn is_valid_mp4_bytes_checks_min_length_and_ftyp_magic() {
+        assert!(!is_valid_mp4_bytes(b"shortftyp"));
+
+        let mut valid = vec![0u8; 1024];
+        valid[4..8].copy_from_slice(b"ftyp");
+        assert!(is_valid_mp4_bytes(&valid));
+
+        let mut bad_magic = vec![0u8; 1024];
+        bad_magic[4..8].copy_from_slice(b"webm");
+        assert!(!is_valid_mp4_bytes(&bad_magic));
     }
 }

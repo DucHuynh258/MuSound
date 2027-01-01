@@ -88,6 +88,14 @@ const envSchema = z
     FFMPEG_PATH: z.string().default("ffmpeg"),
     YTMUSIC_INNERTUBE_ENABLED: z.string().optional().transform(parseBooleanEnv),
     YOUTUBE_SERVER_STREAM_ENABLED: z.string().optional().transform(parseBooleanEnv),
+    RAPIDAPI_KEY: optionalTrimmedString,
+    RAPIDAPI_YOUTUBE_HOST: z
+      .string()
+      .trim()
+      .min(1)
+      .default("youtube-info-download-api.p.rapidapi.com"),
+    RAPIDAPI_YOUTUBE_FALLBACK_HOST: optionalTrimmedString,
+    RAPIDAPI_YOUTUBE_FORMAT: z.enum(["mp3", "m4a"]).default("mp3"),
     YTDLP_COOKIES_FILE: optionalTrimmedString,
     YTDLP_COOKIES_BASE64: optionalTrimmedString,
     YTDLP_PLAYER_CLIENTS: optionalTrimmedString,

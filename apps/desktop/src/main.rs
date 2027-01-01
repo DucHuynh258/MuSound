@@ -54,6 +54,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tray::{TrayAction, TrayController};
 use updater::AvailableUpdate;
@@ -372,6 +373,9 @@ struct AppContext {
     tray: Option<TrayController>,
     media: RefCell<Option<MediaController>>,
     sleep_tick_timer: Timer,
+    cache_relay_notify: Arc<tokio::sync::Notify>,
+    cache_relay_started: Arc<AtomicBool>,
+    offline_flag: Arc<AtomicBool>,
     state: RefCell<AppData>,
 }
 
@@ -2492,8 +2496,13 @@ impl AppContext {
 
                 if let Some(track_id) = cache_track_id {
                     let api = self.api.clone();
+                    let notify = Arc::clone(&self.cache_relay_notify);
                     self.rt.spawn(async move {
-                        let _ = api.trigger_cache(&track_id).await;
+                        if let Ok(res) = api.trigger_cache(&track_id).await {
+                            if !res.accepted {
+                                notify.notify_one();
+                            }
+                        }
                     });
                 }
 
@@ -2607,7 +2616,83 @@ impl AppContext {
         self.sync_all_models();
     }
 
+    fn ensure_cache_relay_started(&self) {
+        if self.cache_relay_started.swap(true, Ordering::SeqCst) {
+            self.cache_relay_notify.notify_one();
+            return;
+        }
+        let api = self.api.clone();
+        let http = api.http();
+        let notify = Arc::clone(&self.cache_relay_notify);
+        let offline_flag = Arc::clone(&self.offline_flag);
+        self.rt.spawn(async move {
+            const MAX_RELAY_BYTES: usize = 50 * 1024 * 1024;
+            const FAILURE_COOLDOWN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+            let mut failed_at: HashMap<String, std::time::Instant> = HashMap::new();
+
+            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+            loop {
+                if api.tokens().0.is_some() && !offline_flag.load(Ordering::Relaxed) {
+                    failed_at.retain(|_, at| at.elapsed() < FAILURE_COOLDOWN);
+                    if let Ok(queue) = api.fetch_cache_queue(5).await {
+                        for item in queue {
+                            if api.tokens().0.is_none() || offline_flag.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            if item.id.trim().is_empty()
+                                || item.source_id.trim().is_empty()
+                                || failed_at.contains_key(&item.id)
+                            {
+                                continue;
+                            }
+                            match youtube_direct::download_direct_audio_bytes(
+                                &http,
+                                &item.source_id,
+                                MAX_RELAY_BYTES,
+                            )
+                            .await
+                            {
+                                Ok(bytes) => {
+                                    if api.upload_track_cache(&item.id, bytes).await.is_ok() {
+                                        let cached_id = item.id.clone();
+                                        let _ = slint::invoke_from_event_loop(move || {
+                                            with_app(|ctx| {
+                                                let mut st = ctx.state.borrow_mut();
+                                                if let Some(curr) = st.queue.current_track.as_mut() {
+                                                    if curr.id == cached_id {
+                                                        curr.is_cached = true;
+                                                    }
+                                                }
+                                                for queued in st.queue.queue.iter_mut() {
+                                                    if queued.id == cached_id {
+                                                        queued.is_cached = true;
+                                                    }
+                                                }
+                                            });
+                                        });
+                                    } else {
+                                        failed_at.insert(item.id, std::time::Instant::now());
+                                    }
+                                }
+                                Err(_) => {
+                                    failed_at.insert(item.id, std::time::Instant::now());
+                                }
+                            }
+                            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        }
+                    }
+                }
+
+                tokio::select! {
+                    _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => {}
+                    _ = notify.notified() => {}
+                }
+            }
+        });
+    }
+
     fn load_remote_data(&self, refresh_home: bool) {
+        self.ensure_cache_relay_started();
         if let Some(ui) = self.ui() {
             ui.set_loading_content(true);
             ui.set_home_greeting(SharedString::from(home_greeting()));
@@ -3215,6 +3300,7 @@ fn wire_callbacks(app: &AppWindow, ctx: &Rc<AppContext>) {
                                     st.offline_mode = false;
                                     st.onboarding_checked = false;
                                 }
+                                ctx.offline_flag.store(false, Ordering::Relaxed);
                                 ctx.persist_config();
                                 ui.set_authenticated(true);
                                 ui.set_offline_mode(false);
@@ -3271,6 +3357,7 @@ fn wire_callbacks(app: &AppWindow, ctx: &Rc<AppContext>) {
                                     st.offline_mode = false;
                                     st.onboarding_checked = false;
                                 }
+                                ctx.offline_flag.store(false, Ordering::Relaxed);
                                 ctx.persist_config();
                                 ui.set_authenticated(true);
                                 ui.set_offline_mode(false);
@@ -3295,6 +3382,7 @@ fn wire_callbacks(app: &AppWindow, ctx: &Rc<AppContext>) {
             let Some(ui) = c.ui() else { return };
             c.clear_error();
             c.state.borrow_mut().offline_mode = true;
+            c.offline_flag.store(true, Ordering::Relaxed);
             ui.set_offline_mode(true);
             ui.set_active_tab(SharedString::from("offline"));
             c.load_disk_libraries();
@@ -3307,6 +3395,7 @@ fn wire_callbacks(app: &AppWindow, ctx: &Rc<AppContext>) {
             let Some(ui) = c.ui() else { return };
             c.clear_error();
             c.state.borrow_mut().offline_mode = false;
+            c.offline_flag.store(false, Ordering::Relaxed);
             ui.set_offline_mode(false);
             if c.state.borrow().authenticated {
                 ui.set_active_tab(SharedString::from("home"));
@@ -3325,6 +3414,7 @@ fn wire_callbacks(app: &AppWindow, ctx: &Rc<AppContext>) {
                 st.config.stream_token = None;
                 st.authenticated = false;
                 st.offline_mode = false;
+                c.offline_flag.store(false, Ordering::Relaxed);
                 st.onboarding_checked = false;
                 st.preferences = UserPreferences::default();
                 st.home_primary.clear();
@@ -5772,6 +5862,9 @@ fn main() -> Result<(), slint::PlatformError> {
         tray,
         media: RefCell::new(None),
         sleep_tick_timer: Timer::default(),
+        cache_relay_notify: Arc::new(tokio::sync::Notify::new()),
+        cache_relay_started: Arc::new(AtomicBool::new(false)),
+        offline_flag: Arc::new(AtomicBool::new(false)),
         state: RefCell::new(AppData {
             config: cfg,
             offline_mode: false,

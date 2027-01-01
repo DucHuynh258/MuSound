@@ -83,6 +83,28 @@ pub struct CacheTriggerResponse {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct CacheQueueTrack {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub source_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub artist: String,
+    #[serde(default)]
+    pub duration_sec: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheQueueResponse {
+    #[serde(default)]
+    pub tracks: Vec<CacheQueueTrack>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct RecommendationReason {
     #[serde(default)]
     pub kind: String,

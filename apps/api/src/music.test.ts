@@ -1323,4 +1323,85 @@ describe("YouTubeMusicProvider direct stream LRU cache & lightweight download fo
     expect(fastCalls).toBe(1);
     expect(ytdlpCalls).toBe(1);
   });
+
+  it("streams RapidAPI audio with 206 Range support for iPhone Safari and reuses temp file for B2 cache download with 0 extra calls", async () => {
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-rapidapi-test-"));
+    tempDirs.push(workDir);
+    const mp3Payload = Buffer.alloc(4096, 0xaa);
+    mp3Payload[0] = 0x49;
+    mp3Payload[1] = 0x44;
+    mp3Payload[2] = 0x33;
+    mp3Payload[3] = 0x03;
+
+    let apiCalls = 0;
+    let downloadCalls = 0;
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/ajax/download.php")) {
+        apiCalls += 1;
+        return new Response(
+          JSON.stringify({
+            success: true,
+            format: "mp3",
+            progress_url: "https://p.savenow.to/api/progress?id=r1",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("progress?id=r1")) {
+        return new Response(
+          JSON.stringify({
+            success: 1,
+            progress: 1000,
+            format: "mp3",
+            download_url: "https://erin89.savenow.to/api/v2/download/r1",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      downloadCalls += 1;
+      return new Response(mp3Payload, {
+        status: 200,
+        headers: { "Content-Type": "audio/mpeg" },
+      });
+    }) as typeof fetch;
+
+    const provider = new YouTubeMusicProvider({
+      youtubeServerStreamEnabled: false,
+      rapidApiCacheDir: workDir,
+      rapidApiConfig: {
+        apiKey: "unit-test-key",
+        host: "youtube-info-download-api.p.rapidapi.com",
+        format: "mp3",
+        fetchImpl,
+        pollIntervalMs: 5,
+        maxWaitMs: 1_000,
+      },
+    });
+
+    const streamRes = await provider.openStreamProxy("vid-rapid", "bytes=0-1023");
+    expect(streamRes.statusCode).toBe(206);
+    expect(streamRes.contentType).toBe("audio/mpeg");
+    expect(streamRes.contentRange).toBe("bytes 0-1023/4096");
+    expect(streamRes.acceptRanges).toBe("bytes");
+    expect(streamRes.contentLength).toBe(1024);
+    const chunks: Buffer[] = [];
+    for await (const c of streamRes.stream) {
+      chunks.push(Buffer.from(c));
+    }
+    expect(Buffer.concat(chunks).length).toBe(1024);
+    streamRes.cleanup?.();
+
+    const probe = await provider.probeStream("vid-rapid");
+    expect(probe).toEqual({ contentType: "audio/mpeg", contentLength: 4096 });
+
+    const cached = await provider.downloadLightweightAudio(
+      "vid-rapid",
+      path.join(workDir, "b2-out.mp3")
+    );
+    expect(cached.mimeType).toBe("audio/mpeg");
+    expect(cached.fileSizeBytes).toBe(4096);
+    expect(apiCalls).toBe(1);
+    expect(downloadCalls).toBe(1);
+  });
 });

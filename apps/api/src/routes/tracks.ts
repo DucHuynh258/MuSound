@@ -22,13 +22,20 @@ import {
   updateTrackLyricsOffsetInputSchema,
   uploadTrackMetadataSchema,
 } from "@musound/shared";
-import { and, desc, eq, or, sql } from "drizzle-orm";
-import { type NextFunction, type Request, type Response, Router } from "express";
+import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { type NextFunction, type Request, type Response, Router, raw } from "express";
 import { LRUCache } from "lru-cache";
 import multer from "multer";
 import { z } from "zod";
 import { db } from "../db/index.js";
-import { trackLyrics, tracks } from "../db/schema.js";
+import {
+  likes,
+  playHistory,
+  playlistTracks,
+  playlists,
+  trackLyrics,
+  tracks,
+} from "../db/schema.js";
 import { env } from "../lib/env.js";
 import { deriveTitleFromFilename, toPublicTrack } from "../lib/tracks.js";
 import { requireAuth, requireStreamAuth } from "../middleware/auth.js";
@@ -99,6 +106,14 @@ const DEFAULT_TRACKS_LIST_LIMIT = 200;
 const MAX_TRACKS_LIST_LIMIT = 500;
 const UPLOAD_TEMP_DIR = path.join(os.tmpdir(), "musound-uploads");
 
+function isValidMp4Buffer(buf: Buffer): boolean {
+  return (
+    buf.length >= 1024 &&
+    buf.length <= MAX_UPLOAD_SIZE_BYTES &&
+    buf.subarray(4, 8).toString("ascii") === "ftyp"
+  );
+}
+
 const uploadStorage = multer.diskStorage({
   destination(_req, _file, callback) {
     fs.mkdir(UPLOAD_TEMP_DIR, { recursive: true }, (err) => {
@@ -166,6 +181,7 @@ export interface TracksRouterOptions {
   maxUserUploadBytes?: number;
   onUserActivity?: (userId: string) => void;
   youtubeServerStreamEnabled?: boolean;
+  rapidApiEnabled?: boolean;
 }
 
 interface StreamTrackMeta {
@@ -196,6 +212,8 @@ export function createTracksRouter(
   );
   const youtubeServerStreamEnabled =
     options.youtubeServerStreamEnabled ?? env.YOUTUBE_SERVER_STREAM_ENABLED;
+  const rapidApiEnabled = options.rapidApiEnabled ?? Boolean(env.RAPIDAPI_KEY);
+  const canServerStreamYouTube = youtubeServerStreamEnabled || rapidApiEnabled;
   const resolvedCacheManager =
     cacheManager ?? createCacheManager({ storageProvider, musicProvider });
   const resolvedLyricsProvider =
@@ -297,6 +315,191 @@ export function createTracksRouter(
       tracks: rows.map(toPublicTrack),
     });
   });
+
+  // Registered before /:id routes so "cache-queue" is not parsed as a UUID param.
+  router.get("/cache-queue", requireAuth, async (req, res) => {
+    if (!db) {
+      res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+      return;
+    }
+
+    const rawLimit = Array.isArray(req.query.limit) ? req.query.limit[0] : req.query.limit;
+    const parsedLimit = Number(rawLimit);
+    const limit =
+      Number.isFinite(parsedLimit) && parsedLimit > 0
+        ? Math.min(15, Math.max(1, Math.floor(parsedLimit)))
+        : 5;
+
+    const userId = req.user!.id;
+    const uncachedYtCondition = and(
+      eq(tracks.sourceType, "youtube"),
+      isNotNull(tracks.sourceId),
+      ne(tracks.cacheStatus, "cached"),
+      isNull(tracks.storageKey)
+    );
+    const selectFields = {
+      id: tracks.id,
+      sourceId: tracks.sourceId,
+      title: tracks.title,
+      artist: tracks.artist,
+      durationSec: tracks.durationSec,
+    };
+
+    const selected: Array<{
+      id: string;
+      sourceId: string;
+      title: string;
+      artist: string;
+      durationSec: number;
+    }> = [];
+    const seen = new Set<string>();
+    const pushRows = (
+      rows: Array<{
+        id: string;
+        sourceId: string | null;
+        title: string;
+        artist: string;
+        durationSec: number;
+      }>
+    ) => {
+      for (const row of rows) {
+        if (selected.length >= limit) {
+          break;
+        }
+        if (!row.sourceId || seen.has(row.id)) {
+          continue;
+        }
+        seen.add(row.id);
+        selected.push({
+          id: row.id,
+          sourceId: row.sourceId,
+          title: row.title,
+          artist: row.artist,
+          durationSec: row.durationSec,
+        });
+      }
+    };
+
+    const pendingIds = resolvedCacheManager.getPendingRemoteTrackIds().reverse();
+    if (pendingIds.length > 0 && selected.length < limit) {
+      const pendingRows = await db
+        .select(selectFields)
+        .from(tracks)
+        .where(and(uncachedYtCondition, inArray(tracks.id, pendingIds)));
+      const byId = new Map(pendingRows.map((row) => [row.id, row]));
+      pushRows(
+        pendingIds
+          .map((id) => byId.get(id))
+          .filter((row): row is NonNullable<typeof row> => Boolean(row))
+      );
+    }
+
+    if (selected.length < limit) {
+      const likedRows = await db
+        .select(selectFields)
+        .from(likes)
+        .innerJoin(tracks, eq(likes.trackId, tracks.id))
+        .where(and(eq(likes.userId, userId), uncachedYtCondition))
+        .orderBy(desc(likes.createdAt))
+        .limit(limit * 2);
+      pushRows(likedRows);
+    }
+
+    if (selected.length < limit) {
+      const playlistRows = await db
+        .select(selectFields)
+        .from(playlistTracks)
+        .innerJoin(playlists, eq(playlistTracks.playlistId, playlists.id))
+        .innerJoin(tracks, eq(playlistTracks.trackId, tracks.id))
+        .where(and(eq(playlists.userId, userId), uncachedYtCondition))
+        .orderBy(desc(playlistTracks.addedAt))
+        .limit(limit * 2);
+      pushRows(playlistRows);
+    }
+
+    if (selected.length < limit) {
+      const historyRows = await db
+        .select(selectFields)
+        .from(playHistory)
+        .innerJoin(tracks, eq(playHistory.trackId, tracks.id))
+        .where(and(eq(playHistory.userId, userId), uncachedYtCondition))
+        .orderBy(desc(playHistory.playedAt))
+        .limit(limit * 3);
+      pushRows(historyRows);
+    }
+
+    res.status(200).json({ tracks: selected });
+  });
+
+  router.post(
+    "/:id/cache-upload",
+    requireAuth,
+    raw({
+      type: ["audio/mp4", "audio/m4a", "audio/x-m4a", "application/octet-stream"],
+      limit: MAX_UPLOAD_SIZE_BYTES,
+    }),
+    async (req, res) => {
+      if (!db) {
+        res.status(503).json({ error: "Cơ sở dữ liệu chưa được cấu hình", code: "DB_UNAVAILABLE" });
+        return;
+      }
+
+      const parsedId = trackIdParamSchema.safeParse(req.params.id);
+      if (!parsedId.success) {
+        res.status(400).json({ error: "Mã bài hát không hợp lệ", code: "INVALID_TRACK_ID" });
+        return;
+      }
+
+      const [track] = await db
+        .select()
+        .from(tracks)
+        .where(eq(tracks.id, parsedId.data))
+        .limit(1);
+
+      if (!track) {
+        res.status(404).json({ error: "Không tìm thấy bài hát", code: "TRACK_NOT_FOUND" });
+        return;
+      }
+
+      if (track.sourceType !== "youtube" || !track.sourceId) {
+        res.status(400).json({
+          error: "Chỉ hỗ trợ tải bộ nhớ đệm cho bài hát YouTube",
+          code: "INVALID_TRACK_SOURCE",
+        });
+        return;
+      }
+
+      if (track.cacheStatus === "cached" && track.storageKey) {
+        resolvedCacheManager.clearPendingRemoteTrack(track.id);
+        res.status(200).json({ cached: true, track: toPublicTrack(track) });
+        return;
+      }
+
+      if (!Buffer.isBuffer(req.body) || !isValidMp4Buffer(req.body)) {
+        res.status(400).json({
+          error: "Tệp âm thanh MP4/M4A không hợp lệ",
+          code: "INVALID_AUDIO_FORMAT",
+        });
+        return;
+      }
+
+      const updated = await resolvedCacheManager.cacheFromUploadedBuffer(
+        track.id,
+        req.body,
+        "audio/mp4"
+      );
+      if (!updated) {
+        res.status(500).json({
+          error: "Không thể lưu bộ nhớ đệm bài hát lúc này",
+          code: "INTERNAL_ERROR",
+        });
+        return;
+      }
+
+      primeStreamTrackCache(updated);
+      res.status(200).json({ cached: true, track: toPublicTrack(updated) });
+    }
+  );
 
   router.post("/resolve-youtube", requireAuth, async (req, res) => {
     if (!db) {
@@ -645,7 +848,7 @@ export function createTracksRouter(
           return;
         }
 
-        if (!youtubeServerStreamEnabled) {
+        if (!canServerStreamYouTube) {
           const message =
             "Luồng trực tiếp từ máy chủ đang tạm tắt, đang phát qua trình phát dự phòng YouTube.";
           res.status(503).json({
@@ -1336,12 +1539,7 @@ export function createTracksRouter(
     }
 
     const publicTrack = toPublicTrack(track);
-    if (
-      !youtubeServerStreamEnabled ||
-      track.sourceType !== "youtube" ||
-      !track.sourceId ||
-      publicTrack.isCached
-    ) {
+    if (track.sourceType !== "youtube" || !track.sourceId || publicTrack.isCached) {
       res.status(202).json(
         cacheTriggerResponseSchema.parse({
           accepted: false,
@@ -1352,6 +1550,16 @@ export function createTracksRouter(
     }
 
     void resolvedCacheManager.triggerBackgroundCache(track.id);
+
+    if (!canServerStreamYouTube) {
+      res.status(202).json(
+        cacheTriggerResponseSchema.parse({
+          accepted: false,
+          track: publicTrack,
+        })
+      );
+      return;
+    }
 
     res.status(202).json(
       cacheTriggerResponseSchema.parse({

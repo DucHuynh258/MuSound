@@ -1,5 +1,6 @@
 use crate::models::{
-    ApiErrorBody, AuthResponse, CacheTriggerResponse, DeletePlaylistResponse,
+    ApiErrorBody, AuthResponse, CacheQueueResponse, CacheQueueTrack, CacheTriggerResponse,
+    DeletePlaylistResponse,
     ExploreMoodResponse, ExploreOverviewResponse, ExternalCollectionDetail,
     ExternalCollectionDetailResponse, HistoryListResponse, HomeAlbumsResponse, HomeFeedResponse,
     ImportYouTubePlaylistResponse, LikesListResponse, LyricsSearchCandidate, LyricsSearchResponse,
@@ -660,6 +661,34 @@ impl ApiClient {
     pub async fn trigger_cache(&self, track_id: &str) -> Result<CacheTriggerResponse, String> {
         let path = format!("/api/tracks/{}/cache", encode_query_component(track_id));
         self.send_json(self.build_request(Method::POST, &path, false)).await
+    }
+
+    pub async fn fetch_cache_queue(&self, limit: usize) -> Result<Vec<CacheQueueTrack>, String> {
+        let clamped = limit.clamp(1, 15);
+        let path = format!("/api/tracks/cache-queue?limit={clamped}");
+        let res: CacheQueueResponse =
+            self.send_json(self.build_request(Method::GET, &path, false)).await?;
+        Ok(res.tracks)
+    }
+
+    pub async fn upload_track_cache(&self, track_id: &str, bytes: Vec<u8>) -> Result<(), String> {
+        let path = format!("/api/tracks/{}/cache-upload", encode_query_component(track_id));
+        let response = self
+            .build_request(Method::POST, &path, false)
+            .header(reqwest::header::CONTENT_TYPE, "audio/mp4")
+            .timeout(Duration::from_secs(60))
+            .body(bytes)
+            .send()
+            .await
+            .map_err(|err| {
+                log_api_detail("cache_upload", &err);
+                "Không thể tải bộ nhớ đệm lên máy chủ.".to_string()
+            })?;
+        if !response.status().is_success() {
+            log_api_detail("cache_upload_status", &response.status().as_u16());
+            return Err(format!("cache-upload HTTP {}", response.status().as_u16()));
+        }
+        Ok(())
     }
 
     pub async fn prefetch_track(&self, track_id: &str) -> Result<(), String> {

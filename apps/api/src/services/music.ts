@@ -30,6 +30,11 @@ import {
   redactProxyUrl,
 } from "./fastStream.js";
 import {
+  type RapidApiYoutubeConfig,
+  isValidDownloadedAudioBuffer,
+  resolveRapidApiYoutubeAudio,
+} from "./rapidApiYoutube.js";
+import {
   type ArtistProfile,
   type DiscoveryPool,
   type MetadataProvider,
@@ -53,6 +58,9 @@ const DEFAULT_SEFC_RETRY_DELAY_MS = 1_500;
 const DEFAULT_SEFC_MAX_ELAPSED_MS = 6_000;
 const DEFAULT_FAST_STREAM_COOLDOWN_MS = 5 * 60 * 1000;
 const DEFAULT_UNAVAILABLE_STREAM_CACHE_TTL_MS = 60_000;
+const RAPIDAPI_CACHE_MAX_ITEMS = 10;
+const RAPIDAPI_CACHE_TTL_MS = 20 * 60 * 1000;
+const MAX_RAPIDAPI_AUDIO_BYTES = 50 * 1024 * 1024;
 const RELATED_FETCH_COUNT = 25;
 const DEFAULT_RELATED_LIMIT = 10;
 
@@ -277,9 +285,10 @@ export interface StreamProxyOptions {
   preferAppleSafeM4a?: boolean;
 }
 
-interface PreparedM4aEntry {
+interface PreparedAudioEntry {
   filePath: string;
   fileSizeBytes: number;
+  mimeType: string;
 }
 
 export interface DownloadedAudioResult {
@@ -572,15 +581,20 @@ export class YouTubeMusicProvider implements MusicProvider {
   private readonly fastStreamCooldownMs: number;
   private fastStreamCooldownUntil = 0;
   private readonly unavailableStreamCacheTtlMs: number;
+  private readonly youtubeServerStreamEnabled: boolean;
+  private readonly rapidApiConfig?: RapidApiYoutubeConfig;
+  private readonly rapidApiCacheDir: string;
   private readonly iosStreamCacheDir: string;
   private readonly directStreamCache: LRUCache<string, DirectStreamInfo>;
   private readonly unavailableStreamCache: LRUCache<string, string>;
   private readonly relatedCache: LRUCache<string, SearchCandidate[]>;
-  private readonly preparedM4aCache: LRUCache<string, PreparedM4aEntry>;
+  private readonly preparedM4aCache: LRUCache<string, PreparedAudioEntry>;
+  private readonly rapidApiCache: LRUCache<string, PreparedAudioEntry>;
   private readonly inFlightDirectStreams = new Map<string, Promise<DirectStreamInfo>>();
   private readonly inFlightYtDlpStreams = new Map<string, Promise<DirectStreamInfo>>();
   private readonly fastResolvedSourceIds = new Set<string>();
-  private readonly inFlightPreparedM4a = new Map<string, Promise<PreparedM4aEntry>>();
+  private readonly inFlightPreparedM4a = new Map<string, Promise<PreparedAudioEntry>>();
+  private readonly inFlightRapidApi = new Map<string, Promise<PreparedAudioEntry>>();
 
   constructor(options?: {
     ytdlpPath?: string;
@@ -604,6 +618,9 @@ export class YouTubeMusicProvider implements MusicProvider {
     sefcMaxElapsedMs?: number;
     fastStreamCooldownMs?: number;
     unavailableStreamCacheTtlMs?: number;
+    youtubeServerStreamEnabled?: boolean;
+    rapidApiConfig?: RapidApiYoutubeConfig;
+    rapidApiCacheDir?: string;
   }) {
     const isTest = process.env.NODE_ENV === "test";
     this.ytdlpPath = options?.ytdlpPath?.trim() || "yt-dlp";
@@ -632,6 +649,12 @@ export class YouTubeMusicProvider implements MusicProvider {
           (isTest ? 0 : DEFAULT_UNAVAILABLE_STREAM_CACHE_TTL_MS)
       )
     );
+    this.youtubeServerStreamEnabled = options?.youtubeServerStreamEnabled ?? true;
+    this.rapidApiConfig = options?.rapidApiConfig?.apiKey?.trim()
+      ? options.rapidApiConfig
+      : undefined;
+    this.rapidApiCacheDir =
+      options?.rapidApiCacheDir?.trim() || path.join(os.tmpdir(), "musound-rapidapi-audio");
     this.iosStreamCacheDir =
       options?.iosStreamCacheDir?.trim() || path.join(os.tmpdir(), "musound-ios-stream");
     this.directStreamCache = new LRUCache<string, DirectStreamInfo>({
@@ -646,9 +669,16 @@ export class YouTubeMusicProvider implements MusicProvider {
       max: RELATED_CACHE_MAX_ITEMS,
       ttl: options?.relatedCacheTtlMs ?? RELATED_CACHE_TTL_MS,
     });
-    this.preparedM4aCache = new LRUCache<string, PreparedM4aEntry>({
+    this.preparedM4aCache = new LRUCache<string, PreparedAudioEntry>({
       max: options?.iosStreamCacheMaxItems ?? IOS_STREAM_CACHE_MAX_ITEMS,
       ttl: options?.iosStreamCacheTtlMs ?? IOS_STREAM_CACHE_TTL_MS,
+      dispose: (value) => {
+        void fsp.rm(value.filePath, { force: true }).catch(() => {});
+      },
+    });
+    this.rapidApiCache = new LRUCache<string, PreparedAudioEntry>({
+      max: RAPIDAPI_CACHE_MAX_ITEMS,
+      ttl: RAPIDAPI_CACHE_TTL_MS,
       dispose: (value) => {
         void fsp.rm(value.filePath, { force: true }).catch(() => {});
       },
@@ -1114,6 +1144,14 @@ export class YouTubeMusicProvider implements MusicProvider {
   }
 
   async probeStream(sourceId: string): Promise<StreamProbeInfo> {
+    if (!this.youtubeServerStreamEnabled) {
+      if (!this.rapidApiConfig) {
+        throw new StreamUnavailableError();
+      }
+      const prepared = await this.ensureRapidApiAudio(sourceId);
+      return { contentType: prepared.mimeType, contentLength: prepared.fileSizeBytes };
+    }
+
     const maxAttempts = 2;
     let skipFastResolver = false;
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
@@ -1180,13 +1218,13 @@ export class YouTubeMusicProvider implements MusicProvider {
     throw new StreamUnavailableError();
   }
 
-  private async ensureAppleSafeM4a(sourceId: string): Promise<PreparedM4aEntry> {
+  private async ensureAppleSafeM4a(sourceId: string): Promise<PreparedAudioEntry> {
     const cached = this.preparedM4aCache.get(sourceId);
     if (cached) {
       try {
         const stat = await fsp.stat(cached.filePath);
         if (stat.isFile() && stat.size > 0) {
-          return { filePath: cached.filePath, fileSizeBytes: stat.size };
+          return { filePath: cached.filePath, fileSizeBytes: stat.size, mimeType: cached.mimeType };
         }
       } catch {
         // Entry disappeared on disk; regenerate below
@@ -1208,7 +1246,7 @@ export class YouTubeMusicProvider implements MusicProvider {
     return task;
   }
 
-  private async prepareAppleSafeM4a(sourceId: string): Promise<PreparedM4aEntry> {
+  private async prepareAppleSafeM4a(sourceId: string): Promise<PreparedAudioEntry> {
     await fsp.mkdir(this.iosStreamCacheDir, { recursive: true });
     const safeId = sourceId.replace(/[^a-zA-Z0-9_-]/g, "_");
     const uniqueSuffix = randomUUID();
@@ -1275,9 +1313,10 @@ export class YouTubeMusicProvider implements MusicProvider {
         throw new Error("Tệp M4A đầu ra bị rỗng");
       }
 
-      const entry: PreparedM4aEntry = {
+      const entry: PreparedAudioEntry = {
         filePath: outPath,
         fileSizeBytes: outStat.size,
+        mimeType: "audio/mp4",
       };
       this.preparedM4aCache.set(sourceId, entry);
       return entry;
@@ -1291,8 +1330,140 @@ export class YouTubeMusicProvider implements MusicProvider {
     }
   }
 
-  private openPreparedM4aStream(
-    prepared: PreparedM4aEntry,
+  private async ensureRapidApiAudio(sourceId: string): Promise<PreparedAudioEntry> {
+    const config = this.rapidApiConfig;
+    if (!config) {
+      throw new StreamUnavailableError();
+    }
+
+    const cached = this.rapidApiCache.get(sourceId);
+    if (cached) {
+      try {
+        const stat = await fsp.stat(cached.filePath);
+        if (stat.isFile() && stat.size > 0) {
+          return { filePath: cached.filePath, fileSizeBytes: stat.size, mimeType: cached.mimeType };
+        }
+      } catch {
+        // Entry disappeared on disk; re-fetch below
+      }
+      this.rapidApiCache.delete(sourceId);
+    }
+
+    if (this.unavailableStreamCacheTtlMs > 0) {
+      const cachedErr = this.unavailableStreamCache.get(sourceId);
+      if (cachedErr) {
+        throw new StreamUnavailableError(cachedErr);
+      }
+    }
+
+    const inFlight = this.inFlightRapidApi.get(sourceId);
+    if (inFlight) {
+      return inFlight;
+    }
+
+    const task = this.downloadRapidApiAudio(sourceId, config).finally(() => {
+      if (this.inFlightRapidApi.get(sourceId) === task) {
+        this.inFlightRapidApi.delete(sourceId);
+      }
+    });
+    this.inFlightRapidApi.set(sourceId, task);
+    return task;
+  }
+
+  private async downloadRapidApiAudio(
+    sourceId: string,
+    config: RapidApiYoutubeConfig
+  ): Promise<PreparedAudioEntry> {
+    const safeId = sourceId.replace(/[^a-zA-Z0-9_-]/g, "_");
+    let outPath: string | null = null;
+    let fileHandle: fsp.FileHandle | null = null;
+    const fetchFn = config.fetchImpl ?? globalThis.fetch;
+
+    try {
+      const resolved = await resolveRapidApiYoutubeAudio(sourceId, {
+        ...config,
+        fetchImpl: fetchFn,
+      });
+      const response = await fetchFn(resolved.url, {
+        method: "GET",
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (!response.ok || !response.body) {
+        response.body?.cancel().catch(() => {});
+        throw new Error(`RapidAPI download HTTP ${response.status}`);
+      }
+
+      await fsp.mkdir(this.rapidApiCacheDir, { recursive: true });
+      const ext = mimeTypeToExt(resolved.mimeType);
+      outPath = path.join(this.rapidApiCacheDir, `${safeId}-${randomUUID()}${ext}`);
+      fileHandle = await fsp.open(outPath, "w");
+
+      const headChunks: Buffer[] = [];
+      let headLen = 0;
+      let bytesWritten = 0;
+      const nodeStream = Readable.fromWeb(
+        response.body as unknown as WebReadableStream<Uint8Array>
+      );
+      for await (const chunk of nodeStream) {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+        if (buf.length === 0) {
+          continue;
+        }
+        bytesWritten += buf.length;
+        if (bytesWritten > MAX_RAPIDAPI_AUDIO_BYTES) {
+          throw new Error("RapidAPI audio exceeds 50 MiB limit");
+        }
+        if (headLen < 16) {
+          const slice = buf.subarray(0, 16 - headLen);
+          headChunks.push(slice);
+          headLen += slice.length;
+        }
+        await fileHandle.write(buf);
+      }
+
+      await fileHandle.close();
+      fileHandle = null;
+
+      const head = Buffer.concat(headChunks);
+      if (bytesWritten < 1024 || !isValidDownloadedAudioBuffer(head, resolved.mimeType)) {
+        throw new Error("RapidAPI returned invalid audio payload");
+      }
+
+      const entry: PreparedAudioEntry = {
+        filePath: outPath,
+        fileSizeBytes: bytesWritten,
+        mimeType: resolved.mimeType,
+      };
+      this.unavailableStreamCache.delete(sourceId);
+      this.rapidApiCache.set(sourceId, entry);
+      if (process.env.NODE_ENV !== "test") {
+        console.log(
+          `[rapidapi] ${sourceId} ready (${resolved.mimeType}, ${bytesWritten} bytes)`
+        );
+      }
+      return entry;
+    } catch (error) {
+      await fileHandle?.close().catch(() => {});
+      if (outPath) {
+        await fsp.rm(outPath, { force: true }).catch(() => {});
+      }
+      const rawMsg = error instanceof Error ? error.message.split("\n")[0] : String(error);
+      const safeMsg = config.apiKey ? rawMsg.split(config.apiKey).join("<REDACTED>") : rawMsg;
+      if (process.env.NODE_ENV !== "test") {
+        console.error(`[rapidapi] failed for ${sourceId}: ${safeMsg}`);
+      }
+      const streamErr = new StreamUnavailableError(
+        `Không thể kết nối nguồn phát YouTube (${safeMsg})`
+      );
+      if (this.unavailableStreamCacheTtlMs > 0) {
+        this.unavailableStreamCache.set(sourceId, streamErr.message);
+      }
+      throw streamErr;
+    }
+  }
+
+  private openPreparedAudioStream(
+    prepared: PreparedAudioEntry,
     rangeHeader?: string
   ): MusicStreamResult {
     const totalSize = prepared.fileSizeBytes;
@@ -1302,7 +1473,7 @@ export class YouTubeMusicProvider implements MusicProvider {
         statusCode: 416,
         contentRange: `bytes */${totalSize}`,
         acceptRanges: "bytes",
-        contentType: "audio/mp4",
+        contentType: prepared.mimeType,
         stream: Readable.from([]),
       };
     }
@@ -1316,7 +1487,7 @@ export class YouTubeMusicProvider implements MusicProvider {
         statusCode: 206,
         contentRange: `bytes ${parsedRange.start}-${parsedRange.end}/${totalSize}`,
         acceptRanges: "bytes",
-        contentType: "audio/mp4",
+        contentType: prepared.mimeType,
         contentLength: parsedRange.end - parsedRange.start + 1,
         stream,
         cleanup: () => {
@@ -1331,7 +1502,7 @@ export class YouTubeMusicProvider implements MusicProvider {
     return {
       statusCode: 200,
       acceptRanges: "bytes",
-      contentType: "audio/mp4",
+      contentType: prepared.mimeType,
       contentLength: totalSize,
       stream,
       cleanup: () => {
@@ -1347,10 +1518,34 @@ export class YouTubeMusicProvider implements MusicProvider {
     rangeHeader?: string,
     options?: StreamProxyOptions
   ): Promise<MusicStreamResult> {
+    if (!this.youtubeServerStreamEnabled) {
+      if (!this.rapidApiConfig) {
+        throw new StreamUnavailableError();
+      }
+      const prepared = await this.ensureRapidApiAudio(sourceId);
+      return this.openPreparedAudioStream(prepared, rangeHeader);
+    }
+
+    try {
+      return await this.openDirectStreamProxy(sourceId, rangeHeader, options);
+    } catch (error) {
+      if (error instanceof StreamUnavailableError && this.rapidApiConfig) {
+        const prepared = await this.ensureRapidApiAudio(sourceId);
+        return this.openPreparedAudioStream(prepared, rangeHeader);
+      }
+      throw error;
+    }
+  }
+
+  private async openDirectStreamProxy(
+    sourceId: string,
+    rangeHeader?: string,
+    options?: StreamProxyOptions
+  ): Promise<MusicStreamResult> {
     if (options?.preferAppleSafeM4a) {
       try {
         const prepared = await this.ensureAppleSafeM4a(sourceId);
-        return this.openPreparedM4aStream(prepared, rangeHeader);
+        return this.openPreparedAudioStream(prepared, rangeHeader);
       } catch (error) {
         console.warn(
           `Apple-safe M4A preparation failed for ${sourceId}, falling back to direct proxy:`,
@@ -1609,6 +1804,42 @@ export class YouTubeMusicProvider implements MusicProvider {
       ? path.join(parsedTarget.dir, parsedTarget.name)
       : resolvedTarget;
 
+    const rapidCached = this.rapidApiCache.get(sourceId);
+    if (rapidCached) {
+      try {
+        const stat = await fsp.stat(rapidCached.filePath);
+        if (stat.isFile() && stat.size > 0) {
+          const destPath = `${baseTarget}${mimeTypeToExt(rapidCached.mimeType)}`;
+          await fsp.copyFile(rapidCached.filePath, destPath);
+          return {
+            mimeType: rapidCached.mimeType,
+            fileSizeBytes: stat.size,
+            filePath: destPath,
+          };
+        }
+      } catch {
+        this.rapidApiCache.delete(sourceId);
+      }
+    }
+
+    const copyFromRapidApi = async (): Promise<DownloadedAudioResult> => {
+      const prepared = await this.ensureRapidApiAudio(sourceId);
+      const destPath = `${baseTarget}${mimeTypeToExt(prepared.mimeType)}`;
+      await fsp.copyFile(prepared.filePath, destPath);
+      return {
+        mimeType: prepared.mimeType,
+        fileSizeBytes: prepared.fileSizeBytes,
+        filePath: destPath,
+      };
+    };
+
+    if (!this.youtubeServerStreamEnabled) {
+      if (!this.rapidApiConfig) {
+        throw new StreamUnavailableError();
+      }
+      return copyFromRapidApi();
+    }
+
     const prepared = this.preparedM4aCache.get(sourceId);
     if (prepared) {
       try {
@@ -1639,17 +1870,25 @@ export class YouTubeMusicProvider implements MusicProvider {
     const outputTemplate = `${baseTarget}.%(ext)s`;
 
     const targetUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(sourceId)}`;
-    const stdout = await this.runYtDlp([
-      "-f",
-      DOWNLOAD_AUDIO_FORMAT_SELECTOR,
-      "--no-playlist",
-      "--no-warnings",
-      "--print",
-      "after_move:filepath",
-      "-o",
-      outputTemplate,
-      targetUrl,
-    ]);
+    let stdout: string;
+    try {
+      stdout = await this.runYtDlp([
+        "-f",
+        DOWNLOAD_AUDIO_FORMAT_SELECTOR,
+        "--no-playlist",
+        "--no-warnings",
+        "--print",
+        "after_move:filepath",
+        "-o",
+        outputTemplate,
+        targetUrl,
+      ]);
+    } catch (error) {
+      if (error instanceof StreamUnavailableError && this.rapidApiConfig) {
+        return copyFromRapidApi();
+      }
+      throw error;
+    }
 
     const actualFilePath = await resolveDownloadedFilePath(stdout, baseTarget, resolvedTarget);
     const stat = await fsp.stat(actualFilePath);
@@ -2137,14 +2376,33 @@ export function createMusicProvider(appEnv: Env): MusicProvider {
   if (process.env.NODE_ENV !== "test" && appEnv.YTDLP_PROXY) {
     console.log(`[stream] proxy enabled: ${redactProxyUrl(appEnv.YTDLP_PROXY)}`);
   }
-  const fastDirectStreamResolver = appEnv.YTMUSIC_INNERTUBE_ENABLED
-    ? createFastInnerTubeStreamResolver({
-        cookiesFile,
-        potProviderUrl: appEnv.YTDLP_POT_PROVIDER_URL,
-        proxyUrl: appEnv.YTDLP_PROXY,
-        warmPotInBackground: process.env.NODE_ENV !== "test",
-      })
+  const rapidApiConfig = appEnv.RAPIDAPI_KEY
+    ? {
+        apiKey: appEnv.RAPIDAPI_KEY,
+        host: appEnv.RAPIDAPI_YOUTUBE_HOST,
+        fallbackHost: appEnv.RAPIDAPI_YOUTUBE_FALLBACK_HOST,
+        format: appEnv.RAPIDAPI_YOUTUBE_FORMAT,
+      }
     : undefined;
+  if (process.env.NODE_ENV !== "test" && rapidApiConfig) {
+    const fallbackHosts = (rapidApiConfig.fallbackHost ?? "")
+      .split(",")
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+    const hostsLabel = [rapidApiConfig.host, ...fallbackHosts].join(" -> ");
+    console.log(
+      `[stream] RapidAPI audio fallback enabled (${hostsLabel}, format=${rapidApiConfig.format})`
+    );
+  }
+  const fastDirectStreamResolver =
+    appEnv.YTMUSIC_INNERTUBE_ENABLED && appEnv.YOUTUBE_SERVER_STREAM_ENABLED
+      ? createFastInnerTubeStreamResolver({
+          cookiesFile,
+          potProviderUrl: appEnv.YTDLP_POT_PROVIDER_URL,
+          proxyUrl: appEnv.YTDLP_PROXY,
+          warmPotInBackground: process.env.NODE_ENV !== "test",
+        })
+      : undefined;
   const ytDlpProvider = new YouTubeMusicProvider({
     ytdlpPath: appEnv.YTDLP_PATH,
     ffmpegPath: appEnv.FFMPEG_PATH,
@@ -2152,6 +2410,8 @@ export function createMusicProvider(appEnv: Env): MusicProvider {
     playerClients: appEnv.YTDLP_PLAYER_CLIENTS,
     potProviderUrl: appEnv.YTDLP_POT_PROVIDER_URL,
     proxyUrl: appEnv.YTDLP_PROXY,
+    youtubeServerStreamEnabled: appEnv.YOUTUBE_SERVER_STREAM_ENABLED,
+    rapidApiConfig,
     fastDirectStreamResolver,
   });
 

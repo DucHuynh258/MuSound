@@ -1,17 +1,22 @@
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { promisify } from "node:util";
 import { and, asc, eq, isNotNull, sql } from "drizzle-orm";
 import { db } from "../db/index.js";
-import { likes, playHistory, playlistTracks, tracks } from "../db/schema.js";
+import { type TrackRow, likes, playHistory, playlistTracks, tracks } from "../db/schema.js";
 import type { MusicProvider } from "./music.js";
 import type { StorageProvider } from "./storage.js";
 
+const execFileAsync = promisify(execFile);
 const DEFAULT_MAX_CONCURRENCY = 2;
 const EVICTION_TARGET_RATIO = 0.85;
 const EVICTION_BATCH_LIMIT = 100;
+const MAX_REMOTE_PENDING_QUEUE = 200;
 
 function mimeTypeToExtension(mimeType: string): string {
   const normalized = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -61,6 +66,8 @@ export interface CacheManagerDeps {
   maxConcurrency?: number;
   maxCacheBytes?: number;
   youtubeServerStreamEnabled?: boolean;
+  rapidApiEnabled?: boolean;
+  ffmpegPath?: string;
 }
 
 export class CacheManager {
@@ -69,7 +76,10 @@ export class CacheManager {
   private readonly maxConcurrency: number;
   private readonly maxCacheBytes: number;
   private readonly youtubeServerStreamEnabled: boolean;
+  private readonly rapidApiEnabled: boolean;
+  private readonly ffmpegPath: string;
   private readonly inFlight = new Map<string, Promise<void>>();
+  private readonly remotePendingQueue = new Set<string>();
   private activeCount = 0;
   private readonly waitQueue: Array<() => void> = [];
   private evictionInFlight: Promise<number> | null = null;
@@ -81,6 +91,8 @@ export class CacheManager {
     this.maxConcurrency = Math.max(1, Math.floor(deps.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY));
     this.maxCacheBytes = Math.max(0, Math.floor(deps.maxCacheBytes ?? 0));
     this.youtubeServerStreamEnabled = deps.youtubeServerStreamEnabled ?? true;
+    this.rapidApiEnabled = deps.rapidApiEnabled ?? false;
+    this.ffmpegPath = deps.ffmpegPath?.trim() || "ffmpeg";
   }
 
   onTrackInvalidated(listener: (trackId: string) => void): () => void {
@@ -133,12 +145,32 @@ export class CacheManager {
     await Promise.allSettled([...this.inFlight.values()]);
   }
 
+  getPendingRemoteTrackIds(): string[] {
+    return Array.from(this.remotePendingQueue);
+  }
+
+  clearPendingRemoteTrack(trackId: string): void {
+    this.remotePendingQueue.delete(trackId);
+  }
+
+  private enqueueRemotePending(trackId: string): void {
+    this.remotePendingQueue.delete(trackId);
+    if (this.remotePendingQueue.size >= MAX_REMOTE_PENDING_QUEUE) {
+      const oldest = this.remotePendingQueue.values().next().value;
+      if (oldest !== undefined) {
+        this.remotePendingQueue.delete(oldest);
+      }
+    }
+    this.remotePendingQueue.add(trackId);
+  }
+
   /**
    * Triggers a deduplicated background download + upload for an uncached YouTube track.
    * Safe to call concurrently for the same trackId; always clears the RAM lock in `finally`.
    */
   triggerBackgroundCache(trackId: string): Promise<void> {
-    if (!this.youtubeServerStreamEnabled) {
+    if (!this.youtubeServerStreamEnabled && !this.rapidApiEnabled) {
+      this.enqueueRemotePending(trackId);
       return Promise.resolve();
     }
     const existing = this.inFlight.get(trackId);
@@ -235,6 +267,7 @@ export class CacheManager {
         `Background cache failed for track ${trackId}:`,
         error instanceof Error ? error.message : error
       );
+      this.enqueueRemotePending(trackId);
       await db
         .update(tracks)
         .set({ cacheStatus: "failed" })
@@ -251,6 +284,82 @@ export class CacheManager {
     if (cachedSuccessfully && this.maxCacheBytes > 0) {
       void this.evictStaleCacheIfNeeded().catch(() => {});
     }
+  }
+
+  async cacheFromUploadedBuffer(
+    trackId: string,
+    audioBuffer: Buffer,
+    mimeType = "audio/mp4"
+  ): Promise<TrackRow | null> {
+    if (!db) {
+      return null;
+    }
+
+    const [track] = await db
+      .select()
+      .from(tracks)
+      .where(eq(tracks.id, trackId))
+      .limit(1);
+
+    if (!track || track.sourceType !== "youtube" || !track.sourceId) {
+      return null;
+    }
+
+    if (track.cacheStatus === "cached" && track.storageKey) {
+      this.clearPendingRemoteTrack(trackId);
+      return track;
+    }
+
+    let finalBuffer = audioBuffer;
+    if (process.env.NODE_ENV !== "test") {
+      const tempDir = path.join(os.tmpdir(), "musound-relay", `${trackId}-${randomUUID()}`);
+      const inPath = path.join(tempDir, "in.m4a");
+      const outPath = path.join(tempDir, "out.m4a");
+      try {
+        await fsp.mkdir(tempDir, { recursive: true });
+        await fsp.writeFile(inPath, audioBuffer);
+        await execFileAsync(
+          this.ffmpegPath,
+          ["-y", "-i", inPath, "-vn", "-c:a", "copy", "-movflags", "+faststart", outPath],
+          { timeout: 30_000 }
+        );
+        const remuxed = await fsp.readFile(outPath);
+        if (remuxed.length >= 1024) {
+          finalBuffer = remuxed;
+        }
+      } catch {
+        // Fail-open to the validated raw MP4 buffer if ffmpeg is unavailable or fails.
+      } finally {
+        await fsp.rm(tempDir, { recursive: true, force: true }).catch(() => {});
+      }
+    }
+
+    const storageKey = `tracks/youtube/${track.sourceId}.m4a`;
+    await this.storageProvider.putObject({
+      key: storageKey,
+      body: Readable.from([finalBuffer]),
+      contentType: mimeType,
+      contentLength: finalBuffer.length,
+    });
+
+    const [updated] = await db
+      .update(tracks)
+      .set({
+        storageKey,
+        mimeType,
+        fileSizeBytes: finalBuffer.length,
+        cacheStatus: "cached",
+      })
+      .where(eq(tracks.id, trackId))
+      .returning();
+
+    this.clearPendingRemoteTrack(trackId);
+    this.notifyTrackInvalidated(trackId);
+    if (this.maxCacheBytes > 0) {
+      void this.evictStaleCacheIfNeeded().catch(() => {});
+    }
+
+    return updated ?? null;
   }
 
   /**

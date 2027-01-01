@@ -260,4 +260,160 @@ describe("POST /api/tracks/:id/prefetch", () => {
     expect(probeStream).not.toHaveBeenCalled();
     expect(openStreamProxy).not.toHaveBeenCalled();
   });
+
+  it("relays uncached YouTube tracks played/queued via cache-queue and cache-upload into StorageProvider even when youtubeServerStreamEnabled=false", async () => {
+    const putObjects: Array<{ key: string; contentType: string; contentLength?: number }> = [];
+    class RecordingStorage extends StubStorage {
+      override async putObject(input: {
+        key: string;
+        body: NodeJS.ReadableStream;
+        contentType: string;
+        contentLength?: number;
+      }) {
+        for await (const _chunk of input.body) {
+          // drain
+        }
+        putObjects.push({
+          key: input.key,
+          contentType: input.contentType,
+          contentLength: input.contentLength,
+        });
+      }
+      override async getSignedReadUrl(storageKey: string) {
+        return `https://b2.example.test/${storageKey}`;
+      }
+    }
+
+    const musicProvider: MusicProvider = {
+      search: async () => [],
+      resolveUrl: async () => ({
+        sourceId: "s",
+        title: "S",
+        artist: "A",
+        durationSec: 180,
+        thumbnailUrl: null,
+        webpageUrl: "https://www.youtube.com/watch?v=s",
+      }),
+      resolvePlaylist: async () => ({
+        playlistId: "PL",
+        title: "PL",
+        description: null,
+        entries: [],
+        truncated: false,
+      }),
+      getRelated: async () => [],
+      getDirectStreamUrl: vi.fn(async () => ({
+        url: "https://cdn.example.test/never.m4a",
+        contentType: "audio/mp4",
+      })),
+      openStreamProxy: async () => ({
+        stream: Readable.from([]),
+        contentType: "audio/mp4",
+        contentLength: 0,
+      }),
+      downloadLightweightAudio: vi.fn(async () => ({ mimeType: "audio/mp4", fileSizeBytes: 0 })),
+    };
+
+    const app = createApp({
+      storageProvider: new RecordingStorage(),
+      musicProvider,
+      youtubeServerStreamEnabled: false,
+    });
+    const email = `relay-${randomUUID()}@example.com`;
+    createdEmails.push(email);
+    const agent = request.agent(app);
+    const reg = await agent
+      .post("/api/auth/register")
+      .send({ email, password: "password123", displayName: "Relay User" });
+    expect(reg.status).toBe(201);
+    const userId = reg.body.user.id as string;
+
+    const ytSourceId = `ry-${randomUUID().slice(0, 9)}`;
+    const [uncachedYt] = await db!
+      .insert(tracks)
+      .values({
+        sourceType: "youtube",
+        sourceId: ytSourceId,
+        title: "Relay Track",
+        artist: "Artist",
+        durationSec: 200,
+        cacheStatus: "none",
+      })
+      .returning();
+    const [cachedYt] = await db!
+      .insert(tracks)
+      .values({
+        sourceType: "youtube",
+        sourceId: `ryc-${randomUUID().slice(0, 8)}`,
+        title: "Already Cached",
+        artist: "Artist",
+        durationSec: 200,
+        cacheStatus: "cached",
+        storageKey: "tracks/already.m4a",
+      })
+      .returning();
+    const [uploadTrack] = await db!
+      .insert(tracks)
+      .values({
+        sourceType: "upload",
+        title: "My Upload",
+        artist: "Artist",
+        durationSec: 200,
+        cacheStatus: "cached",
+        storageKey: "tracks/upload.mp3",
+        uploadedBy: userId,
+      })
+      .returning();
+    createdTrackIds.push(uncachedYt.id, cachedYt.id, uploadTrack.id);
+
+    // 1. Trigger cache (as Web IFrame does after 60s / Like / Playlist add)
+    const trig = await agent.post(`/api/tracks/${uncachedYt.id}/cache`);
+    expect(trig.status).toBe(202);
+    expect(trig.body.accepted).toBe(false);
+    expect(musicProvider.downloadLightweightAudio).not.toHaveBeenCalled();
+
+    // 2. Desktop polls cache-queue and sees only the uncached YouTube track
+    const queueRes = await agent.get("/api/tracks/cache-queue?limit=5");
+    expect(queueRes.status).toBe(200);
+    expect(queueRes.body.tracks.map((t: { id: string }) => t.id)).toContain(uncachedYt.id);
+    expect(queueRes.body.tracks.map((t: { id: string }) => t.id)).not.toContain(cachedYt.id);
+    expect(queueRes.body.tracks.map((t: { id: string }) => t.id)).not.toContain(uploadTrack.id);
+
+    // 3. Invalid non-MP4 buffer is rejected
+    const badUpload = await agent
+      .post(`/api/tracks/${uncachedYt.id}/cache-upload`)
+      .set("Content-Type", "audio/mp4")
+      .send(Buffer.from("not an mp4 file"));
+    expect(badUpload.status).toBe(400);
+    expect(badUpload.body.code).toBe("INVALID_AUDIO_FORMAT");
+
+    // 4. Valid MP4 buffer uploads to StorageProvider, marks cached, and clears cache-queue
+    const validMp4 = Buffer.alloc(2048);
+    validMp4.writeUInt32BE(24, 0);
+    validMp4.write("ftypM4A ", 4, "ascii");
+    const goodUpload = await agent
+      .post(`/api/tracks/${uncachedYt.id}/cache-upload`)
+      .set("Content-Type", "audio/mp4")
+      .send(validMp4);
+    expect(goodUpload.status).toBe(200);
+    expect(goodUpload.body.cached).toBe(true);
+    expect(goodUpload.body.track.isCached).toBe(true);
+    expect(goodUpload.body.track.cacheStatus).toBe("cached");
+    expect(putObjects).toEqual([
+      {
+        key: `tracks/youtube/${ytSourceId}.m4a`,
+        contentType: "audio/mp4",
+        contentLength: 2048,
+      },
+    ]);
+
+    const afterQueue = await agent.get("/api/tracks/cache-queue?limit=5");
+    expect(afterQueue.status).toBe(200);
+    expect(afterQueue.body.tracks.map((t: { id: string }) => t.id)).not.toContain(uncachedYt.id);
+
+    // 5. Web/phone now streams straight from B2 even though youtubeServerStreamEnabled=false
+    const streamRes = await agent.get(`/api/tracks/${uncachedYt.id}/stream`).redirects(0);
+    expect(streamRes.status).toBe(302);
+    expect(streamRes.headers.location).toBe(`https://b2.example.test/tracks/youtube/${ytSourceId}.m4a`);
+  });
 });
