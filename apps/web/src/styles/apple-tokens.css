@@ -983,11 +983,73 @@
   }
 }
 
+/* Apple Music immersive synced lyrics utilities */
+.apple-lyrics-mask {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 10%,
+    #000 84%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 10%,
+    #000 84%,
+    transparent 100%
+  );
+}
+
+.apple-lyrics-mask-bottom {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 84%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 84%,
+    transparent 100%
+  );
+}
+
+.apple-lyrics-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.apple-lyrics-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.apple-lyric-line {
+  transform-origin: left center;
+  transition:
+    transform 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    text-shadow 340ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 180ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.apple-lyric-active-immersive {
+  color: #ffffff;
+  text-shadow: 0 0 28px rgba(255, 255, 255, 0.28);
+}
+
 @media (prefers-contrast: more) {
   .np-immersive {
     --label-2: rgba(255, 255, 255, 0.9);
     --fill-subtle: rgba(255, 255, 255, 0.22);
     --separator: rgba(255, 255, 255, 0.36);
+  }
+
+  .apple-lyric-line {
+    filter: none !important;
   }
 
   :root {
@@ -1076,5 +1138,10 @@ html[data-app-hidden="true"] .animate-pulse {
 
   .apple-eq-bar-playing[data-bar="3"] {
     transform: scaleY(0.66);
+  }
+
+  .apple-lyric-line {
+    transition: none !important;
+    filter: none !important;
   }
 }

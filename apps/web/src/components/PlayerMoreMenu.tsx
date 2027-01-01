@@ -6,11 +6,9 @@ import {
   Disc3,
   Download,
   Heart,
-  ListMusic,
   ListPlus,
   Moon,
   MoreHorizontal,
-  Quote,
   Radio,
   Share2,
   ThumbsDown,
@@ -31,15 +29,11 @@ import { PlaylistPickerButton } from "./PlaylistPickerButton";
 interface PlayerMoreMenuProps {
   track: PlayableTrack | null;
   align?: "up" | "down";
-  onOpenQueue?: () => void;
-  onOpenLyrics?: () => void;
 }
 
 export function PlayerMoreMenu({
   track,
   align = "up",
-  onOpenQueue,
-  onOpenLyrics,
 }: PlayerMoreMenuProps) {
   const [open, setOpen] = useState(false);
   const [playlistPickerOpen, setPlaylistPickerOpen] = useState(false);
@@ -392,37 +386,6 @@ export function PlayerMoreMenu({
                       aria-hidden="true"
                     />
                   )}
-                </button>
-              ) : null}
-
-              {onOpenQueue ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenQueue();
-                  }}
-                  className="apple-press-subtle flex min-h-[42px] w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[14px] font-medium text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/80"
-                >
-                  <span>Hàng đợi phát</span>
-                  <ListMusic className="h-4 w-4 shrink-0 text-white/80" aria-hidden="true" />
-                </button>
-              ) : null}
-
-              {onOpenLyrics ? (
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={currentIsLocal}
-                  onClick={() => {
-                    setOpen(false);
-                    onOpenLyrics();
-                  }}
-                  className="apple-press-subtle flex min-h-[42px] w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[14px] font-medium text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/80 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <span>Lời bài hát</span>
-                  <Quote className="h-4 w-4 shrink-0 text-white/80" aria-hidden="true" />
                 </button>
               ) : null}
 

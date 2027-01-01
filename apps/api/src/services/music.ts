@@ -283,6 +283,7 @@ export interface DirectStreamInfo {
 
 export interface StreamProxyOptions {
   preferAppleSafeM4a?: boolean;
+  skipRapidApi?: boolean;
 }
 
 interface PreparedAudioEntry {
@@ -343,7 +344,7 @@ export interface MusicProvider {
     sourceId: string,
     options?: { skipFastResolver?: boolean }
   ): Promise<DirectStreamInfo>;
-  probeStream?(sourceId: string): Promise<StreamProbeInfo>;
+  probeStream?(sourceId: string, options?: { skipRapidApi?: boolean }): Promise<StreamProbeInfo>;
   openStreamProxy(
     sourceId: string,
     rangeHeader?: string,
@@ -1143,8 +1144,16 @@ export class YouTubeMusicProvider implements MusicProvider {
     return info;
   }
 
-  async probeStream(sourceId: string): Promise<StreamProbeInfo> {
+  async probeStream(
+    sourceId: string,
+    options?: { skipRapidApi?: boolean }
+  ): Promise<StreamProbeInfo> {
     if (!this.youtubeServerStreamEnabled) {
+      if (options?.skipRapidApi) {
+        throw new StreamUnavailableError(
+          "Video dài trên 15 phút phát trực tiếp qua trình phát YouTube."
+        );
+      }
       if (!this.rapidApiConfig) {
         throw new StreamUnavailableError();
       }
@@ -1519,6 +1528,11 @@ export class YouTubeMusicProvider implements MusicProvider {
     options?: StreamProxyOptions
   ): Promise<MusicStreamResult> {
     if (!this.youtubeServerStreamEnabled) {
+      if (options?.skipRapidApi) {
+        throw new StreamUnavailableError(
+          "Video dài trên 15 phút phát trực tiếp qua trình phát YouTube."
+        );
+      }
       if (!this.rapidApiConfig) {
         throw new StreamUnavailableError();
       }
@@ -1529,7 +1543,7 @@ export class YouTubeMusicProvider implements MusicProvider {
     try {
       return await this.openDirectStreamProxy(sourceId, rangeHeader, options);
     } catch (error) {
-      if (error instanceof StreamUnavailableError && this.rapidApiConfig) {
+      if (error instanceof StreamUnavailableError && !options?.skipRapidApi && this.rapidApiConfig) {
         const prepared = await this.ensureRapidApiAudio(sourceId);
         return this.openPreparedAudioStream(prepared, rangeHeader);
       }
@@ -2324,9 +2338,9 @@ export class HybridMusicProvider implements MusicProvider {
     return this.fallbackProvider.getDirectStreamUrl(sourceId, options);
   }
 
-  probeStream(sourceId: string): Promise<StreamProbeInfo> {
+  probeStream(sourceId: string, options?: { skipRapidApi?: boolean }): Promise<StreamProbeInfo> {
     if (this.fallbackProvider.probeStream) {
-      return this.fallbackProvider.probeStream(sourceId);
+      return this.fallbackProvider.probeStream(sourceId, options);
     }
     return this.fallbackProvider.getDirectStreamUrl(sourceId).then((info) => ({
       contentType: info.contentType,

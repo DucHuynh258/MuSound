@@ -6,7 +6,7 @@ import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "./app.js";
 import { db } from "./db/index.js";
-import { playHistory, tracks, users } from "./db/schema.js";
+import { likes, playHistory, tracks, users } from "./db/schema.js";
 import type { MusicProvider } from "./services/music.js";
 import type { StorageProvider, StorageStreamResult } from "./services/storage.js";
 
@@ -43,6 +43,7 @@ describe("POST /api/tracks/:id/prefetch", () => {
   afterEach(async () => {
     if (!db) return;
     if (createdTrackIds.length > 0) {
+      await db.delete(likes).where(inArray(likes.trackId, createdTrackIds));
       await db.delete(playHistory).where(inArray(playHistory.trackId, createdTrackIds));
       await db.delete(tracks).where(inArray(tracks.id, createdTrackIds));
       createdTrackIds.length = 0;
@@ -415,5 +416,130 @@ describe("POST /api/tracks/:id/prefetch", () => {
     const streamRes = await agent.get(`/api/tracks/${uncachedYt.id}/stream`).redirects(0);
     expect(streamRes.status).toBe(302);
     expect(streamRes.headers.location).toBe(`https://b2.example.test/tracks/youtube/${ytSourceId}.m4a`);
+  });
+
+  it("skips B2 cache, cache-queue, cache-upload, and RapidAPI streaming for YouTube tracks > 15 minutes while keeping 15:00 eligible", async () => {
+    const openStreamProxy = vi.fn(async () => ({
+      stream: Readable.from([]),
+      contentType: "audio/mp4",
+      contentLength: 0,
+    }));
+    const probeStream = vi.fn(async () => ({
+      contentType: "audio/mp4",
+      contentLength: 0,
+    }));
+    const downloadLightweightAudio = vi.fn(async () => ({
+      mimeType: "audio/mp4",
+      fileSizeBytes: 0,
+    }));
+    const musicProvider: MusicProvider = {
+      search: async () => [],
+      resolveUrl: async () => ({
+        sourceId: "s",
+        title: "S",
+        artist: "A",
+        durationSec: 180,
+        thumbnailUrl: null,
+        webpageUrl: "https://www.youtube.com/watch?v=s",
+      }),
+      resolvePlaylist: async () => ({
+        playlistId: "PL",
+        title: "PL",
+        description: null,
+        entries: [],
+        truncated: false,
+      }),
+      getRelated: async () => [],
+      getDirectStreamUrl: vi.fn(async () => ({
+        url: "https://cdn.example.test/never.m4a",
+        contentType: "audio/mp4",
+      })),
+      probeStream,
+      openStreamProxy,
+      downloadLightweightAudio,
+    };
+
+    const app = createApp({
+      storageProvider: new StubStorage(),
+      musicProvider,
+      youtubeServerStreamEnabled: false,
+      rapidApiEnabled: true,
+    });
+    const email = `long-yt-${randomUUID()}@example.com`;
+    createdEmails.push(email);
+    const agent = request.agent(app);
+    const reg = await agent
+      .post("/api/auth/register")
+      .send({ email, password: "password123", displayName: "Long Track User" });
+    expect(reg.status).toBe(201);
+    const userId = reg.body.user.id as string;
+
+    const [tooLongYt] = await db!
+      .insert(tracks)
+      .values({
+        sourceType: "youtube",
+        sourceId: `lg-${randomUUID().slice(0, 9)}`,
+        title: "Too Long Mix",
+        artist: "DJ",
+        durationSec: 901,
+        cacheStatus: "none",
+      })
+      .returning();
+    const [exactLimitYt] = await db!
+      .insert(tracks)
+      .values({
+        sourceType: "youtube",
+        sourceId: `eq-${randomUUID().slice(0, 9)}`,
+        title: "Exact 15 Min",
+        artist: "DJ",
+        durationSec: 900,
+        cacheStatus: "none",
+      })
+      .returning();
+    createdTrackIds.push(tooLongYt.id, exactLimitYt.id);
+    await db!.insert(likes).values([
+      { userId, trackId: tooLongYt.id },
+      { userId, trackId: exactLimitYt.id },
+    ]);
+
+    const cacheLongRes = await agent.post(`/api/tracks/${tooLongYt.id}/cache`);
+    expect(cacheLongRes.status).toBe(202);
+    expect(cacheLongRes.body.accepted).toBe(false);
+    expect(downloadLightweightAudio).not.toHaveBeenCalled();
+
+    const cacheExactRes = await agent.post(`/api/tracks/${exactLimitYt.id}/cache`);
+    expect(cacheExactRes.status).toBe(202);
+    expect(cacheExactRes.body.accepted).toBe(true);
+
+    const queueRes = await agent.get("/api/tracks/cache-queue?limit=10");
+    expect(queueRes.status).toBe(200);
+    const queuedIds = queueRes.body.tracks.map((t: { id: string }) => t.id);
+    expect(queuedIds).not.toContain(tooLongYt.id);
+    expect(queuedIds).toContain(exactLimitYt.id);
+
+    const validMp4 = Buffer.alloc(2048);
+    validMp4.writeUInt32BE(24, 0);
+    validMp4.write("ftypM4A ", 4, "ascii");
+    const uploadLongRes = await agent
+      .post(`/api/tracks/${tooLongYt.id}/cache-upload`)
+      .set("Content-Type", "audio/mp4")
+      .send(validMp4);
+    expect(uploadLongRes.status).toBe(422);
+    expect(uploadLongRes.body.code).toBe("TRACK_TOO_LONG_TO_CACHE");
+
+    const streamLongRes = await agent.get(`/api/tracks/${tooLongYt.id}/stream`);
+    expect(streamLongRes.status).toBe(503);
+    expect(streamLongRes.body.code).toBe(STREAM_UNAVAILABLE);
+    const headLongRes = await agent.head(`/api/tracks/${tooLongYt.id}/stream`);
+    expect(headLongRes.status).toBe(503);
+    expect(openStreamProxy).not.toHaveBeenCalled();
+    expect(probeStream).not.toHaveBeenCalled();
+
+    const [reloadedLong] = await db!
+      .select()
+      .from(tracks)
+      .where(eq(tracks.id, tooLongYt.id));
+    expect(reloadedLong?.cacheStatus).toBe("none");
+    expect(reloadedLong?.storageKey).toBeNull();
   });
 });

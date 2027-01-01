@@ -605,7 +605,7 @@ export component NowPlayingView inherits Rectangle {
             }
         }
 
-        // ========= RIGHT COLUMN: Rounded-3xl Dark Translucent Lyrics / Queue Card =========
+        // ========= RIGHT COLUMN: Borderless Immersive Lyrics / Translucent Queue Card =========
         Rectangle {
             visible: root.panel-t > 0.01;
             x: root.right-x + 22px * (1.0 - root.panel-t);
@@ -613,13 +613,13 @@ export component NowPlayingView inherits Rectangle {
             width: root.panel-w;
             height: root.stage-h;
             opacity: root.panel-t;
-            border-radius: 24px;
-            background: #0a0a0c88;
-            border-width: 1px;
-            border-color: #ffffff1f;
+            border-radius: root.rendered-panel == "lyrics" ? 0px : 24px;
+            background: root.rendered-panel == "lyrics" ? transparent : #0a0a0c88;
+            border-width: root.rendered-panel == "lyrics" ? 0px : 1px;
+            border-color: root.rendered-panel == "lyrics" ? transparent : #ffffff1f;
             clip: true;
 
-            // ---- LYRICS PANEL (kept mounted for smooth swap & lyric auto-scroll) ----
+            // ---- LYRICS PANEL (borderless over dynamic artwork backdrop) ----
             VerticalLayout {
                 x: 0px;
                 y: 0px;
@@ -628,31 +628,6 @@ export component NowPlayingView inherits Rectangle {
                 opacity: root.rendered-panel == "lyrics" ? 1.0 : 0.0;
                 visible: self.opacity > 0.01;
                 animate opacity { duration: 200ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
-
-                // Header matching final_step_103.png
-                VerticalLayout {
-                    padding-left: 20px;
-                    padding-right: 20px;
-                    padding-top: 16px;
-                    padding-bottom: 14px;
-                    spacing: 2px;
-                    Text {
-                        text: "Lời bài hát";
-                        color: #ffffff;
-                        font-size: 15px;
-                        font-weight: 600;
-                    }
-                    Text {
-                        text: root.has-current-track
-                            ? "\{root.track-title} · \{root.track-artist}"
-                            : "Chưa phát bài hát";
-                        color: #ffffffb0;
-                        font-size: 12px;
-                        overflow: elide;
-                    }
-                }
-
-                Rectangle { height: 1px; background: #ffffff1a; }
 
                 np-lyrics := LyricsPanelContent {
                     vertical-stretch: 1;

@@ -252,20 +252,7 @@ export function NowPlayingOverlay() {
                       variant="desktop-bar"
                       theme="immersive"
                     />
-                    <PlayerMoreMenu
-                      track={currentTrack}
-                      align="up"
-                      onOpenQueue={() => {
-                        if (activePanel !== "queue") {
-                          togglePanel("queue");
-                        }
-                      }}
-                      onOpenLyrics={() => {
-                        if (!currentIsLocal && activePanel !== "lyrics") {
-                          togglePanel("lyrics");
-                        }
-                      }}
-                    />
+                    <PlayerMoreMenu track={currentTrack} align="up" />
                   </div>
                 </div>
 
@@ -384,20 +371,21 @@ export function NowPlayingOverlay() {
                     aria-label={
                       renderedPanel === "queue" ? "Hàng đợi phát" : "Lời bài hát"
                     }
-                    className="flex h-full max-h-[min(640px,calc(100dvh-10rem))] w-[var(--np-panel-w)] min-w-[320px] flex-col overflow-hidden rounded-3xl border border-white/10 bg-[rgba(10,10,12,0.42)]"
+                    className={`flex h-full w-[var(--np-panel-w)] min-w-[320px] flex-col overflow-hidden ${
+                      renderedPanel === "lyrics"
+                        ? "max-h-[min(680px,calc(100dvh-8.5rem))] border-transparent bg-transparent"
+                        : "max-h-[min(640px,calc(100dvh-10rem))] rounded-3xl border border-white/10 bg-[rgba(10,10,12,0.42)]"
+                    }`}
                   >
-                    <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
-                      <div className="min-w-0 flex-1">
-                        <h3 className="text-[15px] font-semibold text-white">
-                          {renderedPanel === "queue" ? "Hàng đợi phát" : "Lời bài hát"}
-                        </h3>
-                        {renderedPanel === "lyrics" && currentTrack ? (
-                          <p className="truncate text-[12px] text-white/80">
-                            {currentTrack.title} · {currentTrack.artist}
-                          </p>
-                        ) : null}
-                      </div>
-                    </header>
+                    {renderedPanel === "queue" ? (
+                      <header className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 px-5 py-3.5">
+                        <div className="min-w-0 flex-1">
+                          <h3 className="text-[15px] font-semibold text-white">
+                            Hàng đợi phát
+                          </h3>
+                        </div>
+                      </header>
+                    ) : null}
 
                     <div
                       key={renderedPanel}

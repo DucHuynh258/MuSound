@@ -17,6 +17,19 @@ const DEFAULT_MAX_CONCURRENCY = 2;
 const EVICTION_TARGET_RATIO = 0.85;
 const EVICTION_BATCH_LIMIT = 100;
 const MAX_REMOTE_PENDING_QUEUE = 200;
+export const MAX_CACHEABLE_YOUTUBE_DURATION_SEC = 15 * 60;
+
+export function isYouTubeTrackTooLongToCache(track: {
+  sourceType: string;
+  durationSec: number | null | undefined;
+}): boolean {
+  return (
+    track.sourceType === "youtube" &&
+    typeof track.durationSec === "number" &&
+    Number.isFinite(track.durationSec) &&
+    track.durationSec > MAX_CACHEABLE_YOUTUBE_DURATION_SEC
+  );
+}
 
 function mimeTypeToExtension(mimeType: string): string {
   const normalized = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -212,6 +225,11 @@ export class CacheManager {
       return;
     }
 
+    if (isYouTubeTrackTooLongToCache(track)) {
+      this.clearPendingRemoteTrack(trackId);
+      return;
+    }
+
     if (track.cacheStatus === "cached" && track.storageKey) {
       return;
     }
@@ -302,6 +320,11 @@ export class CacheManager {
       .limit(1);
 
     if (!track || track.sourceType !== "youtube" || !track.sourceId) {
+      return null;
+    }
+
+    if (isYouTubeTrackTooLongToCache(track)) {
+      this.clearPendingRemoteTrack(trackId);
       return null;
     }
 

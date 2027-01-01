@@ -22,7 +22,7 @@ import {
   updateTrackLyricsOffsetInputSchema,
   uploadTrackMetadataSchema,
 } from "@musound/shared";
-import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { type NextFunction, type Request, type Response, Router, raw } from "express";
 import { LRUCache } from "lru-cache";
 import multer from "multer";
@@ -39,7 +39,12 @@ import {
 import { env } from "../lib/env.js";
 import { deriveTitleFromFilename, toPublicTrack } from "../lib/tracks.js";
 import { requireAuth, requireStreamAuth } from "../middleware/auth.js";
-import { type CacheManager, createCacheManager } from "../services/cacheManager.js";
+import {
+  type CacheManager,
+  MAX_CACHEABLE_YOUTUBE_DURATION_SEC,
+  createCacheManager,
+  isYouTubeTrackTooLongToCache,
+} from "../services/cacheManager.js";
 import { recordPlayHistory, shouldRecordStreamHistory } from "../services/history.js";
 import {
   type LyricsProvider,
@@ -188,6 +193,7 @@ interface StreamTrackMeta {
   id: string;
   sourceType: string;
   sourceId: string | null;
+  durationSec: number;
   storageKey: string | null;
   mimeType: string | null;
   cacheStatus: string;
@@ -249,6 +255,7 @@ export function createTracksRouter(
       id: track.id,
       sourceType: track.sourceType,
       sourceId: track.sourceId,
+      durationSec: track.durationSec,
       storageKey: track.storageKey,
       mimeType: track.mimeType,
       cacheStatus: track.cacheStatus,
@@ -334,6 +341,7 @@ export function createTracksRouter(
     const uncachedYtCondition = and(
       eq(tracks.sourceType, "youtube"),
       isNotNull(tracks.sourceId),
+      lte(tracks.durationSec, MAX_CACHEABLE_YOUTUBE_DURATION_SEC),
       ne(tracks.cacheStatus, "cached"),
       isNull(tracks.storageKey)
     );
@@ -465,6 +473,15 @@ export function createTracksRouter(
         res.status(400).json({
           error: "Chỉ hỗ trợ tải bộ nhớ đệm cho bài hát YouTube",
           code: "INVALID_TRACK_SOURCE",
+        });
+        return;
+      }
+
+      if (isYouTubeTrackTooLongToCache(track)) {
+        resolvedCacheManager.clearPendingRemoteTrack(track.id);
+        res.status(422).json({
+          error: "Không lưu bộ nhớ đệm cho video dài trên 15 phút",
+          code: "TRACK_TOO_LONG_TO_CACHE",
         });
         return;
       }
@@ -809,6 +826,7 @@ export function createTracksRouter(
           id: tracks.id,
           sourceType: tracks.sourceType,
           sourceId: tracks.sourceId,
+          durationSec: tracks.durationSec,
           storageKey: tracks.storageKey,
           mimeType: tracks.mimeType,
           cacheStatus: tracks.cacheStatus,
@@ -848,9 +866,11 @@ export function createTracksRouter(
           return;
         }
 
-        if (!canServerStreamYouTube) {
-          const message =
-            "Luồng trực tiếp từ máy chủ đang tạm tắt, đang phát qua trình phát dự phòng YouTube.";
+        const tooLongForRapidApi = isYouTubeTrackTooLongToCache(track);
+        if (!canServerStreamYouTube || (!youtubeServerStreamEnabled && tooLongForRapidApi)) {
+          const message = tooLongForRapidApi
+            ? "Video dài trên 15 phút phát trực tiếp qua trình phát YouTube."
+            : "Luồng trực tiếp từ máy chủ đang tạm tắt, đang phát qua trình phát dự phòng YouTube.";
           res.status(503).json({
             code: STREAM_UNAVAILABLE,
             message,
@@ -862,7 +882,9 @@ export function createTracksRouter(
         if (req.method === "HEAD" && musicProvider.probeStream) {
           let probeInfo;
           try {
-            probeInfo = await musicProvider.probeStream(track.sourceId);
+            probeInfo = tooLongForRapidApi
+              ? await musicProvider.probeStream(track.sourceId, { skipRapidApi: true })
+              : await musicProvider.probeStream(track.sourceId);
           } catch (error) {
             if (error instanceof StreamUnavailableError) {
               res.status(503).json({
@@ -887,12 +909,19 @@ export function createTracksRouter(
         }
 
         const preferAppleSafeM4a = isAppleWebKitAudioClient(req.headers["user-agent"]);
+        const proxyOptions =
+          preferAppleSafeM4a || tooLongForRapidApi
+            ? {
+                ...(preferAppleSafeM4a ? { preferAppleSafeM4a: true } : {}),
+                ...(tooLongForRapidApi ? { skipRapidApi: true } : {}),
+              }
+            : undefined;
         let proxyResult;
         try {
           proxyResult = await musicProvider.openStreamProxy(
             track.sourceId,
             req.headers.range,
-            preferAppleSafeM4a ? { preferAppleSafeM4a: true } : undefined
+            proxyOptions
           );
         } catch (error) {
           if (error instanceof StreamUnavailableError) {
@@ -1539,7 +1568,12 @@ export function createTracksRouter(
     }
 
     const publicTrack = toPublicTrack(track);
-    if (track.sourceType !== "youtube" || !track.sourceId || publicTrack.isCached) {
+    if (
+      track.sourceType !== "youtube" ||
+      !track.sourceId ||
+      publicTrack.isCached ||
+      isYouTubeTrackTooLongToCache(track)
+    ) {
       res.status(202).json(
         cacheTriggerResponseSchema.parse({
           accepted: false,
@@ -1609,7 +1643,8 @@ export function createTracksRouter(
       !youtubeServerStreamEnabled ||
       track.sourceType !== "youtube" ||
       !track.sourceId ||
-      track.cacheStatus === "cached"
+      track.cacheStatus === "cached" ||
+      isYouTubeTrackTooLongToCache(track)
     ) {
       res.status(200).json(prefetchTrackResponseSchema.parse({ warmed: false }));
       return;

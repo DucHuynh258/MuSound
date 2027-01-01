@@ -19,6 +19,7 @@ import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
 
 const MANUAL_SCROLL_PAUSE_MS = 4_000;
+const LYRICS_FOCAL_RATIO = 0.42;
 
 interface LyricsContentProps {
   variant: "desktop" | "mobile";
@@ -103,6 +104,8 @@ export function LyricsContent({
   const [hasSearchedManual, setHasSearchedManual] = useState(false);
   const [syncPanelOpen, setSyncPanelOpen] = useState(false);
   const [pickSyncLineMode, setPickSyncLineMode] = useState(false);
+  const [isHoveringList, setIsHoveringList] = useState(false);
+  const [isAtTop, setIsAtTop] = useState(true);
 
   const scrollToActiveLine = useCallback((index: number, behavior?: ScrollBehavior) => {
     const container = containerRef.current;
@@ -114,13 +117,14 @@ export function LyricsContent({
     const scrollBehavior = behavior ?? (prefersReducedMotion() ? "auto" : "smooth");
     const containerRect = container.getBoundingClientRect();
     const lineRect = lineEl.getBoundingClientRect();
+    const focalOffset = container.clientHeight * LYRICS_FOCAL_RATIO;
     const targetTop =
       containerRect.height > 0
         ? container.scrollTop +
           (lineRect.top - containerRect.top) -
-          container.clientHeight / 2 +
+          focalOffset +
           lineRect.height / 2
-        : lineEl.offsetTop - container.clientHeight / 2 + lineEl.clientHeight / 2;
+        : lineEl.offsetTop - focalOffset + lineEl.clientHeight / 2;
 
     container.scrollTo({
       top: Math.max(0, targetTop),
@@ -164,6 +168,8 @@ export function LyricsContent({
     setManualQuery("");
     setSyncPanelOpen(false);
     setPickSyncLineMode(false);
+    setIsAtTop(true);
+    containerRef.current?.scrollTo({ top: 0, behavior: "auto" });
     lineRefs.current = [];
     void loadLyrics(currentTrack.id);
   }, [active, currentTrack?.id, currentTrack?.sourceType, loadLyrics]);
@@ -369,10 +375,31 @@ export function LyricsContent({
       <div
         role="status"
         aria-live="polite"
-        className={`flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center ${rootThemeClass}`.trim()}
+        className={`flex flex-1 flex-col justify-center gap-4 ${paddingClass} ${rootThemeClass}`.trim()}
       >
-        <Loader2 className="h-6 w-6 animate-spin text-[var(--accent-text)]" aria-hidden="true" />
-        <p className="text-[14px] text-[var(--label-2)]">Đang tìm lời bài hát...</p>
+        <span className="sr-only">Đang tìm lời bài hát...</span>
+        <div
+          aria-hidden="true"
+          className={`space-y-4 ${isImmersive ? "pr-6" : "pr-3"}`}
+        >
+          {["w-[78%]", "w-[92%]", "w-[64%]"].map((widthClass, idx) => (
+            <div
+              key={widthClass}
+              className={`animate-pulse rounded-xl motion-reduce:animate-none ${
+                isImmersive
+                  ? idx === 1
+                    ? "h-8 bg-white/25"
+                    : "h-7 bg-white/14"
+                  : idx === 1
+                    ? "h-6 bg-[var(--fill-subtle)]"
+                    : "h-5 bg-[var(--fill-subtle)] opacity-70"
+              } ${widthClass}`}
+            />
+          ))}
+        </div>
+        <p className="text-[13px] font-medium text-[var(--label-2)]">
+          Đang tìm lời bài hát...
+        </p>
       </div>
     );
   }
@@ -447,11 +474,17 @@ export function LyricsContent({
     );
   }
 
+  const toolbarPillClass = isImmersive
+    ? "border border-white/[0.12] bg-white/[0.10] text-white/85 backdrop-blur-md hover:bg-white/[0.18] hover:text-white"
+    : "bg-[var(--fill-subtle)] text-[var(--label-2)] hover:text-[var(--label)]";
+
   const switchLyricsAction = (
     <button
       type="button"
       onClick={openManualSearch}
-      className="apple-press inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full bg-[var(--fill-subtle)] px-2.5 py-1 text-[11px] font-semibold text-[var(--label-2)] hover:text-[var(--label)]"
+      className={`apple-press inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 ${
+        isImmersive ? "focus-visible:outline-white/80" : "focus-visible:outline-[var(--accent)]"
+      } ${toolbarPillClass}`}
     >
       <Search className="h-3 w-3" aria-hidden="true" />
       <span>Đổi lời</span>
@@ -464,7 +497,13 @@ export function LyricsContent({
         className={`flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center ${rootThemeClass}`.trim()}
       >
         <Music2 className="h-8 w-8 text-[var(--accent-text)]" aria-hidden="true" />
-        <p className="text-[15px] font-semibold text-[var(--label)]">Nhạc không lời</p>
+        <p
+          className={`font-bold tracking-tight text-[var(--label)] ${
+            isImmersive ? "text-[22px]" : "text-[16px]"
+          }`}
+        >
+          Nhạc không lời
+        </p>
         <p className="text-[13px] text-[var(--label-2)]">
           Bản nhạc này là nhạc cụ và không có lời hát.
         </p>
@@ -475,19 +514,35 @@ export function LyricsContent({
 
   if (lyrics.status === "plain") {
     return (
-      <div className={`min-h-0 flex-1 overflow-y-auto ${paddingClass} ${rootThemeClass}`.trim()}>
-        <div className="mb-3 flex items-center justify-between gap-2 rounded-xl bg-[var(--fill-subtle)] px-3 py-2">
-          <p className="text-[12px] text-[var(--label-2)]">
-            Bản lời này chưa hỗ trợ chạy theo nhạc.
+      <div className={`relative flex min-h-0 flex-1 flex-col ${rootThemeClass}`.trim()}>
+        <div
+          className={`flex shrink-0 items-center justify-between gap-2 pb-1 pt-2 opacity-75 transition-opacity hover:opacity-100 focus-within:opacity-100 ${
+            variant === "mobile" ? "px-6" : isImmersive ? "px-3" : "px-4"
+          }`}
+        >
+          <p className="text-[12px] font-medium text-[var(--label-2)]">
+            Lời thường · chưa đồng bộ
           </p>
           {switchLyricsAction}
         </div>
         <div
-          className={`whitespace-pre-line font-medium leading-relaxed text-[var(--label)] ${
-            variant === "mobile" ? "text-[17px]" : "text-[15px]"
+          className={`apple-lyrics-mask apple-lyrics-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${
+            variant === "mobile" ? "px-6" : isImmersive ? "px-3 pr-5" : "px-4 pr-5"
           }`}
         >
-          {lyrics.plainLyrics}
+          <div aria-hidden="true" className="h-8" />
+          <div
+            className={`whitespace-pre-line tracking-[-0.01em] text-[var(--label)] ${
+              isImmersive
+                ? "text-[20px] font-semibold leading-[1.65]"
+                : variant === "mobile"
+                  ? "text-[17px] font-medium leading-relaxed"
+                  : "text-[15px] font-medium leading-relaxed"
+            }`}
+          >
+            {lyrics.plainLyrics}
+          </div>
+          <div aria-hidden="true" className="h-12" />
         </div>
       </div>
     );
@@ -495,13 +550,18 @@ export function LyricsContent({
 
   const currentOffsetSec = lyrics.offsetSec ?? 0;
   const touchBtnHeight = variant === "mobile" ? "min-h-[44px]" : "min-h-[32px]";
+  const flatReadMode = autoScrollPaused || isHoveringList || pickSyncLineMode;
+  const hasToolbarEmphasis =
+    syncPanelOpen || pickSyncLineMode || Math.abs(currentOffsetSec) >= 0.0005;
 
   return (
     <div className={`relative flex min-h-0 flex-1 flex-col ${rootThemeClass}`.trim()}>
       <div
-        className={`flex flex-wrap items-center justify-end gap-2 ${
-          variant === "mobile" ? "px-6 pt-3" : "px-4 pt-3"
-        }`}
+        className={`flex shrink-0 flex-wrap items-center justify-end gap-2 transition-opacity duration-200 motion-reduce:transition-none ${
+          hasToolbarEmphasis
+            ? "opacity-100"
+            : "opacity-65 hover:opacity-100 focus-within:opacity-100"
+        } ${variant === "mobile" ? "px-6 pt-2" : isImmersive ? "px-3 pt-2" : "px-4 pt-2.5"}`}
       >
         <div className="flex items-center gap-1.5">
           <button
@@ -515,10 +575,14 @@ export function LyricsContent({
                 return !prev;
               });
             }}
-            className={`apple-press inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold motion-reduce:transition-none ${
+            className={`apple-press inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold motion-reduce:transition-none focus-visible:outline-2 focus-visible:outline-offset-2 ${
+              isImmersive
+                ? "focus-visible:outline-white/80"
+                : "focus-visible:outline-[var(--accent)]"
+            } ${
               syncPanelOpen || Math.abs(currentOffsetSec) >= 0.0005
                 ? accentBadgeClass
-                : "bg-[var(--fill-subtle)] text-[var(--label-2)] hover:text-[var(--label)]"
+                : toolbarPillClass
             }`}
           >
             <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
@@ -534,7 +598,13 @@ export function LyricsContent({
 
       {syncPanelOpen && (
         <div
-          className={`mt-2 space-y-2 ${variant === "mobile" ? "mx-6" : "mx-4"} rounded-2xl bg-[var(--fill-subtle)] p-2.5`}
+          className={`mt-2 space-y-2 rounded-2xl p-2.5 ${
+            variant === "mobile" ? "mx-6" : isImmersive ? "mx-3" : "mx-4"
+          } ${
+            isImmersive
+              ? "border border-white/[0.14] bg-white/[0.10] backdrop-blur-xl"
+              : "bg-[var(--fill-subtle)]"
+          }`}
         >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
@@ -602,21 +672,69 @@ export function LyricsContent({
 
       <div
         ref={containerRef}
+        onScroll={(event) => {
+          const nextAtTop = event.currentTarget.scrollTop <= 4;
+          setIsAtTop((prev) => (prev === nextAtTop ? prev : nextAtTop));
+        }}
         onWheel={pauseAutoScroll}
         onTouchMove={pauseAutoScroll}
         onPointerDown={pauseAutoScroll}
+        onMouseEnter={() => setIsHoveringList(true)}
+        onMouseLeave={() => setIsHoveringList(false)}
         onKeyDown={(event) => {
           if (isScrollIntentKey(event.key)) {
             pauseAutoScroll();
           }
         }}
         aria-label="Lời bài hát đồng bộ"
-        className={`relative min-h-0 flex-1 overflow-y-auto ${variant === "mobile" ? "px-6" : "px-4"}`}
+        className={`${
+          isAtTop ? "apple-lyrics-mask-bottom" : "apple-lyrics-mask"
+        } apple-lyrics-scroll relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden ${
+          variant === "mobile"
+            ? "px-6 pr-8"
+            : isImmersive
+              ? "px-3 pr-5"
+              : "px-4 pr-5"
+        }`}
       >
-        <div aria-hidden="true" className="h-[45%] min-h-[24px]" />
-        <div className="space-y-1.5">
+        <div aria-hidden="true" className="h-4 shrink-0" />
+        <div className={isImmersive ? "space-y-4" : "space-y-2"}>
           {lyrics.lines.map((line, index) => {
             const isActive = index === activeLineIndex;
+            const isPast = activeLineIndex >= 0 && index < activeLineIndex;
+            const dist = activeLineIndex < 0 ? 1 : Math.abs(index - activeLineIndex);
+
+            const lineOpacity = isActive
+              ? 1
+              : flatReadMode
+                ? isImmersive
+                  ? 0.62
+                  : 0.72
+                : dist === 1
+                  ? isPast
+                    ? 0.4
+                    : 0.62
+                  : dist === 2
+                    ? isPast
+                      ? 0.26
+                      : 0.42
+                    : isPast
+                      ? 0.16
+                      : 0.26;
+            const lineFilter =
+              !isActive && isImmersive && !flatReadMode
+                ? dist === 2
+                  ? "blur(0.6px)"
+                  : dist >= 3
+                    ? "blur(1.4px)"
+                    : "none"
+                : "none";
+            const lineScale = isActive
+              ? isImmersive
+                ? "scale(1.03)"
+                : "scale(1.02)"
+              : "scale(1)";
+
             return (
               <button
                 key={`${line.timeSec}-${index}`}
@@ -637,48 +755,50 @@ export function LyricsContent({
                   clearPauseTimer();
                   setAutoScrollPaused(false);
                 }}
-                className={`apple-press-subtle block w-full cursor-pointer rounded-xl px-3 py-2 text-left transition-all motion-reduce:transition-none hover:bg-[var(--fill-subtle)] ${
-                  variant === "mobile" ? "min-h-[44px]" : "min-h-[36px]"
+                className={`apple-lyric-line apple-press-subtle block w-full cursor-pointer rounded-xl px-2 text-left font-bold tracking-[-0.02em] leading-[1.3] focus-visible:outline-2 focus-visible:outline-offset-2 ${
+                  variant === "mobile" ? "min-h-[44px] py-1.5" : "min-h-[36px] py-1"
+                } ${
+                  isImmersive
+                    ? "text-[24px] min-[900px]:text-[26px] focus-visible:outline-white/85"
+                    : "text-[16px] focus-visible:outline-[var(--accent)]"
                 } ${
                   pickSyncLineMode
-                    ? "border border-dashed border-[var(--accent)]/50"
+                    ? isImmersive
+                      ? "border border-dashed border-white/35"
+                      : "border border-dashed border-[var(--accent)]/50"
                     : ""
                 } ${
                   isActive
                     ? isImmersive
-                      ? "bg-white/15 font-bold text-white"
-                      : "bg-[var(--fill-subtle)] font-bold text-[var(--label)]"
+                      ? "apple-lyric-active-immersive"
+                      : "text-[var(--label)]"
                     : isImmersive
-                      ? "font-semibold text-[var(--label-2)] hover:text-white"
-                      : "font-semibold text-[var(--label-2)] hover:text-[var(--label)]"
-                } ${
-                  variant === "mobile"
-                    ? isActive
-                      ? "text-[21px] leading-snug"
-                      : "text-[18px] leading-snug"
-                    : isActive
-                      ? "text-[17px] leading-snug"
-                      : "text-[15px] leading-snug"
+                      ? "text-white hover:!opacity-90 hover:![filter:none] hover:bg-white/[0.06]"
+                      : "text-[var(--label)] hover:!opacity-90 hover:bg-[var(--fill-subtle)]"
                 }`}
-                style={
-                  isActive
-                    ? { borderLeft: "3px solid var(--accent)" }
-                    : { borderLeft: "3px solid transparent" }
-                }
+                style={{
+                  opacity: lineOpacity,
+                  filter: lineFilter,
+                  transform: lineScale,
+                }}
               >
                 {line.text}
               </button>
             );
           })}
         </div>
-        <div aria-hidden="true" className="h-[45%] min-h-[24px]" />
+        <div aria-hidden="true" className="h-[52%] min-h-[28px]" />
       </div>
 
       {autoScrollPaused && activeLineIndex >= 0 && (
         <button
           type="button"
           onClick={resumeAutoScroll}
-          className="apple-press absolute bottom-3 left-1/2 inline-flex min-h-[36px] -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-fill)] px-3.5 text-[12px] font-semibold text-white shadow-lg hover:opacity-90"
+          className={`apple-press absolute bottom-3 left-1/2 inline-flex min-h-[36px] -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-[12px] font-semibold shadow-lg backdrop-blur-md focus-visible:outline-2 focus-visible:outline-offset-2 ${
+            isImmersive
+              ? "border border-white/20 bg-black/55 text-white hover:bg-black/70 focus-visible:outline-white/85"
+              : "bg-[var(--accent-fill)] text-white hover:opacity-90 focus-visible:outline-[var(--accent)]"
+          }`}
         >
           <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Quay lại câu đang hát</span>

@@ -40,10 +40,16 @@ export component LyricsPanelContent inherits Rectangle {
     property <int> scroll-nonce: 0;
     property <bool> has-nonzero-offset: root.lyrics-offset-text != "" && root.lyrics-offset-text != "0.0s";
 
+    changed active-lyric-index => {
+        if (root.active-lyric-index < 0) {
+            lyr-flk.content-y = 0px;
+        }
+    }
+
     function center-on-y(center-y: length) {
         if (lyr-flk.height > 0px && lyr-flk.content-height > lyr-flk.height) {
             lyr-flk.content-y = clamp(
-                lyr-flk.height / 2 - center-y,
+                lyr-flk.height * 0.42 - center-y,
                 lyr-flk.height - lyr-flk.content-height,
                 0px
             );
@@ -79,12 +85,12 @@ export component LyricsPanelContent inherits Rectangle {
                 background: (root.offset-panel-open || root.has-nonzero-offset)
                     ? (root.immersive ? #ff375f38 : Theme.accent-soft)
                     : (off-ta.has-hover
-                        ? (root.immersive ? #ffffff28 : Theme.bg-elevated)
-                        : (root.immersive ? #ffffff1a : Theme.bg-surface));
-                border-width: root.immersive ? 0px : 1px;
+                        ? (root.immersive ? #ffffff26 : Theme.bg-elevated)
+                        : (root.immersive ? #ffffff12 : Theme.bg-surface));
+                border-width: 1px;
                 border-color: (root.offset-panel-open || root.has-nonzero-offset)
                     ? #ff375f66
-                    : Theme.border;
+                    : (root.immersive ? #ffffff1a : Theme.border);
                 off-hl := HorizontalLayout {
                     padding-left: 11px;
                     padding-right: 11px;
@@ -94,13 +100,13 @@ export component LyricsPanelContent inherits Rectangle {
                         size: 12px;
                         icon-color: (root.offset-panel-open || root.has-nonzero-offset)
                             ? (root.immersive ? #ff99ac : Theme.accent-text)
-                            : (root.immersive ? #ffffff : Theme.label);
+                            : (root.immersive ? #ffffffd8 : Theme.label);
                     }
                     Text {
                         text: root.has-nonzero-offset ? "Căn chỉnh (\{root.lyrics-offset-text})" : "Căn chỉnh";
                         color: (root.offset-panel-open || root.has-nonzero-offset)
                             ? (root.immersive ? #ff99ac : Theme.accent-text)
-                            : (root.immersive ? #ffffff : Theme.label);
+                            : (root.immersive ? #ffffffd8 : Theme.label);
                         font-size: 11px;
                         font-weight: 600;
                         vertical-alignment: center;
@@ -122,12 +128,12 @@ export component LyricsPanelContent inherits Rectangle {
                 width: src-hl.preferred-width;
                 border-radius: 14px;
                 background: root.lyrics-search-open
-                    ? (root.immersive ? #ffffff30 : Theme.fill-subtle)
+                    ? (root.immersive ? #ffffff2e : Theme.fill-subtle)
                     : (src-ta.has-hover
-                        ? (root.immersive ? #ffffff28 : Theme.bg-elevated)
-                        : (root.immersive ? #ffffff1a : Theme.bg-surface));
-                border-width: root.immersive ? 0px : 1px;
-                border-color: Theme.border;
+                        ? (root.immersive ? #ffffff26 : Theme.bg-elevated)
+                        : (root.immersive ? #ffffff12 : Theme.bg-surface));
+                border-width: 1px;
+                border-color: root.immersive ? #ffffff1a : Theme.border;
                 src-hl := HorizontalLayout {
                     padding-left: 11px;
                     padding-right: 11px;
@@ -135,11 +141,11 @@ export component LyricsPanelContent inherits Rectangle {
                     IconSearch {
                         y: (parent.height - self.height) / 2;
                         size: 12px;
-                        icon-color: root.immersive ? #ffffff : Theme.label;
+                        icon-color: root.immersive ? #ffffffd8 : Theme.label;
                     }
                     Text {
                         text: "Đổi lời";
-                        color: root.immersive ? #ffffff : Theme.label;
+                        color: root.immersive ? #ffffffd8 : Theme.label;
                         font-size: 11px;
                         font-weight: 600;
                         vertical-alignment: center;
@@ -159,10 +165,10 @@ export component LyricsPanelContent inherits Rectangle {
 
             IconCircleButton {
                 size: 28px;
-                default-bg: root.immersive ? #ffffff14 : Theme.bg-surface;
-                hover-bg: root.immersive ? #ffffff28 : Theme.bg-elevated;
-                ring-width: root.immersive ? 0px : 1px;
-                ring-color: Theme.border;
+                default-bg: root.immersive ? #ffffff12 : Theme.bg-surface;
+                hover-bg: root.immersive ? #ffffff26 : Theme.bg-elevated;
+                ring-width: 1px;
+                ring-color: root.immersive ? #ffffff1a : Theme.border;
                 clicked => { root.refresh-lyrics(); }
                 IconRefresh {
                     x: 7px;
@@ -384,35 +390,81 @@ export component LyricsPanelContent inherits Rectangle {
             vertical-stretch: 1;
             background: transparent;
 
-            if root.lyrics-loading : Text {
-                x: 0px;
-                y: 0px;
-                width: parent.width;
-                text: "Đang tải lời bài hát...";
-                color: root.immersive ? #ffffffa8 : Theme.label-secondary;
-                font-size: 14px;
+            if root.lyrics-loading : VerticalLayout {
+                x: 8px;
+                y: max(24px, lyr-body.height / 2 - 64px);
+                width: max(0px, parent.width - 16px);
+                spacing: 14px;
+                Rectangle {
+                    width: parent.width * 0.72;
+                    height: root.immersive ? 24px : 18px;
+                    border-radius: 8px;
+                    background: root.immersive ? #ffffff1a : Theme.fill-subtle;
+                }
+                Rectangle {
+                    width: parent.width * 0.88;
+                    height: root.immersive ? 28px : 20px;
+                    border-radius: 8px;
+                    background: root.immersive ? #ffffff2c : Theme.fill-subtle;
+                }
+                Rectangle {
+                    width: parent.width * 0.58;
+                    height: root.immersive ? 24px : 18px;
+                    border-radius: 8px;
+                    background: root.immersive ? #ffffff16 : Theme.fill-subtle;
+                }
+                Text {
+                    text: "Đang tải lời bài hát...";
+                    color: root.immersive ? #ffffff99 : Theme.label-secondary;
+                    font-size: 13px;
+                    font-weight: 500;
+                }
             }
 
-            if !root.lyrics-loading && root.lyrics-status == "instrumental" : Text {
-                x: 0px;
-                y: 0px;
-                width: parent.width;
-                text: "Đây là bản nhạc không lời.";
-                color: root.immersive ? #ffffffb8 : Theme.label-secondary;
-                font-size: 15px;
+            if !root.lyrics-loading && root.lyrics-status == "instrumental" : VerticalLayout {
+                x: 12px;
+                y: max(24px, lyr-body.height / 2 - 44px);
+                width: max(0px, parent.width - 24px);
+                spacing: 10px;
+                alignment: center;
+                Text {
+                    text: "Nhạc không lời";
+                    horizontal-alignment: center;
+                    color: root.immersive ? #ffffff : Theme.label;
+                    font-size: root.immersive ? 22px : 16px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "Bản nhạc này là nhạc cụ và không có lời hát.";
+                    horizontal-alignment: center;
+                    color: root.immersive ? #ffffff99 : Theme.label-secondary;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
             }
 
-            if !root.lyrics-loading && root.lyrics-status == "not_found" : Text {
-                x: 0px;
-                y: 0px;
-                width: parent.width;
-                text: "Chưa tìm thấy lời bài hát. Hãy thử bấm 'Đổi lời' để tìm thủ công.";
-                color: root.immersive ? #ffffffa8 : Theme.label-secondary;
-                font-size: 14px;
-                wrap: word-wrap;
+            if !root.lyrics-loading && root.lyrics-status == "not_found" : VerticalLayout {
+                x: 12px;
+                y: max(24px, lyr-body.height / 2 - 32px);
+                width: max(0px, parent.width - 24px);
+                spacing: 6px;
+                Text {
+                    text: "Chưa tìm thấy lời bài hát";
+                    horizontal-alignment: center;
+                    color: root.immersive ? #ffffff : Theme.label;
+                    font-size: root.immersive ? 18px : 15px;
+                    font-weight: 700;
+                }
+                Text {
+                    text: "Hãy thử bấm 'Đổi lời' để tìm thủ công.";
+                    horizontal-alignment: center;
+                    color: root.immersive ? #ffffff99 : Theme.label-secondary;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
             }
 
-            // Synced lyrics with exact active-line vertical centering
+            // Synced lyrics in Apple Music Immersive Typography style (no left bar / active box)
             lyr-flk := Flickable {
                 x: 0px;
                 y: 0px;
@@ -427,13 +479,38 @@ export component LyricsPanelContent inherits Rectangle {
                     x: 0px;
                     y: 0px;
                     width: lyr-flk.width;
-                    padding-top: max(24px, lyr-body.height / 2);
-                    padding-bottom: max(24px, lyr-body.height / 2);
-                    spacing: 6px;
+                    padding-top: 16px;
+                    padding-bottom: max(28px, lyr-body.height * 0.54);
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    spacing: root.immersive ? 16px : 8px;
                     alignment: start;
 
                     for line in root.lyric-lines : Rectangle {
                         property <bool> is-curr: line.is-active;
+                        property <bool> is-past: root.active-lyric-index >= 0 && line.index < root.active-lyric-index;
+                        property <int> dist: root.active-lyric-index < 0
+                            ? 1
+                            : (line.index > root.active-lyric-index
+                                ? line.index - root.active-lyric-index
+                                : root.active-lyric-index - line.index);
+                        property <color> rest-color: root.immersive
+                            ? (root.pick-sync-line-mode
+                                ? #ffffffa8
+                                : (self.is-curr
+                                    ? #ffffff
+                                    : (self.dist == 1
+                                        ? (self.is-past ? #ffffff66 : #ffffffa6)
+                                        : (self.dist == 2
+                                            ? (self.is-past ? #ffffff42 : #ffffff6e)
+                                            : (self.is-past ? #ffffff2b : #ffffff45)))))
+                            : (root.pick-sync-line-mode
+                                ? Theme.label-secondary
+                                : (self.is-curr
+                                    ? Theme.label
+                                    : (self.dist == 1
+                                        ? (self.is-past ? Theme.label-muted : Theme.label-secondary)
+                                        : Theme.label-muted)));
                         property <length> own-center-y: self.y + self.height / 2;
                         property <int> sync-nonce: root.scroll-nonce;
 
@@ -453,39 +530,29 @@ export component LyricsPanelContent inherits Rectangle {
                             }
                         }
 
-                        height: lyr-txt.preferred-height + 16px;
-                        border-radius: 12px;
-                        background: line.is-active
-                            ? (root.immersive ? #ffffff22 : Theme.accent-soft)
-                            : (ll-ta.has-hover
-                                ? (root.immersive ? #ffffff10 : Theme.fill-subtle)
-                                : transparent);
+                        height: lyr-txt.preferred-height + (root.immersive ? 10px : 8px);
+                        border-radius: 10px;
+                        background: ll-ta.has-hover
+                            ? (root.immersive ? #ffffff0e : Theme.fill-subtle)
+                            : transparent;
                         border-width: root.pick-sync-line-mode ? 1px : 0px;
                         border-color: root.pick-sync-line-mode ? #ff375f70 : transparent;
-                        clip: true;
-                        animate background { duration: 200ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
-
-                        // 3.5px crimson left indicator bar on active lyric line
-                        if line.is-active : Rectangle {
-                            x: 0px;
-                            y: 0px;
-                            width: 3.5px;
-                            height: parent.height;
-                            background: Theme.accent;
-                        }
+                        animate background { duration: 180ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
 
                         lyr-txt := Text {
-                            x: 14px;
-                            y: 8px;
-                            width: max(0px, parent.width - 28px);
+                            x: 8px;
+                            y: root.immersive ? 5px : 4px;
+                            width: max(0px, parent.width - 16px);
                             text: line.text;
-                            color: line.is-active
-                                ? (root.immersive ? #ffffff : Theme.label)
-                                : (root.immersive ? #ffffff88 : Theme.label-secondary);
-                            font-size: line.is-active ? 17px : 15px;
-                            font-weight: line.is-active ? 700 : 600;
+                            color: ll-ta.has-hover && !parent.is-curr
+                                ? (root.immersive ? #ffffffe6 : Theme.label)
+                                : parent.rest-color;
+                            font-size: parent.is-curr
+                                ? (root.immersive ? 24px : 17px)
+                                : (root.immersive ? 21px : 15px);
+                            font-weight: parent.is-curr ? 800 : 700;
                             wrap: word-wrap;
-                            animate color, font-size { duration: 220ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                            animate color, font-size { duration: 260ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
                         }
 
                         ll-ta := TouchArea {
@@ -510,13 +577,16 @@ export component LyricsPanelContent inherits Rectangle {
                 height: parent.height;
                 interactive: true;
                 content-width: self.width;
-                content-height: max(self.height, pln-txt.preferred-height + 16px);
+                content-height: max(self.height, pln-txt.preferred-height + 24px);
 
                 pln-txt := Text {
-                    width: pln-flk.width;
+                    x: 8px;
+                    y: 8px;
+                    width: max(0px, pln-flk.width - 16px);
                     text: root.lyrics-plain-text;
-                    color: root.immersive ? #ffffffd8 : Theme.label;
-                    font-size: 15px;
+                    color: root.immersive ? #ffffffdc : Theme.label;
+                    font-size: root.immersive ? 19px : 15px;
+                    font-weight: root.immersive ? 600 : 500;
                     wrap: word-wrap;
                 }
             }
