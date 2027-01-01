@@ -165,6 +165,7 @@ function handleSingleUpload(req: Request, res: Response, next: NextFunction): vo
 export interface TracksRouterOptions {
   maxUserUploadBytes?: number;
   onUserActivity?: (userId: string) => void;
+  youtubeServerStreamEnabled?: boolean;
 }
 
 interface StreamTrackMeta {
@@ -193,6 +194,8 @@ export function createTracksRouter(
     0,
     Math.floor(options.maxUserUploadBytes ?? env.MAX_USER_UPLOAD_BYTES)
   );
+  const youtubeServerStreamEnabled =
+    options.youtubeServerStreamEnabled ?? env.YOUTUBE_SERVER_STREAM_ENABLED;
   const resolvedCacheManager =
     cacheManager ?? createCacheManager({ storageProvider, musicProvider });
   const resolvedLyricsProvider =
@@ -330,7 +333,12 @@ export function createTracksRouter(
     };
 
     const prewarmTrackStream = (track: { sourceType: string; sourceId: string | null; cacheStatus: string }) => {
-      if (track.sourceType === "youtube" && track.sourceId && track.cacheStatus !== "cached") {
+      if (
+        youtubeServerStreamEnabled &&
+        track.sourceType === "youtube" &&
+        track.sourceId &&
+        track.cacheStatus !== "cached"
+      ) {
         void musicProvider.getDirectStreamUrl(track.sourceId).catch(() => {});
       }
     };
@@ -633,6 +641,17 @@ export function createTracksRouter(
           res.status(404).json({
             error: "Thiếu mã nguồn YouTube của bài hát",
             code: "TRACK_SOURCE_MISSING",
+          });
+          return;
+        }
+
+        if (!youtubeServerStreamEnabled) {
+          const message =
+            "Luồng trực tiếp từ máy chủ đang tạm tắt, đang phát qua trình phát dự phòng YouTube.";
+          res.status(503).json({
+            code: STREAM_UNAVAILABLE,
+            message,
+            error: message,
           });
           return;
         }
@@ -1317,7 +1336,12 @@ export function createTracksRouter(
     }
 
     const publicTrack = toPublicTrack(track);
-    if (track.sourceType !== "youtube" || !track.sourceId || publicTrack.isCached) {
+    if (
+      !youtubeServerStreamEnabled ||
+      track.sourceType !== "youtube" ||
+      !track.sourceId ||
+      publicTrack.isCached
+    ) {
       res.status(202).json(
         cacheTriggerResponseSchema.parse({
           accepted: false,
@@ -1373,7 +1397,12 @@ export function createTracksRouter(
       return;
     }
 
-    if (track.sourceType !== "youtube" || !track.sourceId || track.cacheStatus === "cached") {
+    if (
+      !youtubeServerStreamEnabled ||
+      track.sourceType !== "youtube" ||
+      !track.sourceId ||
+      track.cacheStatus === "cached"
+    ) {
       res.status(200).json(prefetchTrackResponseSchema.parse({ warmed: false }));
       return;
     }

@@ -60,6 +60,7 @@ export interface CacheManagerDeps {
   musicProvider: MusicProvider;
   maxConcurrency?: number;
   maxCacheBytes?: number;
+  youtubeServerStreamEnabled?: boolean;
 }
 
 export class CacheManager {
@@ -67,6 +68,7 @@ export class CacheManager {
   private readonly musicProvider: MusicProvider;
   private readonly maxConcurrency: number;
   private readonly maxCacheBytes: number;
+  private readonly youtubeServerStreamEnabled: boolean;
   private readonly inFlight = new Map<string, Promise<void>>();
   private activeCount = 0;
   private readonly waitQueue: Array<() => void> = [];
@@ -78,6 +80,7 @@ export class CacheManager {
     this.musicProvider = deps.musicProvider;
     this.maxConcurrency = Math.max(1, Math.floor(deps.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY));
     this.maxCacheBytes = Math.max(0, Math.floor(deps.maxCacheBytes ?? 0));
+    this.youtubeServerStreamEnabled = deps.youtubeServerStreamEnabled ?? true;
   }
 
   onTrackInvalidated(listener: (trackId: string) => void): () => void {
@@ -135,6 +138,9 @@ export class CacheManager {
    * Safe to call concurrently for the same trackId; always clears the RAM lock in `finally`.
    */
   triggerBackgroundCache(trackId: string): Promise<void> {
+    if (!this.youtubeServerStreamEnabled) {
+      return Promise.resolve();
+    }
     const existing = this.inFlight.get(trackId);
     if (existing) {
       return existing;

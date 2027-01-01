@@ -35,6 +35,8 @@ pub enum AudioCommand {
         auth_token: Option<String>,
         duration_hint: u64,
         mime_hint: Option<String>,
+        youtube_source_id: Option<String>,
+        prefer_direct_youtube: bool,
     },
     Pause,
     Resume,
@@ -639,6 +641,8 @@ impl AudioEngine {
         auth_token: Option<String>,
         duration_hint: u64,
         mime_hint: Option<String>,
+        youtube_source_id: Option<String>,
+        prefer_direct_youtube: bool,
     ) {
         self.cancel_active_download();
         let _ = self.tx.send(AudioCommand::PlayStream {
@@ -647,6 +651,8 @@ impl AudioEngine {
             auth_token,
             duration_hint,
             mime_hint,
+            youtube_source_id,
+            prefer_direct_youtube,
         });
     }
 
@@ -1148,29 +1154,62 @@ fn audio_worker_loop(
                     auth_token,
                     duration_hint,
                     mime_hint,
+                    youtube_source_id,
+                    prefer_direct_youtube,
                 } => {
                     stop_sink(&mut sink, &active_download);
                     active_seq = Some(seq);
                     is_playing = false;
                     on_event(AudioEvent::Buffering { seq });
 
-                    let first_attempt = open_remote_stream_with_ua(
-                        &rt_handle,
-                        &http_client,
-                        seq.to_string(),
-                        &url,
-                        auth_token.as_deref(),
-                        mime_hint.as_deref(),
-                        STREAM_USER_AGENT,
-                        true,
-                        &active_download,
-                    );
+                    let try_direct_youtube = |vid: &str, tag: String| -> Result<SymphoniaSource, StreamOpenError> {
+                        let resolved = match rt_handle
+                            .block_on(crate::youtube_direct::resolve_direct_audio(&http_client, vid))
+                        {
+                            Ok(info) => info,
+                            Err(err) => {
+                                log_audio_detail("youtube_direct_resolve", &err);
+                                return Err(StreamOpenError::Fatal(
+                                    "Không thể phát bài hát này lúc này.".to_string(),
+                                ));
+                            }
+                        };
+                        match open_remote_stream_with_ua(
+                            &rt_handle,
+                            &http_client,
+                            tag,
+                            &resolved.url,
+                            None,
+                            Some(&resolved.mime_type),
+                            resolved.user_agent,
+                            false,
+                            &active_download,
+                        ) {
+                            Ok(d) => Ok(d),
+                            Err(StreamOpenError::Cancelled) => Err(StreamOpenError::Cancelled),
+                            Err(err) => {
+                                crate::youtube_direct::invalidate_cached_direct_audio(vid);
+                                Err(err)
+                            }
+                        }
+                    };
 
-                    let decoder = match first_attempt {
-                        Ok(d) => d,
-                        Err(StreamOpenError::Cancelled) => continue,
-                        Err(StreamOpenError::NeedsM4aFallback(_)) => {
-                            match open_remote_stream_with_ua(
+                    let try_server_stream = || -> Result<SymphoniaSource, StreamOpenError> {
+                        let first_attempt = open_remote_stream_with_ua(
+                            &rt_handle,
+                            &http_client,
+                            seq.to_string(),
+                            &url,
+                            auth_token.as_deref(),
+                            mime_hint.as_deref(),
+                            STREAM_USER_AGENT,
+                            true,
+                            &active_download,
+                        );
+                        match first_attempt {
+                            Ok(d) => Ok(d),
+                            Err(StreamOpenError::Cancelled) => Err(StreamOpenError::Cancelled),
+                            Err(StreamOpenError::NeedsM4aFallback(_)) => open_remote_stream_with_ua(
                                 &rt_handle,
                                 &http_client,
                                 format!("{seq}-fb"),
@@ -1180,18 +1219,49 @@ fn audio_worker_loop(
                                 FALLBACK_M4A_USER_AGENT,
                                 false,
                                 &active_download,
-                            ) {
-                                Ok(d) => d,
-                                Err(StreamOpenError::Cancelled) => continue,
-                                Err(StreamOpenError::NeedsM4aFallback(msg))
-                                | Err(StreamOpenError::Fatal(msg)) => {
-                                    on_event(AudioEvent::Error { seq, message: msg });
-                                    active_seq = None;
-                                    continue;
+                            ),
+                            Err(err) => Err(err),
+                        }
+                    };
+
+                    let opened = if prefer_direct_youtube {
+                        if let Some(vid) = youtube_source_id.as_deref() {
+                            match try_direct_youtube(vid, format!("{seq}-yt")) {
+                                Ok(d) => Ok(d),
+                                Err(StreamOpenError::Cancelled) => Err(StreamOpenError::Cancelled),
+                                Err(_) => try_server_stream(),
+                            }
+                        } else {
+                            try_server_stream()
+                        }
+                    } else {
+                        match try_server_stream() {
+                            Ok(d) => Ok(d),
+                            Err(StreamOpenError::Cancelled) => Err(StreamOpenError::Cancelled),
+                            Err(err) => {
+                                let is_auth_error = match &err {
+                                    StreamOpenError::NeedsM4aFallback(m)
+                                    | StreamOpenError::Fatal(m) => m.contains("Phiên đăng nhập"),
+                                    StreamOpenError::Cancelled => false,
+                                };
+                                if !is_auth_error {
+                                    if let Some(vid) = youtube_source_id.as_deref() {
+                                        try_direct_youtube(vid, format!("{seq}-yt-fb"))
+                                    } else {
+                                        Err(err)
+                                    }
+                                } else {
+                                    Err(err)
                                 }
                             }
                         }
-                        Err(StreamOpenError::Fatal(msg)) => {
+                    };
+
+                    let decoder = match opened {
+                        Ok(d) => d,
+                        Err(StreamOpenError::Cancelled) => continue,
+                        Err(StreamOpenError::NeedsM4aFallback(msg))
+                        | Err(StreamOpenError::Fatal(msg)) => {
                             on_event(AudioEvent::Error { seq, message: msg });
                             active_seq = None;
                             continue;

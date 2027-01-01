@@ -52,6 +52,7 @@ const DEFAULT_SEFC_INITIAL_DELAY_MS = 2_000;
 const DEFAULT_SEFC_RETRY_DELAY_MS = 1_500;
 const DEFAULT_SEFC_MAX_ELAPSED_MS = 6_000;
 const DEFAULT_FAST_STREAM_COOLDOWN_MS = 5 * 60 * 1000;
+const DEFAULT_UNAVAILABLE_STREAM_CACHE_TTL_MS = 60_000;
 const RELATED_FETCH_COUNT = 25;
 const DEFAULT_RELATED_LIMIT = 10;
 
@@ -570,8 +571,10 @@ export class YouTubeMusicProvider implements MusicProvider {
   private readonly sefcMaxElapsedMs: number;
   private readonly fastStreamCooldownMs: number;
   private fastStreamCooldownUntil = 0;
+  private readonly unavailableStreamCacheTtlMs: number;
   private readonly iosStreamCacheDir: string;
   private readonly directStreamCache: LRUCache<string, DirectStreamInfo>;
+  private readonly unavailableStreamCache: LRUCache<string, string>;
   private readonly relatedCache: LRUCache<string, SearchCandidate[]>;
   private readonly preparedM4aCache: LRUCache<string, PreparedM4aEntry>;
   private readonly inFlightDirectStreams = new Map<string, Promise<DirectStreamInfo>>();
@@ -600,6 +603,7 @@ export class YouTubeMusicProvider implements MusicProvider {
     sefcRetryDelayMs?: number;
     sefcMaxElapsedMs?: number;
     fastStreamCooldownMs?: number;
+    unavailableStreamCacheTtlMs?: number;
   }) {
     const isTest = process.env.NODE_ENV === "test";
     this.ytdlpPath = options?.ytdlpPath?.trim() || "yt-dlp";
@@ -621,11 +625,22 @@ export class YouTubeMusicProvider implements MusicProvider {
       options?.sefcMaxElapsedMs ?? (isTest ? 0 : DEFAULT_SEFC_MAX_ELAPSED_MS);
     this.fastStreamCooldownMs =
       options?.fastStreamCooldownMs ?? (isTest ? 0 : DEFAULT_FAST_STREAM_COOLDOWN_MS);
+    this.unavailableStreamCacheTtlMs = Math.max(
+      0,
+      Math.floor(
+        options?.unavailableStreamCacheTtlMs ??
+          (isTest ? 0 : DEFAULT_UNAVAILABLE_STREAM_CACHE_TTL_MS)
+      )
+    );
     this.iosStreamCacheDir =
       options?.iosStreamCacheDir?.trim() || path.join(os.tmpdir(), "musound-ios-stream");
     this.directStreamCache = new LRUCache<string, DirectStreamInfo>({
       max: DIRECT_STREAM_CACHE_MAX_ITEMS,
       ttl: options?.streamCacheTtlMs ?? DIRECT_STREAM_CACHE_TTL_MS,
+    });
+    this.unavailableStreamCache = new LRUCache<string, string>({
+      max: DIRECT_STREAM_CACHE_MAX_ITEMS,
+      ttl: Math.max(1, this.unavailableStreamCacheTtlMs),
     });
     this.relatedCache = new LRUCache<string, SearchCandidate[]>({
       max: RELATED_CACHE_MAX_ITEMS,
@@ -1009,10 +1024,18 @@ export class YouTubeMusicProvider implements MusicProvider {
   }
 
   private async extractDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
+    if (this.unavailableStreamCacheTtlMs > 0) {
+      const cachedErr = this.unavailableStreamCache.get(sourceId);
+      if (cachedErr) {
+        throw new StreamUnavailableError(cachedErr);
+      }
+    }
+
     if (this.fastDirectStreamResolver && Date.now() >= this.fastStreamCooldownUntil) {
       try {
         const fastInfo = await this.fastDirectStreamResolver(sourceId);
         if (fastInfo) {
+          this.unavailableStreamCache.delete(sourceId);
           this.directStreamCache.set(sourceId, fastInfo);
           this.fastResolvedSourceIds.add(sourceId);
           return fastInfo;
@@ -1022,7 +1045,16 @@ export class YouTubeMusicProvider implements MusicProvider {
       }
     }
 
-    return this.extractDirectStreamUrlViaYtDlp(sourceId);
+    try {
+      const info = await this.extractDirectStreamUrlViaYtDlp(sourceId);
+      this.unavailableStreamCache.delete(sourceId);
+      return info;
+    } catch (error) {
+      if (error instanceof StreamUnavailableError && this.unavailableStreamCacheTtlMs > 0) {
+        this.unavailableStreamCache.set(sourceId, error.message);
+      }
+      throw error;
+    }
   }
 
   private async extractDirectStreamUrlViaYtDlp(sourceId: string): Promise<DirectStreamInfo> {

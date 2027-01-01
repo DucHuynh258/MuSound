@@ -47,6 +47,7 @@ export interface AppDependencies {
   enableRateLimit?: boolean;
   rateLimitOverrides?: RateLimitOverrides;
   userFeedCache?: UserFeedCache;
+  youtubeServerStreamEnabled?: boolean;
 }
 
 function createApiRateLimiter(windowMs: number, max: number, skip?: (req: Request) => boolean) {
@@ -76,6 +77,8 @@ export function createApp(deps: AppDependencies = {}) {
   );
   const storageProvider = deps.storageProvider ?? createStorageProvider(env);
   const musicProvider = deps.musicProvider ?? createMusicProvider(env);
+  const youtubeServerStreamEnabled =
+    deps.youtubeServerStreamEnabled ?? env.YOUTUBE_SERVER_STREAM_ENABLED;
   const cacheManager =
     deps.cacheManager ??
     createCacheManager({
@@ -83,6 +86,7 @@ export function createApp(deps: AppDependencies = {}) {
       musicProvider,
       maxConcurrency: env.CACHE_CONCURRENCY,
       maxCacheBytes: env.CACHE_MAX_BYTES,
+      youtubeServerStreamEnabled,
     });
   const lyricsProvider =
     deps.lyricsProvider ??
@@ -213,6 +217,7 @@ export function createApp(deps: AppDependencies = {}) {
       {
         maxUserUploadBytes: deps.maxUserUploadBytes,
         onUserActivity: invalidateUserFeed,
+        youtubeServerStreamEnabled,
       }
     )
   );

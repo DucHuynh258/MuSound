@@ -48,7 +48,7 @@ interface YTNamespace {
       events?: {
         onReady?: () => void;
         onStateChange?: (event: YTPlayerEvent) => void;
-        onError?: () => void;
+        onError?: (event?: YTPlayerEvent) => void;
       };
     }
   ) => YTPlayerInstance;
@@ -161,6 +161,9 @@ export function YouTubeIframePlayer() {
             playsinline: 1,
             rel: 0,
             modestbranding: 1,
+            ...(typeof window !== "undefined" && window.location.origin.startsWith("http")
+              ? { origin: window.location.origin }
+              : {}),
           },
           events: {
             onReady: () => {
@@ -216,9 +219,16 @@ export function YouTubeIframePlayer() {
                 usePlayerStore.getState().handleTrackEnded();
               }
             },
-            onError: () => {
+            onError: (event) => {
               if (!cancelled) {
-                setPlaybackError("Không thể phát bài hát này lúc này.");
+                const code = event?.data;
+                if (code === 101 || code === 150) {
+                  setPlaybackError(
+                    "Chủ sở hữu video không cho phép phát nhúng bài hát này trên web."
+                  );
+                } else {
+                  setPlaybackError("Không thể phát bài hát này lúc này.");
+                }
               }
             },
           },

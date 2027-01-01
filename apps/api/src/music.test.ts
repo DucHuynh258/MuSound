@@ -1299,4 +1299,28 @@ describe("YouTubeMusicProvider direct stream LRU cache & lightweight download fo
       "https://cdn.example.test/proxied.m4a",
     ]);
   });
+
+  it("caches unavailable stream errors when unavailableStreamCacheTtlMs > 0 to avoid duplicate fastStream/yt-dlp calls", async () => {
+    let fastCalls = 0;
+    let ytdlpCalls = 0;
+    const provider = new YouTubeMusicProvider({
+      unavailableStreamCacheTtlMs: 60_000,
+      fastDirectStreamResolver: async () => {
+        fastCalls += 1;
+        return null;
+      },
+      runYtDlp: async () => {
+        ytdlpCalls += 1;
+        throw Object.assign(new Error("exit 1"), {
+          stderr: "ERROR: [youtube] bad-id: This content isn't available.",
+        });
+      },
+    });
+
+    await expect(provider.getDirectStreamUrl("bad-id")).rejects.toThrow(StreamUnavailableError);
+    await expect(provider.getDirectStreamUrl("bad-id")).rejects.toThrow(StreamUnavailableError);
+    await expect(provider.probeStream("bad-id")).rejects.toThrow(StreamUnavailableError);
+    expect(fastCalls).toBe(1);
+    expect(ytdlpCalls).toBe(1);
+  });
 });

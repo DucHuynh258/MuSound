@@ -87,6 +87,7 @@ const envSchema = z
     YTDLP_PATH: z.string().default("yt-dlp"),
     FFMPEG_PATH: z.string().default("ffmpeg"),
     YTMUSIC_INNERTUBE_ENABLED: z.string().optional().transform(parseBooleanEnv),
+    YOUTUBE_SERVER_STREAM_ENABLED: z.string().optional().transform(parseBooleanEnv),
     YTDLP_COOKIES_FILE: optionalTrimmedString,
     YTDLP_COOKIES_BASE64: optionalTrimmedString,
     YTDLP_PLAYER_CLIENTS: optionalTrimmedString,

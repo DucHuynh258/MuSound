@@ -15,6 +15,7 @@ mod sleep_timer;
 mod tray;
 mod updater;
 mod utils;
+mod youtube_direct;
 
 use api::{ApiClient, FALLBACK_M4A_USER_AGENT, STREAM_USER_AGENT};
 use artwork::{
@@ -1876,8 +1877,21 @@ impl AppContext {
         } else {
             let url = self.api.stream_url(&track.id);
             let (auth_token, _) = self.api.tokens();
-            self.audio
-                .play_stream(seq, url, auth_token, track.duration_sec, track.mime_type.clone());
+            let youtube_source_id = if track.source_type == "youtube" {
+                track.source_id.clone()
+            } else {
+                None
+            };
+            let prefer_direct_youtube = track.source_type == "youtube" && !track.is_cached;
+            self.audio.play_stream(
+                seq,
+                url,
+                auth_token,
+                track.duration_sec,
+                track.mime_type.clone(),
+                youtube_source_id,
+                prefer_direct_youtube,
+            );
         }
 
         self.sync_now_playing_ui();
@@ -2227,21 +2241,23 @@ impl AppContext {
             auth_token,
         };
 
+        let is_uncached_yt = track.source_type == "youtube" && !track.is_cached;
+        let yt_source_id = if track.source_type == "youtube" {
+            track.source_id.clone()
+        } else {
+            None
+        };
+
         self.rt.spawn(async move {
-            let tid_cb = tid.clone();
-            let last_pct = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(255));
-            let mut res = download_audio_file_with_client(
-                &client,
-                &cache_dir,
-                &req,
-                Some(STREAM_USER_AGENT),
-                move |prog| {
+            let make_progress_cb = |id_for_cb: String| {
+                let last_pct = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(255));
+                move |prog: crate::offline_cache::OfflineDownloadProgress| {
                     let pct = prog.progress;
                     let bucket = if pct >= 100 { 100 } else { (pct / 5) * 5 };
                     if last_pct.swap(bucket, std::sync::atomic::Ordering::Relaxed) == bucket {
                         return;
                     }
-                    let id = tid_cb.clone();
+                    let id = id_for_cb.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         with_app(|ctx| {
                             ctx.state.borrow_mut().active_downloads.insert(id, pct);
@@ -2249,47 +2265,97 @@ impl AppContext {
                             ctx.sync_all_models();
                         });
                     });
-                },
-            )
-            .await;
-
-            // Symphonia has no Opus/WebM decoder and direct YouTube stream may return 503;
-            // retry once asking server for Apple-safe M4A unless auth failed.
-            let should_retry_m4a = match res {
-                Ok(ref rec) => rec
-                    .mime_type
-                    .as_deref()
-                    .is_some_and(is_unsupported_direct_mime),
-                Err(ref err) => !err.contains("Phiên đăng nhập") && !err.contains("401"),
-            };
-            if should_retry_m4a {
-                if let Ok(ref rec) = res {
-                    let _ = std::fs::remove_file(&rec.file_path);
                 }
-                let tid_fb = tid.clone();
-                let last_pct_fb = std::sync::Arc::new(std::sync::atomic::AtomicU8::new(255));
-                res = download_audio_file_with_client(
-                    &client,
-                    &cache_dir,
-                    &req,
-                    Some(FALLBACK_M4A_USER_AGENT),
-                    move |prog| {
-                        let pct = prog.progress;
-                        let bucket = if pct >= 100 { 100 } else { (pct / 5) * 5 };
-                        if last_pct_fb.swap(bucket, std::sync::atomic::Ordering::Relaxed) == bucket {
-                            return;
-                        }
-                        let id = tid_fb.clone();
-                        let _ = slint::invoke_from_event_loop(move || {
-                            with_app(|ctx| {
-                                ctx.state.borrow_mut().active_downloads.insert(id, pct);
-                                ctx.sync_now_playing_ui();
-                            });
-                        });
-                    },
-                )
-                .await;
+            };
+
+            let try_direct_download = |vid: String| {
+                let client = client.clone();
+                let cache_dir = cache_dir.clone();
+                let base_req = req.clone();
+                let tid_direct = tid.clone();
+                async move {
+                    let resolved = youtube_direct::resolve_direct_audio(&client, &vid).await?;
+                    let mut direct_req = base_req;
+                    direct_req.url = resolved.url;
+                    direct_req.auth_token = None;
+                    direct_req.mime_type = Some(resolved.mime_type);
+                    let dl = download_audio_file_with_client(
+                        &client,
+                        &cache_dir,
+                        &direct_req,
+                        Some(resolved.user_agent),
+                        make_progress_cb(tid_direct),
+                    )
+                    .await;
+                    if dl.is_err() {
+                        youtube_direct::invalidate_cached_direct_audio(&vid);
+                    }
+                    dl
+                }
+            };
+
+            let mut direct_attempted = false;
+            let mut res: Option<Result<crate::offline_cache::OfflineTrackRecord, String>> = None;
+
+            if is_uncached_yt {
+                if let Some(vid) = yt_source_id.clone() {
+                    direct_attempted = true;
+                    if let Ok(record) = try_direct_download(vid).await {
+                        res = Some(Ok(record));
+                    }
+                }
             }
+
+            let res = match res {
+                Some(r) => r,
+                None => {
+                    let mut server_res = download_audio_file_with_client(
+                        &client,
+                        &cache_dir,
+                        &req,
+                        Some(STREAM_USER_AGENT),
+                        make_progress_cb(tid.clone()),
+                    )
+                    .await;
+
+                    // Symphonia has no Opus/WebM decoder and direct YouTube stream may return 503;
+                    // retry once asking server for Apple-safe M4A unless auth failed.
+                    let should_retry_m4a = match server_res {
+                        Ok(ref rec) => rec
+                            .mime_type
+                            .as_deref()
+                            .is_some_and(is_unsupported_direct_mime),
+                        Err(ref err) => !err.contains("Phiên đăng nhập") && !err.contains("401"),
+                    };
+                    if should_retry_m4a {
+                        if let Ok(ref rec) = server_res {
+                            let _ = std::fs::remove_file(&rec.file_path);
+                        }
+                        server_res = download_audio_file_with_client(
+                            &client,
+                            &cache_dir,
+                            &req,
+                            Some(FALLBACK_M4A_USER_AGENT),
+                            make_progress_cb(tid.clone()),
+                        )
+                        .await;
+                    }
+
+                    if !direct_attempted {
+                        if let Err(ref err) = server_res {
+                            if !err.contains("Phiên đăng nhập") && !err.contains("401") {
+                                if let Some(vid) = yt_source_id {
+                                    if let Ok(record) = try_direct_download(vid).await {
+                                        server_res = Ok(record);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    server_res
+                }
+            };
 
             let _ = slint::invoke_from_event_loop(move || {
                 with_app(|ctx| {
