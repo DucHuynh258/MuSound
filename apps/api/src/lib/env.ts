@@ -91,6 +91,7 @@ const envSchema = z
     YTDLP_COOKIES_BASE64: optionalTrimmedString,
     YTDLP_PLAYER_CLIENTS: optionalTrimmedString,
     YTDLP_POT_PROVIDER_URL: optionalTrimmedString,
+    YTDLP_PROXY: optionalTrimmedString,
     CACHE_CONCURRENCY: z.coerce.number().int().min(1).max(5).default(2),
     CACHE_MAX_BYTES: z.coerce.number().int().min(0).default(DEFAULT_CACHE_MAX_BYTES),
     PLAY_HISTORY_RETENTION_DAYS: z.coerce
@@ -154,6 +155,29 @@ const envSchema = z
           code: z.ZodIssueCode.custom,
           path: ["CDN_SIGNING_SECRET"],
           message: "CDN_SIGNING_SECRET (>= 16 chars) is required when CDN_BASE_URL is set",
+        });
+      }
+    }
+    if (data.YTDLP_PROXY) {
+      let validProxyUrl = false;
+      try {
+        const parsed = new URL(data.YTDLP_PROXY);
+        validProxyUrl = [
+          "http:",
+          "https:",
+          "socks4:",
+          "socks4a:",
+          "socks5:",
+          "socks5h:",
+        ].includes(parsed.protocol);
+      } catch {
+        validProxyUrl = false;
+      }
+      if (!validProxyUrl) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["YTDLP_PROXY"],
+          message: "YTDLP_PROXY must be a valid http(s) or socks proxy URL",
         });
       }
     }

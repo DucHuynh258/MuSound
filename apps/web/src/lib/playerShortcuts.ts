@@ -15,6 +15,7 @@ export interface ShortcutEventLike {
 }
 
 export interface PlayerOverlayEscapeState {
+  isSleepTimerOpen?: boolean;
   isNowPlayingOpen: boolean;
   isPlayerSheetOpen: boolean;
   isLyricsOpen: boolean;
@@ -23,6 +24,7 @@ export interface PlayerOverlayEscapeState {
 }
 
 export type PlayerEscapeAction =
+  | "close-sleep-timer"
   | "close-now-playing"
   | "close-player-sheet"
   | "close-lyrics"
@@ -30,6 +32,9 @@ export type PlayerEscapeAction =
   | null;
 
 export function resolvePlayerEscapeAction(state: PlayerOverlayEscapeState): PlayerEscapeAction {
+  if (state.isSleepTimerOpen) {
+    return "close-sleep-timer";
+  }
   if (state.isNowPlayingOpen && (state.isDesktopViewport ?? true)) {
     return "close-now-playing";
   }

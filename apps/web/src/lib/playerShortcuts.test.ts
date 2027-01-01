@@ -151,6 +151,18 @@ describe("playerShortcuts", () => {
     expect(actions.focusSearch).not.toHaveBeenCalled();
   });
 
+  it("prioritizes closing sleep timer before overlays and drawers on Escape", () => {
+    expect(
+      resolvePlayerEscapeAction({
+        isSleepTimerOpen: true,
+        isNowPlayingOpen: true,
+        isPlayerSheetOpen: true,
+        isLyricsOpen: true,
+        isQueueOpen: true,
+      })
+    ).toBe("close-sleep-timer");
+  });
+
   it("prioritizes closing full-screen Now Playing before mobile sheet, lyrics, and queue on Escape", () => {
     expect(
       resolvePlayerEscapeAction({

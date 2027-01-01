@@ -1,0 +1,767 @@
+import { Theme } from "theme.slint";
+import {
+    ArtworkBox,
+    IconCircleButton,
+    ToggleSwitch,
+    UiTrack,
+} from "components.slint";
+import {
+    IconBan,
+    IconCheck,
+    IconChevronDown,
+    IconChevronUp,
+    IconClose,
+    IconDownload,
+    IconListMusic,
+    IconPlay,
+    IconRadio,
+    IconRefresh,
+} from "icons.slint";
+
+export struct UiQueueItem {
+    queue-index: int,
+    track: UiTrack,
+    can-move-up: bool,
+    can-move-down: bool,
+    is-suggested: bool,
+}
+
+component QueueRow inherits Rectangle {
+    in property <UiQueueItem> item;
+    in property <bool> immersive: false;
+    callback play-clicked();
+    callback move-up();
+    callback move-down();
+    callback download-clicked();
+    callback radio-clicked();
+    callback dislike-clicked();
+    callback remove-clicked();
+
+    height: 52px;
+    border-radius: 10px;
+    background: row-ta.has-hover
+        ? (root.immersive ? #2c2c34 : Theme.bg-elevated)
+        : transparent;
+
+    row-ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.play-clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 4px;
+        spacing: 8px;
+
+        ArtworkBox {
+            y: (parent.height - self.height) / 2;
+            size: 36px;
+            radius: 7px;
+            artwork: root.item.track.artwork;
+            has-artwork: root.item.track.has-artwork;
+            bordered: true;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                min-width: 0px;
+                preferred-width: 0px;
+                text: root.item.track.title;
+                color: #ffffff;
+                font-size: 13px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                min-width: 0px;
+                preferred-width: 0px;
+                text: root.item.track.subtitle;
+                color: root.immersive ? #ffffffa8 : Theme.label-secondary;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 1px;
+            y: (parent.height - self.height) / 2;
+            height: 24px;
+
+            if !root.item.track.is-local : IconCircleButton {
+                size: 24px;
+                enabled: !root.item.track.is-downloading;
+                hover-bg: root.immersive ? #3a3a44 : Theme.bg-surface-hover;
+                clicked => { root.download-clicked(); }
+                if root.item.track.is-offline : IconCheck {
+                    x: 6px;
+                    y: 6px;
+                    size: 12px;
+                    icon-color: Theme.success;
+                }
+                if !root.item.track.is-offline : IconDownload {
+                    x: 6px;
+                    y: 6px;
+                    size: 12px;
+                    icon-color: root.item.track.is-downloading
+                        ? Theme.accent-text
+                        : (root.immersive ? #ffffffb8 : Theme.label-secondary);
+                }
+            }
+
+            IconCircleButton {
+                size: 24px;
+                enabled: root.item.can-move-up;
+                hover-bg: root.immersive ? #3a3a44 : Theme.bg-surface-hover;
+                clicked => { root.move-up(); }
+                IconChevronUp {
+                    x: 6px;
+                    y: 6px;
+                    size: 12px;
+                    icon-color: root.immersive ? #ffffffb8 : Theme.label-secondary;
+                }
+            }
+
+            IconCircleButton {
+                size: 24px;
+                enabled: root.item.can-move-down;
+                hover-bg: root.immersive ? #3a3a44 : Theme.bg-surface-hover;
+                clicked => { root.move-down(); }
+                IconChevronDown {
+                    x: 6px;
+                    y: 6px;
+                    size: 12px;
+                    icon-color: root.immersive ? #ffffffb8 : Theme.label-secondary;
+                }
+            }
+
+            if !root.item.track.is-local && !root.item.is-suggested : IconCircleButton {
+                size: 24px;
+                hover-bg: root.immersive ? #3a3a44 : Theme.bg-surface-hover;
+                clicked => { root.radio-clicked(); }
+                IconRadio {
+                    x: 6px;
+                    y: 6px;
+                    size: 12px;
+                    icon-color: root.immersive ? #ffffffb8 : Theme.label-secondary;
+                }
+            }
+
+            if !root.item.track.is-local && root.item.is-suggested : IconCircleButton {
+                size: 24px;
+                hover-bg: root.immersive ? #3a3a44 : Theme.bg-surface-hover;
+                clicked => { root.dislike-clicked(); }
+                IconBan {
+                    x: 6px;
+                    y: 6px;
+                    size: 11px;
+                    icon-color: root.immersive ? #ffffffb8 : Theme.label-secondary;
+                }
+            }
+
+            IconCircleButton {
+                size: 24px;
+                hover-bg: #4a1c24;
+                clicked => { root.remove-clicked(); }
+                IconClose {
+                    x: 6px;
+                    y: 6px;
+                    size: 12px;
+                    icon-color: root.immersive ? #ffffffb8 : Theme.label-secondary;
+                }
+            }
+        }
+    }
+}
+
+export component QueuePanelContent inherits Rectangle {
+    in property <bool> immersive: false;
+    in property <bool> hide-current: false;
+    in property <bool> has-current-track: false;
+    in property <string> current-title: "";
+    in property <string> current-artist: "";
+    in property <string> current-duration: "";
+    in property <image> current-artwork;
+    in property <bool> current-has-artwork: false;
+    in property <bool> current-is-playing: false;
+    in property <bool> current-local: false;
+    in property <bool> current-offline: false;
+    in property <bool> current-downloading: false;
+    in property <[UiQueueItem]> user-upcoming-items: [];
+    in property <[UiQueueItem]> auto-upcoming-items: [];
+    in property <int> upcoming-count: 0;
+    in property <string> discovery-mode: "balanced";
+    in property <string> radio-seed-title: "";
+    in property <bool> autoplay-enabled: true;
+    in property <bool> autoplay-fetching: false;
+
+    callback play-index(int);
+    callback move-up(int);
+    callback move-down(int);
+    callback remove-index(int);
+    callback download-index(int);
+    callback download-current();
+    callback radio-index(int);
+    callback dislike-index(int);
+    callback clear-upcoming();
+    callback refresh-autoplay();
+    callback discovery-mode-changed(string);
+    callback clear-radio-seed();
+    callback toggle-autoplay();
+
+    property <bool> confirming-clear: false;
+    property <bool> show-user-section:
+        root.user-upcoming-items.length > 0 || (root.auto-upcoming-items.length == 0 && !root.autoplay-fetching);
+    property <bool> show-auto-section:
+        root.auto-upcoming-items.length > 0 || root.autoplay-fetching;
+
+    background: transparent;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+
+        // Empty state
+        if !root.has-current-track && root.upcoming-count == 0 : Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                spacing: 8px;
+                padding-left: 24px;
+                padding-right: 24px;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 48px;
+                        height: 48px;
+                        border-radius: 14px;
+                        background: root.immersive ? #2a2a32 : Theme.fill-subtle;
+                        IconListMusic {
+                            x: 13px;
+                            y: 13px;
+                            size: 22px;
+                            icon-color: root.immersive ? #ffffffb8 : Theme.label-secondary;
+                        }
+                    }
+                }
+                Text {
+                    text: "Hàng đợi đang trống";
+                    color: #ffffff;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Chọn một bài hát hoặc thêm vào hàng đợi để sắp xếp phiên nghe.";
+                    color: root.immersive ? #ffffffa8 : Theme.label-secondary;
+                    font-size: 12px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // Scrollable Queue Body
+        if root.has-current-track || root.upcoming-count > 0 : q-flk := Flickable {
+            vertical-stretch: 1;
+            interactive: true;
+            viewport-width: self.width;
+            viewport-height: max(self.height, q-vl.preferred-height);
+
+            q-vl := VerticalLayout {
+                width: q-flk.width;
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 10px;
+                padding-bottom: 12px;
+                spacing: 14px;
+                alignment: start;
+
+                // Section 1: ĐANG PHÁT
+                if !root.hide-current && root.has-current-track : VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "ĐANG PHÁT";
+                        color: root.immersive ? #ffffffb8 : Theme.label-secondary;
+                        font-size: 11px;
+                        font-weight: 700;
+                        letter-spacing: 0.5px;
+                    }
+                    Rectangle {
+                        height: 58px;
+                        border-radius: 12px;
+                        background: root.immersive ? #282830 : Theme.bg-elevated;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+                        HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 10px;
+                            ArtworkBox {
+                                y: (parent.height - self.height) / 2;
+                                size: 40px;
+                                radius: 8px;
+                                artwork: root.current-artwork;
+                                has-artwork: root.current-has-artwork;
+                                bordered: true;
+                            }
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                preferred-width: 0px;
+                                alignment: center;
+                                spacing: 2px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: root.current-title;
+                                        color: root.immersive ? #ff99ac : Theme.accent-text;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        min-width: 0px;
+                                        preferred-width: 0px;
+                                        overflow: elide;
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 0;
+                                        width: cur-badge-hl.preferred-width;
+                                        height: 18px;
+                                        y: (parent.height - self.height) / 2;
+                                        border-radius: 6px;
+                                        background: #3a1a24;
+                                        cur-badge-hl := HorizontalLayout {
+                                            padding-left: 6px;
+                                            padding-right: 6px;
+                                            spacing: 3px;
+                                            IconPlay {
+                                                y: (parent.height - self.height) / 2;
+                                                size: 8px;
+                                                icon-color: root.immersive ? #ff99ac : Theme.accent-text;
+                                            }
+                                            Text {
+                                                text: root.current-is-playing ? "Đang phát" : "Đang chọn";
+                                                color: root.immersive ? #ff99ac : Theme.accent-text;
+                                                font-size: 10px;
+                                                font-weight: 600;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: root.current-duration != "" && root.current-duration != "0:00"
+                                        ? "\{root.current-artist} · \{root.current-duration}"
+                                        : root.current-artist;
+                                    color: root.immersive ? #ffffffa8 : Theme.label-secondary;
+                                    font-size: 11px;
+                                    min-width: 0px;
+                                    preferred-width: 0px;
+                                    overflow: elide;
+                                }
+                            }
+                            if !root.current-local : IconCircleButton {
+                                size: 28px;
+                                y: (parent.height - self.height) / 2;
+                                enabled: !root.current-downloading;
+                                hover-bg: root.immersive ? #3a3a44 : Theme.bg-surface-hover;
+                                clicked => { root.download-current(); }
+                                if root.current-offline : IconCheck {
+                                    x: 7px;
+                                    y: 7px;
+                                    size: 14px;
+                                    icon-color: Theme.success;
+                                }
+                                if !root.current-offline : IconDownload {
+                                    x: 7px;
+                                    y: 7px;
+                                    size: 14px;
+                                    icon-color: root.current-downloading
+                                        ? Theme.accent-text
+                                        : (root.immersive ? #ffffffd0 : Theme.label-secondary);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Section 2: TIẾP THEO CỦA BẠN
+                if root.show-user-section : VerticalLayout {
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: root.user-upcoming-items.length > 0
+                                ? "TIẾP THEO CỦA BẠN · \{root.user-upcoming-items.length} BÀI"
+                                : "TIẾP THEO CỦA BẠN";
+                            color: root.immersive ? #ffffffb8 : Theme.label-secondary;
+                            font-size: 11px;
+                            font-weight: 700;
+                            letter-spacing: 0.5px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            overflow: elide;
+                        }
+
+                        if root.upcoming-count > 0 && !root.confirming-clear : Rectangle {
+                            height: 24px;
+                            width: clr-lbl.preferred-width + 14px;
+                            border-radius: 6px;
+                            background: clr-ta.has-hover ? #2e2e36 : transparent;
+                            clr-lbl := Text {
+                                text: "Xóa tiếp theo";
+                                color: root.immersive ? #ff99ac : Theme.accent-text;
+                                font-size: 11px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            clr-ta := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.confirming-clear = true; }
+                            }
+                        }
+
+                        if root.upcoming-count > 0 && root.confirming-clear : HorizontalLayout {
+                            spacing: 4px;
+                            Rectangle {
+                                height: 24px;
+                                width: 42px;
+                                border-radius: 6px;
+                                background: cf-yes.has-hover ? Theme.accent-hover : Theme.accent-fill;
+                                Text {
+                                    text: "Xóa";
+                                    color: #ffffff;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                cf-yes := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => {
+                                        root.confirming-clear = false;
+                                        root.clear-upcoming();
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                height: 24px;
+                                width: 42px;
+                                border-radius: 6px;
+                                background: cf-no.has-hover ? #383840 : #2a2a32;
+                                Text {
+                                    text: "Hủy";
+                                    color: #ffffff;
+                                    font-size: 11px;
+                                    font-weight: 500;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                cf-no := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.confirming-clear = false; }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.user-upcoming-items.length == 0 : VerticalLayout {
+                        padding-top: 10px;
+                        padding-bottom: 10px;
+                        spacing: 2px;
+                        Text {
+                            text: "Chưa có bài tiếp theo";
+                            color: #ffffff;
+                            font-size: 13px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                        Text {
+                            text: "Thêm bài vào hàng đợi hoặc bật Tự động phát tiếp.";
+                            color: root.immersive ? #ffffffa0 : Theme.label-secondary;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 2px;
+                        for entry in root.user-upcoming-items : QueueRow {
+                            item: entry;
+                            immersive: root.immersive;
+                            play-clicked => { root.play-index(entry.queue-index); }
+                            move-up => { root.move-up(entry.queue-index); }
+                            move-down => { root.move-down(entry.queue-index); }
+                            download-clicked => { root.download-index(entry.queue-index); }
+                            radio-clicked => { root.radio-index(entry.queue-index); }
+                            dislike-clicked => { root.dislike-index(entry.queue-index); }
+                            remove-clicked => { root.remove-index(entry.queue-index); }
+                        }
+                    }
+                }
+
+                // Section 3: TỰ ĐỘNG PHÁT
+                if root.show-auto-section : VerticalLayout {
+                    spacing: 8px;
+
+                    HorizontalLayout {
+                        spacing: 6px;
+                        Text {
+                            text: root.auto-upcoming-items.length > 0
+                                ? "TỰ ĐỘNG PHÁT · \{root.auto-upcoming-items.length} BÀI"
+                                : "TỰ ĐỘNG PHÁT";
+                            color: root.immersive ? #ffffffb8 : Theme.label-secondary;
+                            font-size: 11px;
+                            font-weight: 700;
+                            letter-spacing: 0.5px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            overflow: elide;
+                        }
+
+                        Rectangle {
+                            height: 24px;
+                            width: rf-hl.preferred-width;
+                            border-radius: 6px;
+                            background: rf-ta.has-hover && !root.autoplay-fetching ? #2e2e36 : transparent;
+                            opacity: root.autoplay-fetching ? 0.5 : 1.0;
+                            rf-hl := HorizontalLayout {
+                                padding-left: 7px;
+                                padding-right: 7px;
+                                spacing: 4px;
+                                IconRefresh {
+                                    y: (parent.height - self.height) / 2;
+                                    size: 11px;
+                                    icon-color: root.immersive ? #ff99ac : Theme.accent-text;
+                                }
+                                Text {
+                                    text: "Làm mới";
+                                    color: root.immersive ? #ff99ac : Theme.accent-text;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            rf-ta := TouchArea {
+                                enabled: !root.autoplay-fetching;
+                                mouse-cursor: root.autoplay-fetching ? MouseCursor.default : MouseCursor.pointer;
+                                clicked => { root.refresh-autoplay(); }
+                            }
+                        }
+
+                        if root.user-upcoming-items.length == 0 && root.auto-upcoming-items.length > 0 && !root.confirming-clear : Rectangle {
+                            height: 24px;
+                            width: 40px;
+                            border-radius: 6px;
+                            background: ac-ta.has-hover ? #2e2e36 : transparent;
+                            Text {
+                                text: "Xóa";
+                                color: root.immersive ? #ffffffc8 : Theme.label-secondary;
+                                font-size: 11px;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            ac-ta := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => { root.confirming-clear = true; }
+                            }
+                        }
+
+                        if root.user-upcoming-items.length == 0 && root.auto-upcoming-items.length > 0 && root.confirming-clear : HorizontalLayout {
+                            spacing: 4px;
+                            Rectangle {
+                                height: 24px;
+                                width: 42px;
+                                border-radius: 6px;
+                                background: ac-yes.has-hover ? Theme.accent-hover : Theme.accent-fill;
+                                Text {
+                                    text: "Xóa";
+                                    color: #ffffff;
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                ac-yes := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => {
+                                        root.confirming-clear = false;
+                                        root.clear-upcoming();
+                                    }
+                                }
+                            }
+                            Rectangle {
+                                height: 24px;
+                                width: 42px;
+                                border-radius: 6px;
+                                background: ac-no.has-hover ? #383840 : #2a2a32;
+                                Text {
+                                    text: "Hủy";
+                                    color: #ffffff;
+                                    font-size: 11px;
+                                    font-weight: 500;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                ac-no := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => { root.confirming-clear = false; }
+                                }
+                            }
+                        }
+                    }
+
+                    // Radio seed banner OR 3-way segmented Discovery Mode bar
+                    if root.radio-seed-title != "" : Rectangle {
+                        height: 32px;
+                        border-radius: 10px;
+                        background: #331922;
+                        border-width: 1px;
+                        border-color: #ff375f55;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 6px;
+                            spacing: 6px;
+                            IconRadio {
+                                y: (parent.height - self.height) / 2;
+                                size: 13px;
+                                icon-color: root.immersive ? #ff99ac : Theme.accent-text;
+                            }
+                            Text {
+                                text: "Radio: \{root.radio-seed-title}";
+                                color: #ffffff;
+                                font-size: 12px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                preferred-width: 0px;
+                                overflow: elide;
+                            }
+                            IconCircleButton {
+                                size: 22px;
+                                y: (parent.height - self.height) / 2;
+                                hover-bg: #4d2633;
+                                clicked => { root.clear-radio-seed(); }
+                                IconClose { x: 5px; y: 5px; size: 12px; icon-color: #ffffff; }
+                            }
+                        }
+                    }
+
+                    if root.radio-seed-title == "" : Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: root.immersive ? #26262e : #28282c;
+                        HorizontalLayout {
+                            padding: 2px;
+                            spacing: 2px;
+                            for mode-opt in [
+                                { id: "discover", label: "Khám phá" },
+                                { id: "balanced", label: "Cân bằng" },
+                                { id: "familiar", label: "Quen thuộc" },
+                            ] : Rectangle {
+                                property <bool> active: root.discovery-mode == mode-opt.id;
+                                horizontal-stretch: 1;
+                                border-radius: 6px;
+                                background: self.active
+                                    ? (root.immersive ? #3e3e48 : #3a3a40)
+                                    : transparent;
+                                Text {
+                                    text: mode-opt.label;
+                                    color: parent.active
+                                        ? #ffffff
+                                        : (root.immersive ? #ffffffa8 : Theme.label-secondary);
+                                    font-size: 11px;
+                                    font-weight: parent.active ? 600 : 500;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => {
+                                        if (root.discovery-mode != mode-opt.id) {
+                                            root.discovery-mode-changed(mode-opt.id);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.auto-upcoming-items.length > 0 : VerticalLayout {
+                        spacing: 2px;
+                        for entry in root.auto-upcoming-items : QueueRow {
+                            item: entry;
+                            immersive: root.immersive;
+                            play-clicked => { root.play-index(entry.queue-index); }
+                            move-up => { root.move-up(entry.queue-index); }
+                            move-down => { root.move-down(entry.queue-index); }
+                            download-clicked => { root.download-index(entry.queue-index); }
+                            radio-clicked => { root.radio-index(entry.queue-index); }
+                            dislike-clicked => { root.dislike-index(entry.queue-index); }
+                            remove-clicked => { root.remove-index(entry.queue-index); }
+                        }
+                    }
+
+                    if root.auto-upcoming-items.length == 0 && root.autoplay-fetching : Rectangle {
+                        height: 44px;
+                        Text {
+                            text: "Đang chọn bài gợi ý cho bạn...";
+                            color: root.immersive ? #ffffffa8 : Theme.label-secondary;
+                            font-size: 12px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border; }
+
+        // Pinned Footer
+        HorizontalLayout {
+            height: 52px;
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 10px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                alignment: center;
+                spacing: 1px;
+                Text {
+                    text: "Tự động phát tiếp (Autoplay)";
+                    color: #ffffff;
+                    font-size: 13px;
+                    font-weight: 500;
+                    overflow: elide;
+                }
+                if root.autoplay-fetching : Text {
+                    text: "Đang tải gợi ý...";
+                    color: root.immersive ? #ffffffa8 : Theme.label-secondary;
+                    font-size: 11px;
+                }
+            }
+            ToggleSwitch {
+                y: (parent.height - self.height) / 2;
+                checked: root.autoplay-enabled;
+                toggled => { root.toggle-autoplay(); }
+            }
+        }
+    }
+}

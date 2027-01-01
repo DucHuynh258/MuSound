@@ -1,0 +1,1966 @@
+import { Theme } from "theme.slint";
+import {
+    IconBan,
+    IconCheck,
+    IconChevronDown,
+    IconChevronLeft,
+    IconChevronRight,
+    IconChevronUp,
+    IconClock,
+    IconClose,
+    IconCompass,
+    IconDisc,
+    IconDownload,
+    IconEye,
+    IconEyeOff,
+    IconFolder,
+    IconHardDrive,
+    IconHeart,
+    IconHome,
+    IconListMusic,
+    IconMusic,
+    IconMute,
+    IconPause,
+    IconPlay,
+    IconPlaylistAdd,
+    IconPlus,
+    IconRadio,
+    IconRefresh,
+    IconSearch,
+    IconUser,
+    IconVolume,
+    IconVolumeLow,
+} from "icons.slint";
+
+export struct UiTrack {
+    id: string,
+    title: string,
+    artist: string,
+    duration-text: string,
+    artwork: image,
+    has-artwork: bool,
+    is-liked: bool,
+    is-playing: bool,
+    is-local: bool,
+    is-offline: bool,
+    is-downloading: bool,
+    download-progress: int,
+    subtitle: string,
+    reason-label: string,
+    is-autoplay: bool,
+}
+
+export struct UiQuickPick {
+    kind: string, // "likes" | "playlist" | "track"
+    id: string,
+    title: string,
+    subtitle: string,
+    artwork: image,
+    has-artwork: bool,
+    is-playing: bool,
+}
+
+export struct UiPlaylist {
+    id: string,
+    name: string,
+    track-count: int,
+    track-count-text: string,
+    description: string,
+    artwork: image,
+    has-artwork: bool,
+}
+
+export struct UiSearchCandidate {
+    source-id: string,
+    title: string,
+    artist: string,
+    duration-text: string,
+    artwork: image,
+    has-artwork: bool,
+}
+
+export struct UiCollection {
+    kind: string,
+    id: string,
+    title: string,
+    subtitle: string,
+    year: string,
+    track-count-text: string,
+    artwork: image,
+    has-artwork: bool,
+}
+
+export struct UiMoodItem {
+    id: string,
+    title: string,
+    params: string,
+    section: string,
+    selected: bool,
+}
+
+export struct UiShelfItem {
+    is-collection: bool,
+    id: string,
+    kind: string,
+    title: string,
+    subtitle: string,
+    duration-text: string,
+    artwork: image,
+    has-artwork: bool,
+    is-playing: bool,
+    is-offline: bool,
+    is-liked: bool,
+}
+
+export struct UiExploreShelf {
+    id: string,
+    title: string,
+    subtitle: string,
+    items: [UiShelfItem],
+}
+
+export struct UiLyricLine {
+    index: int,
+    time-text: string,
+    text: string,
+    is-active: bool,
+}
+
+export struct UiLyricCandidate {
+    id: int,
+    track-name: string,
+    artist-name: string,
+    album-name: string,
+    duration-text: string,
+    status: string,
+}
+
+export struct UiArtist {
+    id: string,
+    name: string,
+    subtitle: string,
+    artwork: image,
+    has-artwork: bool,
+    selected: bool,
+}
+
+export struct UiWaveformBar {
+    amplitude: float,
+    position: float,
+}
+
+export component EqualizerBars inherits Rectangle {
+    in property <bool> playing: true;
+    in property <int> step: 0;
+    in property <color> bar-color: Theme.accent-text;
+
+    width: 12px;
+    height: 13px;
+    background: transparent;
+
+    // Event-driven step (no animation-tick() 60Hz busy loop on renderer-software)
+    property <int> s: mod(root.step, 6);
+    property <float> b1: !root.playing ? 0.36 : (self.s == 0 ? 0.38 : self.s == 1 ? 0.92 : self.s == 2 ? 0.56 : self.s == 3 ? 0.80 : self.s == 4 ? 0.36 : 0.72);
+    property <float> b2: !root.playing ? 0.62 : (self.s == 0 ? 0.88 : self.s == 1 ? 0.44 : self.s == 2 ? 0.98 : self.s == 3 ? 0.50 : self.s == 4 ? 0.84 : 0.40);
+    property <float> b3: !root.playing ? 0.44 : (self.s == 0 ? 0.52 : self.s == 1 ? 0.78 : self.s == 2 ? 0.34 : self.s == 3 ? 0.95 : self.s == 4 ? 0.54 : 0.86);
+
+    Rectangle {
+        x: 0px;
+        width: 2.5px;
+        height: max(3px, 13px * root.b1);
+        y: parent.height - self.height;
+        border-radius: 1px;
+        background: root.bar-color;
+        animate height { duration: 220ms; easing: ease-in-out; }
+    }
+    Rectangle {
+        x: 4.5px;
+        width: 2.5px;
+        height: max(3px, 13px * root.b2);
+        y: parent.height - self.height;
+        border-radius: 1px;
+        background: root.bar-color;
+        animate height { duration: 220ms; easing: ease-in-out; }
+    }
+    Rectangle {
+        x: 9px;
+        width: 2.5px;
+        height: max(3px, 13px * root.b3);
+        y: parent.height - self.height;
+        border-radius: 1px;
+        background: root.bar-color;
+        animate height { duration: 220ms; easing: ease-in-out; }
+    }
+}
+
+export component PlayPauseMorphIcon inherits Rectangle {
+    in property <bool> is-playing: false;
+    in property <length> size: 16px;
+    in property <color> icon-color: #ffffff;
+
+    width: root.size;
+    height: root.size;
+    background: transparent;
+
+    property <float> t: root.is-playing ? 1.0 : 0.0;
+    animate t { duration: 180ms; easing: cubic-bezier(0.25, 1.0, 0.5, 1.0); }
+
+    property <length> pause-sz: max(1px, root.size * (0.55 + 0.45 * root.t));
+    property <length> play-sz: max(1px, root.size * (1.0 - 0.45 * root.t));
+
+    IconPause {
+        x: (parent.width - root.pause-sz) / 2;
+        y: (parent.height - root.pause-sz) / 2;
+        size: root.pause-sz;
+        icon-color: root.icon-color;
+        opacity: root.t;
+    }
+    IconPlay {
+        x: (parent.width - root.play-sz) / 2 + root.size * 0.05;
+        y: (parent.height - root.play-sz) / 2;
+        size: root.play-sz;
+        icon-color: root.icon-color;
+        opacity: 1.0 - root.t;
+    }
+}
+
+export component ToggleSwitch inherits Rectangle {
+    in property <bool> checked: false;
+    in property <bool> enabled: true;
+    callback toggled();
+
+    width: 44px;
+    height: 24px;
+    border-radius: 12px;
+    background: root.checked ? Theme.accent : #3a3a3c;
+    opacity: root.enabled ? 1.0 : 0.5;
+    animate background { duration: 180ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    Rectangle {
+        x: root.checked ? 22px : 2px;
+        y: 2px;
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: #ffffff;
+        animate x { duration: 220ms; easing: cubic-bezier(0.22, 1.18, 0.36, 1.0); }
+    }
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.toggled(); }
+    }
+}
+
+export component DarkTextInput inherits Rectangle {
+    in-out property <string> text: "";
+    in property <string> placeholder-text: "";
+    in property <bool> is-password: false;
+    in property <bool> show-search-icon: false;
+    in property <bool> show-clear: false;
+    in property <bool> enabled: true;
+    in property <color> bg: Theme.bg-input;
+    in property <length> font-size: 14px;
+    in property <length> radius: 12px;
+    callback edited(string);
+    callback accepted();
+    callback cleared();
+
+    property <bool> password-visible: false;
+    property <length> pad-left: root.show-search-icon ? 36px : 14px;
+    property <length> pad-right: (root.is-password || (root.show-clear && root.text != "")) ? 38px : 14px;
+
+    height: 40px;
+    border-radius: root.radius;
+    background: root.bg;
+    border-width: ti.has-focus ? 1.5px : 1px;
+    border-color: ti.has-focus ? Theme.accent : Theme.border;
+    clip: true;
+    animate border-color, border-width { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.text;
+        clicked => { ti.focus(); }
+    }
+
+    if root.show-search-icon : IconSearch {
+        x: 12px;
+        y: (parent.height - self.height) / 2;
+        size: 15px;
+        icon-color: Theme.label-secondary;
+    }
+
+    if root.text == "" : Text {
+        x: root.pad-left;
+        width: max(0px, parent.width - root.pad-left - root.pad-right);
+        height: parent.height;
+        text: root.placeholder-text;
+        color: Theme.label-muted;
+        font-size: root.font-size;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    ti := TextInput {
+        x: root.pad-left;
+        width: max(0px, parent.width - root.pad-left - root.pad-right);
+        height: parent.height;
+        text <=> root.text;
+        color: Theme.label;
+        font-size: root.font-size;
+        vertical-alignment: center;
+        single-line: true;
+        enabled: root.enabled;
+        input-type: (root.is-password && !root.password-visible) ? InputType.password : InputType.text;
+        selection-background-color: Theme.accent-soft;
+        selection-foreground-color: #ffffff;
+        edited => { root.edited(self.text); }
+        accepted => { root.accepted(); }
+    }
+
+    if root.show-clear && !root.is-password && root.text != "" : Rectangle {
+        x: parent.width - 32px;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: clr-ta.has-hover ? Theme.fill-subtle : transparent;
+        IconClose {
+            x: 6px;
+            y: 6px;
+            size: 12px;
+            icon-color: Theme.label-secondary;
+        }
+        clr-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                root.text = "";
+                root.edited("");
+                root.cleared();
+            }
+        }
+    }
+
+    if root.is-password : Rectangle {
+        x: parent.width - 34px;
+        y: (parent.height - self.height) / 2;
+        width: 28px;
+        height: 28px;
+        border-radius: 8px;
+        background: eye-ta.has-hover ? Theme.fill-subtle : transparent;
+        if root.password-visible : IconEyeOff {
+            x: 6px;
+            y: 6px;
+            size: 16px;
+            icon-color: Theme.label-secondary;
+        }
+        if !root.password-visible : IconEye {
+            x: 6px;
+            y: 6px;
+            size: 16px;
+            icon-color: Theme.label-secondary;
+        }
+        eye-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.password-visible = !root.password-visible; }
+        }
+    }
+}
+
+export component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> subtle: false;
+    in property <bool> danger: false;
+    in property <bool> danger-outline: false;
+    in property <bool> enabled: true;
+    in property <length> font-size: 13px;
+    in property <length> pad-h: 14px;
+    in property <color> custom-text-color: transparent;
+    callback clicked();
+
+    property <length> press-inset: (ta.pressed && root.enabled) ? 1.5px : 0px;
+    animate press-inset { duration: 210ms; easing: cubic-bezier(0.22, 1.25, 0.36, 1.0); }
+
+    height: 36px;
+    min-width: 68px;
+    preferred-width: pill-hl.preferred-width;
+    background: transparent;
+
+    Rectangle {
+        x: root.press-inset;
+        y: root.press-inset;
+        width: max(0px, parent.width - root.press-inset * 2);
+        height: max(0px, parent.height - root.press-inset * 2);
+        border-radius: 10px;
+        background: !root.enabled
+            ? Theme.bg-elevated
+            : root.primary
+                ? (ta.pressed ? Theme.accent-pressed : ta.has-hover ? Theme.accent-hover : Theme.accent-fill)
+                : root.danger
+                    ? (ta.has-hover ? #521a23 : Theme.danger-bg)
+                    : root.subtle
+                        ? (ta.pressed ? #78788052 : ta.has-hover ? #7878804c : Theme.fill-subtle)
+                        : (ta.pressed ? Theme.bg-elevated : ta.has-hover ? Theme.bg-surface-hover : Theme.bg-surface);
+        border-width: (root.primary || root.subtle) ? 0px : 1px;
+        border-color: (root.danger || root.danger-outline) ? #ff375f44 : Theme.border;
+        opacity: !root.enabled ? 0.52 : (ta.pressed ? 0.86 : 1.0);
+        animate background, border-color, opacity { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+        pill-hl := HorizontalLayout {
+            padding-left: root.pad-h;
+            padding-right: root.pad-h;
+            alignment: center;
+            Text {
+                text: root.label;
+                color: root.custom-text-color != transparent
+                    ? root.custom-text-color
+                    : root.primary
+                        ? #ffffff
+                        : (root.danger || root.danger-outline)
+                            ? Theme.accent-text
+                            : Theme.label;
+                font-size: root.font-size;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component IconCircleButton inherits Rectangle {
+    in property <length> size: 32px;
+    in property <bool> active: false;
+    in property <bool> enabled: true;
+    in property <color> default-bg: transparent;
+    in property <color> hover-bg: Theme.fill-subtle;
+    in property <length> ring-width: 0px;
+    in property <color> ring-color: transparent;
+    callback clicked();
+
+    property <length> vis-size: (ta.pressed && root.enabled) ? root.size * 0.88 : root.size;
+    animate vis-size { duration: 220ms; easing: cubic-bezier(0.22, 1.25, 0.36, 1.0); }
+
+    width: root.size;
+    height: root.size;
+    background: transparent;
+    opacity: !root.enabled ? 0.4 : (ta.pressed ? 0.82 : 1.0);
+    animate opacity { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    Rectangle {
+        x: (parent.width - root.vis-size) / 2;
+        y: (parent.height - root.vis-size) / 2;
+        width: root.vis-size;
+        height: root.vis-size;
+        border-radius: root.vis-size / 2;
+        background: root.active
+            ? Theme.fill-subtle
+            : (ta.has-hover && root.enabled ? root.hover-bg : root.default-bg);
+        border-width: root.ring-width;
+        border-color: root.ring-color;
+        animate background { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+    }
+
+    @children
+
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component SidebarItem inherits Rectangle {
+    in property <string> label;
+    in property <string> icon-name: "";
+    in property <string> badge: "";
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 8px;
+    background: root.active
+        ? Theme.fill-subtle
+        : (ta.has-hover ? #78788028 : transparent);
+    animate background { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 11px;
+
+        if root.icon-name == "home" : IconHome {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+        if root.icon-name == "explore" : IconCompass {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+        if root.icon-name == "search" : IconSearch {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+        if root.icon-name == "likes" : IconHeart {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            filled: root.active;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+        if root.icon-name == "disc" || root.icon-name == "history" : IconDisc {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+        if root.icon-name == "clock" : IconClock {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+        if root.icon-name == "playlists" : IconListMusic {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+        if root.icon-name == "offline" : IconDownload {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+        if root.icon-name == "hard-drive" || root.icon-name == "local" : IconHardDrive {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+        if root.icon-name == "folder" : IconFolder {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+        if root.icon-name == "account" : IconUser {
+            y: (parent.height - self.height) / 2;
+            size: 16px;
+            icon-color: root.active ? Theme.accent-text : Theme.label-secondary;
+        }
+
+        Text {
+            text: root.label;
+            color: root.active ? Theme.accent-text : Theme.label;
+            font-size: 14px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0px;
+            overflow: elide;
+        }
+
+        if root.badge != "" : Text {
+            text: root.badge;
+            color: Theme.label-secondary;
+            font-size: 11px;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ArtworkBox inherits Rectangle {
+    in property <image> artwork;
+    in property <bool> has-artwork: false;
+    in property <length> size: 44px;
+    in property <length> radius: 8px;
+    in property <bool> is-collection: false;
+    in property <bool> bordered: false;
+
+    width: root.size;
+    height: root.size;
+    border-radius: root.radius;
+    background: Theme.bg-elevated;
+    border-width: root.bordered ? 1px : 0px;
+    border-color: Theme.border;
+    clip: true;
+
+    if root.has-artwork : Image {
+        width: 100%;
+        height: 100%;
+        source: root.artwork;
+        image-fit: cover;
+        image-rendering: smooth;
+    }
+
+    if !root.has-artwork && !root.is-collection : IconDisc {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: root.size * 0.44;
+        icon-color: Theme.label-muted;
+    }
+
+    if !root.has-artwork && root.is-collection : IconListMusic {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        size: root.size * 0.42;
+        icon-color: Theme.label-muted;
+    }
+}
+
+export component MoodChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <color> bg-inactive: Theme.bg-surface;
+    in property <color> label-color-inactive: Theme.label;
+    callback clicked();
+
+    property <length> press-inset: ta.pressed ? 1.5px : 0px;
+    animate press-inset { duration: 200ms; easing: cubic-bezier(0.22, 1.25, 0.36, 1.0); }
+
+    height: 34px;
+    preferred-width: mc-hl.preferred-width;
+    background: transparent;
+
+    Rectangle {
+        x: root.press-inset;
+        y: root.press-inset;
+        width: max(0px, parent.width - root.press-inset * 2);
+        height: max(0px, parent.height - root.press-inset * 2);
+        border-radius: self.height / 2;
+        background: root.active
+            ? Theme.accent-fill
+            : (ta.has-hover ? Theme.bg-elevated : root.bg-inactive);
+        border-width: root.active ? 0px : 1px;
+        border-color: Theme.border;
+        opacity: ta.pressed ? 0.86 : 1.0;
+        animate background, border-color, opacity { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+        mc-hl := HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            alignment: center;
+            Text {
+                text: root.label;
+                color: root.active ? #ffffff : root.label-color-inactive;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component ShelfHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <string> action-label: "";
+    in property <bool> show-refresh: false;
+    in property <bool> refresh-disabled: false;
+    in property <bool> show-nav: false;
+    in property <bool> can-scroll-left: false;
+    in property <bool> can-scroll-right: false;
+    callback action-clicked();
+    callback refresh-clicked();
+    callback scroll-left();
+    callback scroll-right();
+
+    spacing: 10px;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        preferred-width: 0px;
+        alignment: center;
+        spacing: 2px;
+        Text {
+            min-width: 0px;
+            text: root.title;
+            color: Theme.label;
+            font-size: 20px;
+            font-weight: 700;
+            overflow: elide;
+        }
+        if root.subtitle != "" : Text {
+            min-width: 0px;
+            text: root.subtitle;
+            color: Theme.label-secondary;
+            font-size: 13px;
+            overflow: elide;
+        }
+    }
+
+    if root.show-refresh : Rectangle {
+        horizontal-stretch: 0;
+        width: rf-hl.preferred-width;
+        height: 30px;
+        border-radius: 8px;
+        background: rf-ta.has-hover && !root.refresh-disabled ? Theme.fill-subtle : transparent;
+        opacity: root.refresh-disabled ? 0.5 : 1.0;
+        y: (parent.height - self.height) / 2;
+        rf-hl := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 5px;
+            IconRefresh {
+                y: (parent.height - self.height) / 2;
+                size: 14px;
+                icon-color: Theme.accent-text;
+            }
+            Text {
+                text: "Làm mới";
+                color: Theme.accent-text;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+        rf-ta := TouchArea {
+            enabled: !root.refresh-disabled;
+            mouse-cursor: !root.refresh-disabled ? MouseCursor.pointer : MouseCursor.default;
+            clicked => { root.refresh-clicked(); }
+        }
+    }
+
+    if root.action-label != "" : Rectangle {
+        horizontal-stretch: 0;
+        width: ac-hl.preferred-width;
+        height: 30px;
+        border-radius: 8px;
+        background: ac-ta.has-hover ? Theme.fill-subtle : transparent;
+        y: (parent.height - self.height) / 2;
+        ac-hl := HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 4px;
+            spacing: 2px;
+            Text {
+                text: root.action-label;
+                color: Theme.accent-text;
+                font-size: 13px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            IconChevronRight {
+                y: (parent.height - self.height) / 2;
+                size: 14px;
+                icon-color: Theme.accent-text;
+            }
+        }
+        ac-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.action-clicked(); }
+        }
+    }
+
+    if root.show-nav : HorizontalLayout {
+        horizontal-stretch: 0;
+        spacing: 6px;
+        y: (parent.height - self.height) / 2;
+        height: 32px;
+
+        Rectangle {
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: (root.can-scroll-left && sl-ta.has-hover) ? Theme.bg-elevated : Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            opacity: root.can-scroll-left ? 1.0 : 0.38;
+            animate background, opacity { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+            IconChevronLeft {
+                x: 8px;
+                y: 8px;
+                size: 16px;
+                icon-color: Theme.label;
+            }
+            sl-ta := TouchArea {
+                enabled: root.can-scroll-left;
+                mouse-cursor: root.can-scroll-left ? MouseCursor.pointer : MouseCursor.default;
+                clicked => { root.scroll-left(); }
+            }
+        }
+
+        Rectangle {
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: (root.can-scroll-right && sr-ta.has-hover) ? Theme.bg-elevated : Theme.bg-surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            opacity: root.can-scroll-right ? 1.0 : 0.38;
+            animate background, opacity { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+            IconChevronRight {
+                x: 8px;
+                y: 8px;
+                size: 16px;
+                icon-color: Theme.label;
+            }
+            sr-ta := TouchArea {
+                enabled: root.can-scroll-right;
+                mouse-cursor: root.can-scroll-right ? MouseCursor.pointer : MouseCursor.default;
+                clicked => { root.scroll-right(); }
+            }
+        }
+    }
+}
+
+export component QuickPickTile inherits Rectangle {
+    in property <UiQuickPick> item;
+    in property <bool> compact: false;
+    callback clicked();
+    callback play-clicked();
+
+    min-width: 0px;
+    preferred-width: 0px;
+    height: 66px;
+    border-radius: 12px;
+    background: (tile-ta.has-hover || qp-pl.has-hover) ? Theme.bg-surface-hover : Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+    animate background { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    tile-ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        spacing: 12px;
+        padding-right: (tile-ta.has-hover || qp-pl.has-hover || root.item.is-playing) ? 46px : 12px;
+
+        Rectangle {
+            horizontal-stretch: 0;
+            width: root.compact ? 56px : 66px;
+            height: 66px;
+            background: root.item.kind == "likes"
+                ? @linear-gradient(135deg, Theme.accent 0%, Theme.accent-fill 100%)
+                : Theme.bg-elevated;
+            clip: true;
+
+            if root.item.kind == "likes" : IconHeart {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 24px;
+                filled: true;
+                icon-color: #ffffff;
+            }
+
+            if root.item.kind != "likes" && root.item.has-artwork : Image {
+                width: 100%;
+                height: 100%;
+                source: root.item.artwork;
+                image-fit: cover;
+                image-rendering: smooth;
+            }
+
+            if root.item.kind != "likes" && !root.item.has-artwork : IconDisc {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 24px;
+                icon-color: Theme.label-muted;
+            }
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            alignment: center;
+            spacing: 2px;
+
+            HorizontalLayout {
+                spacing: 5px;
+                if root.item.is-playing : EqualizerBars {
+                    y: 2px;
+                    playing: true;
+                    bar-color: Theme.accent-text;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    height: min(34px, qp-title.preferred-height);
+                    clip: true;
+                    qp-title := Text {
+                        width: parent.width;
+                        text: root.item.title;
+                        color: root.item.is-playing ? Theme.accent-text : Theme.label;
+                        font-size: 13px;
+                        font-weight: 600;
+                        wrap: word-wrap;
+                        overflow: elide;
+                    }
+                }
+            }
+            Text {
+                min-width: 0px;
+                preferred-width: 0px;
+                text: root.item.subtitle;
+                color: Theme.label-secondary;
+                font-size: 11px;
+                overflow: elide;
+            }
+        }
+    }
+
+    Rectangle {
+        x: (tile-ta.has-hover || qp-pl.has-hover || root.item.is-playing) ? parent.width - 42px : parent.width - 34px;
+        y: (parent.height - self.height) / 2;
+        width: 34px;
+        height: 34px;
+        border-radius: 17px;
+        background: qp-pl.pressed ? Theme.accent-pressed : Theme.accent-fill;
+        opacity: (tile-ta.has-hover || qp-pl.has-hover || root.item.is-playing) ? 1.0 : 0.0;
+        animate opacity { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+        animate x { duration: 200ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+        animate background { duration: 140ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+        PlayPauseMorphIcon {
+            x: 10px;
+            y: 10px;
+            size: 14px;
+            is-playing: root.item.is-playing;
+            icon-color: #ffffff;
+        }
+        qp-pl := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => { root.play-clicked(); }
+        }
+    }
+}
+
+export component ShelfCard inherits Rectangle {
+    in property <UiShelfItem> item;
+    in property <bool> show-radio: true;
+    in property <bool> show-dislike: false;
+    callback clicked();
+    callback radio-clicked();
+    callback dislike-clicked();
+
+    width: 172px;
+    height: 224px;
+    border-radius: 16px;
+    background: card-ta.has-hover ? Theme.bg-surface-hover : Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    animate background, border-color { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    card-ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: card-ta.pressed ? 1px : (card-ta.has-hover ? -3px : 0px);
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        animate y { duration: 220ms; easing: cubic-bezier(0.22, 1.25, 0.36, 1.0); }
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+
+            Rectangle {
+                width: 148px;
+                height: 148px;
+                border-radius: 12px;
+                clip: true;
+
+                ArtworkBox {
+                    width: 148px;
+                    height: 148px;
+                    size: 148px;
+                    radius: 12px;
+                    artwork: root.item.artwork;
+                    has-artwork: root.item.has-artwork;
+                    is-collection: root.item.is-collection;
+                }
+
+                HorizontalLayout {
+                    x: root.show-radio && root.show-dislike ? 82px : 112px;
+                    y: 8px;
+                    spacing: 4px;
+                    opacity: (!root.item.is-collection && (card-ta.has-hover || rad-ta.has-hover || dis-ta.has-hover)) ? 1.0 : 0.0;
+                    animate opacity { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+                    Rectangle {
+                        width: root.show-radio ? 28px : 0px;
+                        height: 28px;
+                        border-radius: 14px;
+                        clip: true;
+                        background: rad-ta.has-hover ? #000000cc : #00000099;
+                        animate background { duration: 140ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+                        IconRadio {
+                            x: 7px;
+                            y: 7px;
+                            size: 14px;
+                            icon-color: #ffffff;
+                        }
+                        rad-ta := TouchArea {
+                            enabled: !root.item.is-collection && root.show-radio;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.radio-clicked(); }
+                        }
+                    }
+
+                    Rectangle {
+                        width: root.show-dislike ? 28px : 0px;
+                        height: 28px;
+                        border-radius: 14px;
+                        clip: true;
+                        background: dis-ta.has-hover ? #000000cc : #00000099;
+                        animate background { duration: 140ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+                        IconBan {
+                            x: 7px;
+                            y: 7px;
+                            size: 14px;
+                            icon-color: #ffffff;
+                        }
+                        dis-ta := TouchArea {
+                            enabled: !root.item.is-collection && root.show-dislike;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.dislike-clicked(); }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    property <bool> shown: card-ta.has-hover || rad-ta.has-hover || dis-ta.has-hover || root.item.is-playing;
+                    x: 104px;
+                    y: self.shown ? 104px : 112px;
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.accent-fill;
+                    opacity: self.shown ? 1.0 : 0.0;
+                    animate opacity { duration: 180ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+                    animate y { duration: 200ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                    PlayPauseMorphIcon {
+                        x: 11px;
+                        y: 11px;
+                        size: 14px;
+                        is-playing: root.item.is-playing;
+                        icon-color: #ffffff;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 2px;
+                HorizontalLayout {
+                    spacing: 5px;
+                    if root.item.is-playing : EqualizerBars {
+                        y: 2px;
+                        playing: true;
+                        bar-color: Theme.accent-text;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        text: root.item.title;
+                        color: root.item.is-playing ? Theme.accent-text : Theme.label;
+                        font-size: 14px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                }
+                Text {
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    text: root.item.subtitle;
+                    color: Theme.label-secondary;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+export component CollectionCard inherits Rectangle {
+    in property <UiCollection> collection;
+    callback clicked();
+
+    width: 172px;
+    height: 224px;
+    border-radius: 16px;
+    background: ta.has-hover ? Theme.bg-surface-hover : Theme.bg-surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    animate background, border-color { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+
+    Rectangle {
+        x: 0px;
+        y: ta.pressed ? 1px : (ta.has-hover ? -3px : 0px);
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        animate y { duration: 220ms; easing: cubic-bezier(0.22, 1.25, 0.36, 1.0); }
+
+        VerticalLayout {
+            padding: 12px;
+            spacing: 10px;
+
+            Rectangle {
+                width: 148px;
+                height: 148px;
+                border-radius: 12px;
+                clip: true;
+
+                ArtworkBox {
+                    width: 148px;
+                    height: 148px;
+                    size: 148px;
+                    radius: 12px;
+                    artwork: root.collection.artwork;
+                    has-artwork: root.collection.has-artwork;
+                    is-collection: true;
+                }
+
+                Rectangle {
+                    x: 104px;
+                    y: ta.has-hover ? 104px : 112px;
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Theme.accent-fill;
+                    opacity: ta.has-hover ? 1.0 : 0.0;
+                    animate opacity { duration: 180ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+                    animate y { duration: 200ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                    IconPlay {
+                        x: 12px;
+                        y: 11px;
+                        size: 14px;
+                        icon-color: #ffffff;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 2px;
+                Text {
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    text: root.collection.title;
+                    color: Theme.label;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    text: root.collection.subtitle != "" ? root.collection.subtitle : root.collection.track-count-text;
+                    color: Theme.label-secondary;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}
+
+export component TrackRow inherits Rectangle {
+    in property <UiTrack> track;
+    in property <string> index-text: "";
+    in property <bool> show-like: true;
+    in property <bool> show-playlist-add: false;
+    in property <bool> show-download: false;
+    in property <bool> show-radio: false;
+    in property <bool> show-dislike: false;
+    in property <bool> show-queue-add: true;
+    in property <bool> show-delete: false;
+    in property <bool> show-duration: true;
+    in property <bool> show-divider: false;
+    in property <bool> compact: false;
+    callback play-clicked();
+    callback like-clicked();
+    callback playlist-add-clicked();
+    callback download-clicked();
+    callback radio-clicked();
+    callback dislike-clicked();
+    callback enqueue-clicked();
+    callback delete-clicked();
+
+    height: root.compact ? 56px : 66px;
+    border-radius: root.show-divider ? 0px : 10px;
+    background: root.track.is-playing
+        ? Theme.accent-soft
+        : (row-ta.has-hover ? Theme.fill-subtle : transparent);
+    animate background { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    row-ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.play-clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: root.compact ? 10px : 18px;
+        padding-right: root.compact ? 10px : 18px;
+        spacing: root.compact ? 10px : 12px;
+
+        if root.index-text != "" : Text {
+            width: 20px;
+            text: root.index-text;
+            color: Theme.label-secondary;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        ArtworkBox {
+            y: (parent.height - self.height) / 2;
+            artwork: root.track.artwork;
+            has-artwork: root.track.has-artwork;
+            size: root.compact ? 38px : 40px;
+            radius: 10px;
+            bordered: true;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            alignment: center;
+            spacing: 2px;
+
+            HorizontalLayout {
+                spacing: 6px;
+                if root.track.is-playing : EqualizerBars {
+                    y: 2px;
+                    playing: true;
+                    bar-color: Theme.accent-text;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    text: root.track.title;
+                    color: root.track.is-playing ? Theme.accent-text : Theme.label;
+                    font-size: root.compact ? 13px : 15px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.track.subtitle != "" ? root.track.subtitle : root.track.artist;
+                    color: Theme.label-secondary;
+                    font-size: root.compact ? 11px : 13px;
+                    overflow: elide;
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                }
+                if root.track.is-downloading : Text {
+                    text: "\{root.track.download-progress}%";
+                    color: Theme.accent-text;
+                    font-size: 10px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Right-pinned action icons matching web order
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 4px;
+
+            if root.show-like && !root.track.is-local : IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                clicked => { root.like-clicked(); }
+                IconHeart {
+                    x: 8px;
+                    y: 8px;
+                    size: 16px;
+                    filled: root.track.is-liked;
+                    icon-color: root.track.is-liked ? Theme.accent-text : Theme.label-secondary;
+                }
+            }
+
+            if root.show-playlist-add && !root.track.is-local : IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                clicked => { root.playlist-add-clicked(); }
+                IconPlaylistAdd {
+                    x: 8px;
+                    y: 8px;
+                    size: 16px;
+                    icon-color: Theme.label-secondary;
+                }
+            }
+
+            if root.show-download && !root.track.is-local : IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                enabled: !root.track.is-downloading;
+                clicked => { root.download-clicked(); }
+                if root.track.is-offline : IconCheck {
+                    x: 8px;
+                    y: 8px;
+                    size: 16px;
+                    icon-color: Theme.success;
+                }
+                if !root.track.is-offline : IconDownload {
+                    x: 8px;
+                    y: 8px;
+                    size: 16px;
+                    icon-color: root.track.is-downloading ? Theme.accent : Theme.label-secondary;
+                }
+            }
+
+            if root.show-radio && !root.track.is-local : IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                clicked => { root.radio-clicked(); }
+                IconRadio {
+                    x: 8px;
+                    y: 8px;
+                    size: 16px;
+                    icon-color: Theme.label-secondary;
+                }
+            }
+
+            if root.show-dislike && !root.track.is-local : IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                clicked => { root.dislike-clicked(); }
+                IconBan {
+                    x: 8px;
+                    y: 8px;
+                    size: 15px;
+                    icon-color: Theme.label-muted;
+                }
+            }
+
+            if root.show-queue-add : IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                clicked => { root.enqueue-clicked(); }
+                IconPlus {
+                    x: 8px;
+                    y: 8px;
+                    size: 16px;
+                    icon-color: Theme.label-secondary;
+                }
+            }
+
+            if root.show-delete : IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                hover-bg: Theme.danger-bg;
+                clicked => { root.delete-clicked(); }
+                IconClose {
+                    x: 9px;
+                    y: 9px;
+                    size: 14px;
+                    icon-color: Theme.danger-text;
+                }
+            }
+        }
+
+        if root.show-duration : Text {
+            text: root.track.duration-text;
+            color: Theme.label-secondary;
+            font-size: 13px;
+            vertical-alignment: center;
+            width: 42px;
+            horizontal-alignment: right;
+        }
+    }
+
+    if root.show-divider : Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+export component SearchCandidateRow inherits Rectangle {
+    in property <UiSearchCandidate> candidate;
+    in property <string> index-text: "";
+    in property <bool> show-radio: true;
+    in property <bool> show-like: false;
+    in property <bool> show-playlist-add: false;
+    in property <bool> show-duration-column: false;
+    in property <bool> show-divider: false;
+    callback clicked();
+    callback radio-clicked();
+    callback like-clicked();
+    callback playlist-add-clicked();
+    callback enqueue-clicked();
+
+    height: 72px;
+    border-radius: root.show-divider ? 0px : 10px;
+    background: ta.has-hover ? Theme.fill-subtle : transparent;
+    animate background { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        spacing: 12px;
+
+        if root.index-text != "" : Text {
+            width: 20px;
+            text: root.index-text;
+            color: Theme.label-secondary;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        ArtworkBox {
+            y: (parent.height - self.height) / 2;
+            artwork: root.candidate.artwork;
+            has-artwork: root.candidate.has-artwork;
+            size: root.index-text != "" ? 42px : 48px;
+            radius: 12px;
+            bordered: true;
+        }
+
+        VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            alignment: center;
+            spacing: 2px;
+
+            Text {
+                min-width: 0px;
+                preferred-width: 0px;
+                text: root.candidate.title;
+                color: Theme.label;
+                font-size: 15px;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                min-width: 0px;
+                preferred-width: 0px;
+                text: (!root.show-duration-column && root.candidate.duration-text != "")
+                    ? "\{root.candidate.artist} · \{root.candidate.duration-text}"
+                    : root.candidate.artist;
+                color: Theme.label-secondary;
+                font-size: 13px;
+                overflow: elide;
+            }
+        }
+
+        HorizontalLayout {
+            horizontal-stretch: 0;
+            spacing: 4px;
+
+            if root.show-radio : IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                clicked => { root.radio-clicked(); }
+                IconRadio {
+                    x: 8px;
+                    y: 8px;
+                    size: 16px;
+                    icon-color: Theme.label-secondary;
+                }
+            }
+
+            if root.show-like : IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                clicked => { root.like-clicked(); }
+                IconHeart {
+                    x: 8px;
+                    y: 8px;
+                    size: 16px;
+                    icon-color: Theme.label-secondary;
+                }
+            }
+
+            if root.show-playlist-add : IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                clicked => { root.playlist-add-clicked(); }
+                IconPlaylistAdd {
+                    x: 8px;
+                    y: 8px;
+                    size: 16px;
+                    icon-color: Theme.label-secondary;
+                }
+            }
+
+            IconCircleButton {
+                y: (parent.height - self.height) / 2;
+                size: 32px;
+                clicked => { root.enqueue-clicked(); }
+                IconPlus {
+                    x: 8px;
+                    y: 8px;
+                    size: 16px;
+                    icon-color: Theme.label-secondary;
+                }
+            }
+        }
+
+        if root.show-duration-column : Text {
+            text: root.candidate.duration-text;
+            color: Theme.label-secondary;
+            font-size: 13px;
+            vertical-alignment: center;
+            width: 42px;
+            horizontal-alignment: right;
+        }
+    }
+
+    if root.show-divider : Rectangle {
+        x: 0px;
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+export component SeekBar inherits Rectangle {
+    in property <float> progress: 0.0;
+    in property <bool> interactive: true;
+    in property <bool> immersive: false;
+    callback seek-requested(float);
+
+    height: 18px;
+    min-width: 80px;
+
+    property <length> bar-h: ta.has-hover || ta.pressed ? 6px : 4px;
+    property <float> clamped: clamp(root.progress, 0.0, 1.0);
+
+    Rectangle {
+        y: (parent.height - self.height) / 2;
+        width: parent.width;
+        height: root.bar-h;
+        border-radius: root.bar-h / 2;
+        background: root.immersive ? #ffffff38 : #78788040;
+        animate height, border-radius { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+        Rectangle {
+            x: 0px;
+            y: 0px;
+            width: parent.width * root.clamped;
+            height: parent.height;
+            border-radius: root.bar-h / 2;
+            background: root.immersive ? #fffffff2 : Theme.accent-fill;
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (self.width > 0px) {
+                root.seek-requested(clamp(self.mouse-x / self.width, 0.0, 1.0));
+            }
+        }
+        moved => {
+            if (self.pressed && self.width > 0px) {
+                root.seek-requested(clamp(self.mouse-x / self.width, 0.0, 1.0));
+            }
+        }
+    }
+}
+
+export component WaveformScrubber inherits Rectangle {
+    in property <[UiWaveformBar]> bars: [];
+    in property <float> progress: 0.0;
+    in property <bool> interactive: true;
+    in property <bool> immersive: true;
+    in property <bool> compact: false;
+    callback seek-requested(float);
+
+    height: root.compact ? 24px : 44px;
+    min-width: 100px;
+
+    property <float> clamped: clamp(root.progress, 0.0, 1.0);
+    property <float> hover-ratio: ta.width > 0px ? clamp(ta.mouse-x / ta.width, 0.0, 1.0) : -1.0;
+    property <bool> hovering: ta.has-hover && root.interactive;
+
+    HorizontalLayout {
+        height: root.compact ? 18px : 36px;
+        y: (parent.height - self.height) / 2;
+        spacing: 2px;
+
+        for bar in root.bars : Rectangle {
+            horizontal-stretch: 1;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: parent.width;
+                height: max(3px, parent.height * clamp(bar.amplitude, 0.18, 1.0));
+                border-radius: 2px;
+                background: bar.position <= root.clamped
+                    ? (root.immersive ? #fffffff5 : Theme.accent-fill)
+                    : (root.hovering && bar.position <= root.hover-ratio
+                        ? (root.immersive ? #ffffff88 : #fa2d487a)
+                        : (root.immersive ? #ffffff36 : #78788048));
+            }
+        }
+    }
+
+    ta := TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.interactive ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if (self.width > 0px) {
+                root.seek-requested(clamp(self.mouse-x / self.width, 0.0, 1.0));
+            }
+        }
+        moved => {
+            if (self.pressed && self.width > 0px) {
+                root.seek-requested(clamp(self.mouse-x / self.width, 0.0, 1.0));
+            }
+        }
+    }
+}
+
+export component VolumeSlider inherits Rectangle {
+    in property <float> volume: 0.85;
+    in property <bool> muted: false;
+    in property <bool> immersive: false;
+    in property <bool> show-max-icon: false;
+    callback volume-changed(float);
+    callback mute-toggled();
+
+    height: 28px;
+    preferred-width: 112px;
+    min-width: 72px;
+
+    HorizontalLayout {
+        spacing: 8px;
+
+        IconCircleButton {
+            property <bool> is-muted-icon: root.muted || root.volume <= 0.01;
+            property <bool> is-low-icon: !self.is-muted-icon && root.show-max-icon;
+            property <bool> is-high-icon: !self.is-muted-icon && !root.show-max-icon;
+            property <length> mute-sz: self.is-muted-icon ? 16px : 12px;
+            property <length> low-sz: self.is-low-icon ? 16px : 12px;
+            property <length> high-sz: self.is-high-icon ? 16px : 12px;
+            animate mute-sz, low-sz, high-sz { duration: 180ms; easing: cubic-bezier(0.25, 1.0, 0.5, 1.0); }
+
+            y: (parent.height - self.height) / 2;
+            size: 28px;
+            hover-bg: root.immersive ? Theme.glass-clear : Theme.fill-subtle;
+            clicked => { root.mute-toggled(); }
+            IconMute {
+                x: (parent.width - parent.mute-sz) / 2;
+                y: (parent.height - parent.mute-sz) / 2;
+                size: parent.mute-sz;
+                opacity: parent.is-muted-icon ? 1.0 : 0.0;
+                icon-color: root.immersive ? #ffffffc8 : Theme.label-secondary;
+                animate opacity { duration: 180ms; easing: cubic-bezier(0.25, 1.0, 0.5, 1.0); }
+            }
+            IconVolumeLow {
+                x: (parent.width - parent.low-sz) / 2;
+                y: (parent.height - parent.low-sz) / 2;
+                size: parent.low-sz;
+                opacity: parent.is-low-icon ? 1.0 : 0.0;
+                icon-color: root.immersive ? #ffffffc8 : Theme.label-secondary;
+                animate opacity { duration: 180ms; easing: cubic-bezier(0.25, 1.0, 0.5, 1.0); }
+            }
+            IconVolume {
+                x: (parent.width - parent.high-sz) / 2;
+                y: (parent.height - parent.high-sz) / 2;
+                size: parent.high-sz;
+                opacity: parent.is-high-icon ? 1.0 : 0.0;
+                icon-color: root.immersive ? #ffffff : Theme.label-secondary;
+                animate opacity { duration: 180ms; easing: cubic-bezier(0.25, 1.0, 0.5, 1.0); }
+            }
+        }
+
+        Rectangle {
+            horizontal-stretch: 1;
+            min-width: 40px;
+            height: 28px;
+
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                width: parent.width;
+                height: v-ta.has-hover || v-ta.pressed ? 6px : 4px;
+                border-radius: 3px;
+                background: root.immersive ? #ffffff36 : #78788048;
+                animate height, border-radius { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+                Rectangle {
+                    x: 0px;
+                    y: 0px;
+                    width: parent.width * (root.muted ? 0.0 : clamp(root.volume, 0.0, 1.0));
+                    height: parent.height;
+                    border-radius: 3px;
+                    background: root.immersive ? #fffffff0 : Theme.accent;
+                }
+            }
+
+            v-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    if (self.width > 0px) {
+                        root.volume-changed(clamp(self.mouse-x / self.width, 0.0, 1.0));
+                    }
+                }
+                moved => {
+                    if (self.pressed && self.width > 0px) {
+                        root.volume-changed(clamp(self.mouse-x / self.width, 0.0, 1.0));
+                    }
+                }
+            }
+        }
+
+        if root.show-max-icon : IconCircleButton {
+            y: (parent.height - self.height) / 2;
+            size: 28px;
+            hover-bg: root.immersive ? Theme.glass-clear : Theme.fill-subtle;
+            clicked => { root.volume-changed(1.0); }
+            IconVolume {
+                x: 6px;
+                y: 6px;
+                size: 16px;
+                icon-color: root.immersive ? #ffffffc8 : Theme.label-secondary;
+            }
+        }
+    }
+}
+
+export component HorizontalCarousel inherits VerticalLayout {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in property <string> action-label: "";
+    in property <bool> show-refresh: false;
+    in property <bool> refresh-disabled: false;
+    in property <length> item-height: 228px;
+    in property <length> content-width: 1200px;
+    callback action-clicked();
+    callback refresh-clicked();
+
+    property <length> max-scroll: max(0px, root.content-width - flk.width);
+
+    spacing: 12px;
+
+    ShelfHeader {
+        title: root.title;
+        subtitle: root.subtitle;
+        action-label: root.action-label;
+        show-refresh: root.show-refresh;
+        refresh-disabled: root.refresh-disabled;
+        show-nav: true;
+        can-scroll-left: flk.viewport-x < -2px;
+        can-scroll-right: flk.viewport-x > -(root.max-scroll - 2px);
+        action-clicked => { root.action-clicked(); }
+        refresh-clicked => { root.refresh-clicked(); }
+        scroll-left => {
+            flk.viewport-x = min(0px, flk.viewport-x + 564px);
+        }
+        scroll-right => {
+            flk.viewport-x = max(-root.max-scroll, flk.viewport-x - 564px);
+        }
+    }
+
+    flk := Flickable {
+        height: root.item-height;
+        interactive: true;
+        viewport-width: root.content-width;
+        viewport-height: root.item-height;
+        animate viewport-x { duration: 300ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+        HorizontalLayout {
+            x: 0px;
+            y: 0px;
+            width: root.content-width;
+            height: root.item-height;
+            spacing: 16px;
+            alignment: start;
+            @children
+        }
+    }
+}
+
+export component DockPopoverShell inherits Rectangle {
+    in property <bool> open: false;
+    in property <length> full-width: 396px;
+    in property <length> full-height: 520px;
+    in property <length> target-x: 0px;
+    in property <length> target-y: 0px;
+    in property <length> origin-x: 0px;
+    in property <length> origin-y: 0px;
+    in property <length> origin-size: 34px;
+    in property <bool> has-tint: false;
+    in property <bool> is-playing: false;
+    in property <color> ambient-top: #3a1826;
+    in property <color> ambient-mid: #24191e;
+
+    property <float> p: 0.0;
+    property <float> clamped-p: clamp(root.p, 0.0, 1.0);
+
+    states [
+        opened when root.open: {
+            p: 1.0;
+            in {
+                animate p { duration: 320ms; easing: cubic-bezier(0.22, 1.06, 0.36, 1.0); }
+            }
+            out {
+                animate p { duration: 210ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+            }
+        }
+    ]
+
+    visible: root.p > 0.005;
+    width: max(1px, root.origin-size + (root.full-width - root.origin-size) * root.p);
+    height: max(1px, root.origin-size + (root.full-height - root.origin-size) * root.p);
+    x: root.origin-x + (root.target-x - root.origin-x) * root.p;
+    y: root.origin-y + (root.target-y - root.origin-y) * root.p;
+    border-radius: 18px + 10px * (1.0 - root.clamped-p);
+    opacity: clamp(root.p / 0.28, 0.0, 1.0);
+    background: Theme.drawer-glass;
+    border-width: 1px;
+    border-color: #ffffff26;
+    clip: true;
+
+    // Swallow clicks so background content isn't activated
+    TouchArea {}
+
+    // iOS 27 Liquid Glass ambient tint bleed
+    if root.has-tint : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: parent.height * 0.62;
+        background: @linear-gradient(155deg, root.ambient-top 0%, root.ambient-mid 42%, transparent 100%);
+        opacity: root.is-playing ? 0.34 : 0.16;
+        animate opacity { duration: 480ms; easing: ease-in-out; }
+    }
+
+    // Top 1px specular Liquid Glass highlight
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 1px;
+        background: @linear-gradient(90deg, #ffffff32 0%, #ffffff14 55%, #ffffff26 100%);
+    }
+
+    // Zero-reflow content container
+    Rectangle {
+        x: (parent.width - root.full-width) / 2;
+        y: (parent.height - root.full-height) * 0.18;
+        width: root.full-width;
+        height: root.full-height;
+        opacity: clamp((root.p - 0.16) / 0.56, 0.0, 1.0);
+        background: transparent;
+        @children
+    }
+}
+
+export component PagerBar inherits Rectangle {
+    in property <int> page: 1;
+    in property <int> total-pages: 1;
+    in property <bool> disabled: false;
+    callback page-changed(int);
+
+    property <bool> can-prev: !root.disabled && root.page > 1;
+    property <bool> can-next: !root.disabled && root.page < root.total-pages;
+
+    height: root.total-pages > 1 ? 56px : 0px;
+    visible: root.total-pages > 1;
+    background: transparent;
+
+    if root.total-pages > 1 : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+
+    if root.total-pages > 1 : HorizontalLayout {
+        alignment: center;
+        spacing: 12px;
+
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: (root.can-prev && prev-ta.has-hover) ? Theme.bg-elevated : Theme.fill-subtle;
+            opacity: root.can-prev ? 1.0 : 0.35;
+            animate background, opacity { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+            IconChevronLeft {
+                x: 10px;
+                y: 10px;
+                size: 16px;
+                icon-color: Theme.label;
+            }
+            prev-ta := TouchArea {
+                enabled: root.can-prev;
+                mouse-cursor: root.can-prev ? MouseCursor.pointer : MouseCursor.default;
+                clicked => { root.page-changed(root.page - 1); }
+            }
+        }
+
+        Text {
+            min-width: 56px;
+            text: "\{root.page} / \{root.total-pages}";
+            color: Theme.label-secondary;
+            font-size: 13px;
+            font-weight: 500;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 36px;
+            height: 36px;
+            border-radius: 18px;
+            background: (root.can-next && next-ta.has-hover) ? Theme.bg-elevated : Theme.fill-subtle;
+            opacity: root.can-next ? 1.0 : 0.35;
+            animate background, opacity { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+            IconChevronRight {
+                x: 10px;
+                y: 10px;
+                size: 16px;
+                icon-color: Theme.label;
+            }
+            next-ta := TouchArea {
+                enabled: root.can-next;
+                mouse-cursor: root.can-next ? MouseCursor.pointer : MouseCursor.default;
+                clicked => { root.page-changed(root.page + 1); }
+            }
+        }
+    }
+}

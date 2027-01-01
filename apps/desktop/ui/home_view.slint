@@ -1,0 +1,473 @@
+import { Theme } from "theme.slint";
+import {
+    ActionButton,
+    CollectionCard,
+    HorizontalCarousel,
+    IconCircleButton,
+    MoodChip,
+    QuickPickTile,
+    ShelfCard,
+    UiCollection,
+    UiExploreShelf,
+    UiMoodItem,
+    UiQuickPick,
+    UiShelfItem,
+} from "components.slint";
+import {
+    IconClose,
+    IconSparkles,
+    IconWifiOff,
+} from "icons.slint";
+
+export component HomeView inherits VerticalLayout {
+    in property <length> window-width: 1280px;
+    in property <bool> offline-mode: false;
+    in property <bool> loading-content: false;
+    in property <string> home-greeting: "Chào buổi tối";
+    in property <string> user-display-name: "";
+    in property <string> onboarding-status: "pending";
+    in-out property <bool> skipped-banner-dismissed: false;
+    in property <[UiQuickPick]> quick-picks-row1: [];
+    in property <[UiQuickPick]> quick-picks-row2: [];
+    in property <[UiShelfItem]> home-recent-cards: [];
+    in property <string> home-primary-title: "Khám phá mới cho bạn";
+    in property <string> home-primary-subtitle: "";
+    in property <[UiShelfItem]> home-primary-cards: [];
+    in property <string> home-community-title: "Đang thịnh hành trên MuSound";
+    in property <string> home-community-subtitle: "";
+    in property <[UiShelfItem]> home-community-cards: [];
+    in property <[UiCollection]> home-albums: [];
+    in property <[UiExploreShelf]> home-extra-shelves: [];
+    in property <[UiMoodItem]> home-moods: [];
+    in property <[UiShelfItem]> home-playlist-cards: [];
+    in property <[UiShelfItem]> home-liked-cards: [];
+
+    callback open-edit-taste();
+    callback tab-changed(string);
+    callback refresh-home();
+    callback quick-pick-clicked(int, int);
+    callback quick-pick-play-clicked(int, int);
+    callback home-recent-card-clicked(int);
+    callback home-recent-radio-clicked(int);
+    callback home-primary-card-clicked(int);
+    callback home-primary-radio-clicked(int);
+    callback home-primary-dislike-clicked(int);
+    callback home-community-card-clicked(int);
+    callback home-community-radio-clicked(int);
+    callback home-album-clicked(int);
+    callback home-extra-item-clicked(int, int);
+    callback home-mood-clicked(string);
+    callback home-playlist-card-clicked(int);
+    callback home-liked-card-clicked(int);
+    callback home-liked-radio-clicked(int);
+
+    property <bool> is-wide-grid: root.window-width >= 1120px;
+
+    spacing: 28px;
+    alignment: start;
+
+    // Greeting header
+    VerticalLayout {
+        spacing: 4px;
+        Text {
+            min-width: 0px;
+            text: root.home-greeting;
+            color: Theme.label;
+            font-size: 32px;
+            font-weight: 700;
+            overflow: elide;
+        }
+        if !root.offline-mode : HorizontalLayout {
+            alignment: start;
+            spacing: 4px;
+            Text {
+                text: "Xin chào,";
+                color: Theme.label-secondary;
+                font-size: 15px;
+                vertical-alignment: center;
+            }
+            Text {
+                min-width: 0px;
+                text: root.user-display-name != "" ? root.user-display-name : "bạn";
+                color: Theme.label;
+                font-size: 15px;
+                font-weight: 700;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+
+    // Offline banner
+    if root.offline-mode : Rectangle {
+        border-radius: 16px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 12px;
+            IconWifiOff {
+                horizontal-stretch: 0;
+                y: (parent.height - self.height) / 2;
+                size: 18px;
+                icon-color: Theme.label-secondary;
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                text: "Không có kết nối mạng. Mở 'Đã tải về' hoặc 'Nhạc trên máy' để nghe nhạc ngay.";
+                color: Theme.label-secondary;
+                font-size: 14px;
+                vertical-alignment: center;
+                wrap: word-wrap;
+            }
+        }
+    }
+
+    // Skipped onboarding reminder banner
+    if !root.offline-mode && root.onboarding-status == "skipped" && !root.skipped-banner-dismissed : Rectangle {
+        border-radius: 16px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        HorizontalLayout {
+            padding: 18px;
+            spacing: 14px;
+            Rectangle {
+                horizontal-stretch: 0;
+                width: 40px;
+                height: 40px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 10px;
+                background: Theme.fill-subtle;
+                IconSparkles {
+                    x: 10px;
+                    y: 10px;
+                    size: 20px;
+                    icon-color: Theme.accent-text;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    min-width: 0px;
+                    text: "Cá nhân hóa Trang chủ theo gu của bạn";
+                    color: Theme.label;
+                    font-size: 15px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    min-width: 0px;
+                    text: "Chọn vài nghệ sĩ hoặc thể loại yêu thích để MuSound gợi ý nhạc sát gu hơn.";
+                    color: Theme.label-secondary;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+            }
+            ActionButton {
+                horizontal-stretch: 0;
+                label: "Chọn gu ngay";
+                primary: true;
+                height: 36px;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.open-edit-taste(); }
+            }
+            IconCircleButton {
+                horizontal-stretch: 0;
+                size: 32px;
+                y: (parent.height - self.height) / 2;
+                clicked => { root.skipped-banner-dismissed = true; }
+                IconClose {
+                    x: 9px;
+                    y: 9px;
+                    size: 14px;
+                    icon-color: Theme.label-secondary;
+                }
+            }
+        }
+    }
+
+    // Responsive Quick Picks Grid: 4x2 (>= 1120px) / 2x4 (< 1120px)
+    if !root.offline-mode && (root.quick-picks-row1.length > 0 || root.quick-picks-row2.length > 0) : VerticalLayout {
+        spacing: 10px;
+
+        // Wide layout: 4x2
+        if root.is-wide-grid && root.quick-picks-row1.length > 0 : HorizontalLayout {
+            spacing: 10px;
+            for qp[col] in root.quick-picks-row1 : QuickPickTile {
+                horizontal-stretch: 1;
+                compact: false;
+                item: qp;
+                clicked => { root.quick-pick-clicked(0, col); }
+                play-clicked => { root.quick-pick-play-clicked(0, col); }
+            }
+        }
+        if root.is-wide-grid && root.quick-picks-row2.length > 0 : HorizontalLayout {
+            spacing: 10px;
+            for qp[col] in root.quick-picks-row2 : QuickPickTile {
+                horizontal-stretch: 1;
+                compact: false;
+                item: qp;
+                clicked => { root.quick-pick-clicked(1, col); }
+                play-clicked => { root.quick-pick-play-clicked(1, col); }
+            }
+        }
+
+        // Narrow layout: 2x4 preserving exact (row, col) callback indices
+        if !root.is-wide-grid && root.quick-picks-row1.length > 0 : HorizontalLayout {
+            spacing: 10px;
+            QuickPickTile {
+                horizontal-stretch: 1;
+                compact: true;
+                item: root.quick-picks-row1[0];
+                clicked => { root.quick-pick-clicked(0, 0); }
+                play-clicked => { root.quick-pick-play-clicked(0, 0); }
+            }
+            if root.quick-picks-row1.length > 1 : QuickPickTile {
+                horizontal-stretch: 1;
+                compact: true;
+                item: root.quick-picks-row1[1];
+                clicked => { root.quick-pick-clicked(0, 1); }
+                play-clicked => { root.quick-pick-play-clicked(0, 1); }
+            }
+            if root.quick-picks-row1.length == 1 : Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        if !root.is-wide-grid && root.quick-picks-row1.length > 2 : HorizontalLayout {
+            spacing: 10px;
+            QuickPickTile {
+                horizontal-stretch: 1;
+                compact: true;
+                item: root.quick-picks-row1[2];
+                clicked => { root.quick-pick-clicked(0, 2); }
+                play-clicked => { root.quick-pick-play-clicked(0, 2); }
+            }
+            if root.quick-picks-row1.length > 3 : QuickPickTile {
+                horizontal-stretch: 1;
+                compact: true;
+                item: root.quick-picks-row1[3];
+                clicked => { root.quick-pick-clicked(0, 3); }
+                play-clicked => { root.quick-pick-play-clicked(0, 3); }
+            }
+            if root.quick-picks-row1.length == 3 : Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        if !root.is-wide-grid && root.quick-picks-row2.length > 0 : HorizontalLayout {
+            spacing: 10px;
+            QuickPickTile {
+                horizontal-stretch: 1;
+                compact: true;
+                item: root.quick-picks-row2[0];
+                clicked => { root.quick-pick-clicked(1, 0); }
+                play-clicked => { root.quick-pick-play-clicked(1, 0); }
+            }
+            if root.quick-picks-row2.length > 1 : QuickPickTile {
+                horizontal-stretch: 1;
+                compact: true;
+                item: root.quick-picks-row2[1];
+                clicked => { root.quick-pick-clicked(1, 1); }
+                play-clicked => { root.quick-pick-play-clicked(1, 1); }
+            }
+            if root.quick-picks-row2.length == 1 : Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        if !root.is-wide-grid && root.quick-picks-row2.length > 2 : HorizontalLayout {
+            spacing: 10px;
+            QuickPickTile {
+                horizontal-stretch: 1;
+                compact: true;
+                item: root.quick-picks-row2[2];
+                clicked => { root.quick-pick-clicked(1, 2); }
+                play-clicked => { root.quick-pick-play-clicked(1, 2); }
+            }
+            if root.quick-picks-row2.length > 3 : QuickPickTile {
+                horizontal-stretch: 1;
+                compact: true;
+                item: root.quick-picks-row2[3];
+                clicked => { root.quick-pick-clicked(1, 3); }
+                play-clicked => { root.quick-pick-play-clicked(1, 3); }
+            }
+            if root.quick-picks-row2.length == 3 : Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+    }
+
+    // 1. Nghe gần đây
+    if !root.offline-mode && root.home-recent-cards.length > 0 : HorizontalCarousel {
+        title: "Nghe gần đây";
+        action-label: "Xem tất cả";
+        item-height: 228px;
+        content-width: max(1px, root.home-recent-cards.length * 188px - 16px);
+        action-clicked => { root.tab-changed("history"); }
+
+        for card[idx] in root.home-recent-cards : ShelfCard {
+            item: card;
+            show-radio: true;
+            clicked => { root.home-recent-card-clicked(idx); }
+            radio-clicked => { root.home-recent-radio-clicked(idx); }
+        }
+    }
+
+    // 2. Khám phá mới cho bạn (primary shelf)
+    if !root.offline-mode && root.home-primary-cards.length > 0 : HorizontalCarousel {
+        title: root.home-primary-title;
+        subtitle: root.home-primary-subtitle;
+        show-refresh: true;
+        refresh-disabled: root.loading-content;
+        item-height: 228px;
+        content-width: max(1px, root.home-primary-cards.length * 188px - 16px);
+        refresh-clicked => { root.refresh-home(); }
+
+        for card[idx] in root.home-primary-cards : ShelfCard {
+            item: card;
+            show-radio: true;
+            show-dislike: true;
+            clicked => { root.home-primary-card-clicked(idx); }
+            radio-clicked => { root.home-primary-radio-clicked(idx); }
+            dislike-clicked => { root.home-primary-dislike-clicked(idx); }
+        }
+    }
+
+    // 3. Đang thịnh hành trên MuSound
+    if !root.offline-mode && root.home-community-cards.length > 0 : HorizontalCarousel {
+        title: root.home-community-title;
+        subtitle: root.home-community-subtitle;
+        item-height: 228px;
+        content-width: max(1px, root.home-community-cards.length * 188px - 16px);
+
+        for card[idx] in root.home-community-cards : ShelfCard {
+            item: card;
+            show-radio: true;
+            clicked => { root.home-community-card-clicked(idx); }
+            radio-clicked => { root.home-community-radio-clicked(idx); }
+        }
+    }
+
+    // 4. Album từ nghệ sĩ bạn chọn
+    if !root.offline-mode && root.home-albums.length > 0 : HorizontalCarousel {
+        title: "Album từ nghệ sĩ bạn chọn";
+        action-label: "Khám phá";
+        item-height: 228px;
+        content-width: max(1px, root.home-albums.length * 188px - 16px);
+        action-clicked => { root.tab-changed("explore"); }
+
+        for album[idx] in root.home-albums : CollectionCard {
+            collection: album;
+            clicked => { root.home-album-clicked(idx); }
+        }
+    }
+
+    // 5. Extra genre / regional shelves
+    if !root.offline-mode && root.home-extra-shelves.length > 0 : VerticalLayout {
+        spacing: 28px;
+        for shelf[sidx] in root.home-extra-shelves : HorizontalCarousel {
+            title: shelf.title;
+            subtitle: shelf.subtitle;
+            item-height: 228px;
+            content-width: max(1px, shelf.items.length * 188px - 16px);
+
+            for item[iidx] in shelf.items : ShelfCard {
+                item: item;
+                show-radio: false;
+                clicked => { root.home-extra-item-clicked(sidx, iidx); }
+            }
+        }
+    }
+
+    // Quick mood chips strip (scrollbar-free)
+    if !root.offline-mode && root.home-moods.length > 0 : VerticalLayout {
+        spacing: 10px;
+        Text {
+            text: "Tâm trạng & thể loại";
+            color: Theme.label;
+            font-size: 15px;
+            font-weight: 600;
+        }
+        mood-flk := Flickable {
+            height: 36px;
+            interactive: true;
+            viewport-width: max(self.width, mood-hl.preferred-width);
+            viewport-height: self.height;
+
+            mood-hl := HorizontalLayout {
+                x: 0px;
+                y: 1px;
+                height: 34px;
+                spacing: 8px;
+                alignment: start;
+                for m in root.home-moods : MoodChip {
+                    label: m.title;
+                    clicked => { root.home-mood-clicked(m.params); }
+                }
+            }
+        }
+    }
+
+    // 6. Playlist của bạn
+    if !root.offline-mode && root.home-playlist-cards.length > 0 : HorizontalCarousel {
+        title: "Playlist của bạn";
+        action-label: "Xem tất cả";
+        item-height: 228px;
+        content-width: max(1px, root.home-playlist-cards.length * 188px - 16px);
+        action-clicked => { root.tab-changed("playlists"); }
+
+        for card[idx] in root.home-playlist-cards : ShelfCard {
+            item: card;
+            show-radio: false;
+            clicked => { root.home-playlist-card-clicked(idx); }
+        }
+    }
+
+    // 7. Bài hát yêu thích
+    if !root.offline-mode && root.home-liked-cards.length > 0 : HorizontalCarousel {
+        title: "Bài hát yêu thích";
+        action-label: "Xem tất cả";
+        item-height: 228px;
+        content-width: max(1px, root.home-liked-cards.length * 188px - 16px);
+        action-clicked => { root.tab-changed("likes"); }
+
+        for card[idx] in root.home-liked-cards : ShelfCard {
+            item: card;
+            show-radio: true;
+            clicked => { root.home-liked-card-clicked(idx); }
+            radio-clicked => { root.home-liked-radio-clicked(idx); }
+        }
+    }
+
+    // Empty fallback row if primary and community are empty
+    if !root.offline-mode && root.home-primary-cards.length == 0 && root.home-community-cards.length == 0 : HorizontalLayout {
+        spacing: 12px;
+        alignment: start;
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0px;
+            preferred-width: 0px;
+            text: root.loading-content
+                ? "Đang tải gợi ý âm nhạc..."
+                : "Chưa có gợi ý nào. Hãy chuyển sang Khám phá hoặc Tìm kiếm.";
+            color: Theme.label-secondary;
+            font-size: 14px;
+            vertical-alignment: center;
+            wrap: word-wrap;
+        }
+        if !root.loading-content : ActionButton {
+            horizontal-stretch: 0;
+            label: "Khám phá ngay";
+            primary: true;
+            clicked => { root.tab-changed("explore"); }
+        }
+    }
+}

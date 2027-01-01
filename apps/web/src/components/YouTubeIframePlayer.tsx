@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { isLocalTrack } from "../lib/localLibrary";
 import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
+import { useSleepTimerStore } from "../store/sleepTimerStore";
 
 interface YTPlayerInstance {
   playVideo: () => void;
@@ -113,6 +114,7 @@ export function YouTubeIframePlayer() {
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const volume = usePlayerStore((state) => state.volume);
   const isMuted = usePlayerStore((state) => state.isMuted);
+  const sleepFadeGain = useSleepTimerStore((state) => state.fadeGain);
   const seekRequest = usePlayerStore((state) => state.seekRequest);
   const syncProgress = usePlayerStore((state) => state.syncProgress);
   const setIsPlaying = usePlayerStore((state) => state.setIsPlaying);
@@ -175,7 +177,11 @@ export function YouTubeIframePlayer() {
                 return;
               }
               const playerState = usePlayerStore.getState();
-              syncYouTubePlayerVolume(player, playerState.volume, playerState.isMuted);
+              syncYouTubePlayerVolume(
+                player,
+                playerState.volume * useSleepTimerStore.getState().fadeGain,
+                playerState.isMuted
+              );
               if (playerState.isPlaying) {
                 player.playVideo();
               } else {
@@ -251,8 +257,8 @@ export function YouTubeIframePlayer() {
     if (!isActive || !readyRef.current || !playerRef.current) {
       return;
     }
-    syncYouTubePlayerVolume(playerRef.current, volume, isMuted);
-  }, [isActive, volume, isMuted]);
+    syncYouTubePlayerVolume(playerRef.current, volume * sleepFadeGain, isMuted);
+  }, [isActive, volume, isMuted, sleepFadeGain]);
 
   useEffect(() => {
     if (!isActive || !readyRef.current || !playerRef.current || !seekRequest) {

@@ -1,7 +1,9 @@
 "use client";
 
-import { AlertCircle, Pause, Play, SkipForward } from "lucide-react";
+import { AlertCircle, Moon, Pause, Play, SkipForward } from "lucide-react";
+import { formatSleepTimerRemaining } from "../lib/sleepTimer";
 import { usePlayerStore } from "../store/playerStore";
+import { useSleepTimerStore } from "../store/sleepTimerStore";
 import { TrackArtwork } from "./TrackArtwork";
 
 interface MobileMiniPlayerProps {
@@ -44,6 +46,8 @@ export function MobileMiniPlayer({ isCollapsed = false }: MobileMiniPlayerProps)
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const nextTrack = usePlayerStore((state) => state.nextTrack);
   const openPlayerSheet = usePlayerStore((state) => state.openPlayerSheet);
+  const sleepMode = useSleepTimerStore((state) => state.mode);
+  const sleepRemainingMs = useSleepTimerStore((state) => state.remainingMs);
 
   return (
     <>
@@ -100,6 +104,14 @@ export function MobileMiniPlayer({ isCollapsed = false }: MobileMiniPlayerProps)
                 {currentTrack
                   ? `${currentTrack.artist} · ${isPlaying ? "Đang phát" : "Tạm dừng"}`
                   : "Nhấn để mở trình phát"}
+                {sleepMode !== "off" ? (
+                  <span className="ml-1.5 inline-flex items-center gap-0.5 align-middle font-semibold text-[var(--accent-text)] tabular-nums">
+                    <Moon className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                    {sleepMode === "countdown"
+                      ? formatSleepTimerRemaining(sleepRemainingMs)
+                      : "Hết bài"}
+                  </span>
+                ) : null}
               </p>
             </div>
           </button>

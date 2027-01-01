@@ -43,7 +43,6 @@ interface QueueTrackRowProps {
   index: number;
   queueLength: number;
   isSuggested: boolean;
-  reasonLabel?: string;
   isMenuOpen: boolean;
   variant: "desktop" | "mobile";
   theme: "adaptive" | "immersive";
@@ -67,7 +66,6 @@ function QueueTrackRow({
   index,
   queueLength,
   isSuggested,
-  reasonLabel,
   isMenuOpen,
   variant,
   theme,
@@ -133,11 +131,6 @@ function QueueTrackRow({
             {isLocalTrack(track) ? " · Trên máy" : ""}
             {track.durationSec > 0 ? ` · ${formatDuration(track.durationSec)}` : ""}
           </p>
-          {reasonLabel ? (
-            <p className="mt-0.5 truncate text-[11px] text-[var(--label-3)]">
-              {reasonLabel}
-            </p>
-          ) : null}
         </div>
       </button>
 
@@ -235,8 +228,6 @@ export function QueueListContent({
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const isPlaying = usePlayerStore((state) => state.isPlaying);
   const suggestedTrackIds = usePlayerStore((state) => state.suggestedTrackIds);
-  const suggestionReasons = usePlayerStore((state) => state.suggestionReasons);
-  const suggestionReasonLabels = usePlayerStore((state) => state.suggestionReasonLabels);
   const radioSeedTrack = usePlayerStore((state) => state.radioSeedTrack);
   const startRadio = usePlayerStore((state) => state.startRadio);
   const clearRadioSeed = usePlayerStore((state) => state.clearRadioSeed);
@@ -339,10 +330,6 @@ export function QueueListContent({
 
   function renderQueueRow(track: PlayableTrack, index: number, isSuggested: boolean) {
     const rowMenuKey = `${track.id}-${index}`;
-    const richLabel = isSuggested ? suggestionReasonLabels[track.id] : undefined;
-    const fallbackReason = isSuggested && suggestionReasons[track.id]
-      ? `Vì bạn nghe ${suggestionReasons[track.id]}`
-      : undefined;
     return (
       <QueueTrackRow
         key={rowMenuKey}
@@ -350,7 +337,6 @@ export function QueueListContent({
         index={index}
         queueLength={queue.length}
         isSuggested={isSuggested}
-        reasonLabel={richLabel ?? fallbackReason}
         isMenuOpen={openMenuTrackId === rowMenuKey}
         variant={variant}
         theme={theme}

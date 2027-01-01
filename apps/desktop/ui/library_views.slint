@@ -1,0 +1,2008 @@
+import { Theme } from "theme.slint";
+import {
+    ActionButton,
+    ArtworkBox,
+    IconCircleButton,
+    PagerBar,
+    TrackRow,
+    UiPlaylist,
+    UiTrack,
+} from "components.slint";
+import {
+    IconArrowLeft,
+    IconChevronRight,
+    IconClock,
+    IconDownload,
+    IconEdit,
+    IconFolder,
+    IconHardDrive,
+    IconHeart,
+    IconListMusic,
+    IconLogOut,
+    IconPlay,
+    IconPlus,
+    IconRefresh,
+    IconShuffle,
+    IconSparkles,
+    IconTrash,
+} from "icons.slint";
+
+component LibraryTabButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 32px;
+    width: tab-hl.preferred-width;
+    border-radius: 8px;
+    background: root.active
+        ? Theme.bg-elevated
+        : (ta.has-hover ? #78788022 : transparent);
+    animate background { duration: 180ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    tab-hl := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: root.active ? Theme.label : Theme.label-secondary;
+            font-size: 13px;
+            font-weight: root.active ? 600 : 500;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component LibraryHeader inherits HorizontalLayout {
+    in property <string> user-display-name: "";
+    in property <string> active-tab: "playlists";
+    callback tab-changed(string);
+
+    spacing: 16px;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        min-width: 0px;
+        preferred-width: 0px;
+        alignment: center;
+        spacing: 4px;
+
+        Text {
+            min-width: 0px;
+            text: "Thư viện";
+            color: Theme.label;
+            font-size: 32px;
+            font-weight: 700;
+            overflow: elide;
+        }
+
+        Text {
+            min-width: 0px;
+            text: root.user-display-name != ""
+                ? "Playlist, bài hát yêu thích, nghe gần đây và nhạc cá nhân của \{root.user-display-name}."
+                : "Playlist, bài hát yêu thích, nghe gần đây và nhạc cá nhân của bạn.";
+            color: Theme.label-secondary;
+            font-size: 14px;
+            wrap: word-wrap;
+        }
+    }
+
+    Rectangle {
+        horizontal-stretch: 0;
+        y: (parent.height - self.height) / 2;
+        height: 40px;
+        width: tabs-hl.preferred-width;
+        border-radius: 12px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        tabs-hl := HorizontalLayout {
+            padding: 4px;
+            spacing: 2px;
+
+            LibraryTabButton {
+                label: "Playlist";
+                active: root.active-tab == "playlists";
+                clicked => { root.tab-changed("playlists"); }
+            }
+            LibraryTabButton {
+                label: "Yêu thích";
+                active: root.active-tab == "likes";
+                clicked => { root.tab-changed("likes"); }
+            }
+            LibraryTabButton {
+                label: "Nghe gần đây";
+                active: root.active-tab == "history";
+                clicked => { root.tab-changed("history"); }
+            }
+            LibraryTabButton {
+                label: "Đã tải";
+                active: root.active-tab == "offline";
+                clicked => { root.tab-changed("offline"); }
+            }
+            LibraryTabButton {
+                label: "Trên máy";
+                active: root.active-tab == "local";
+                clicked => { root.tab-changed("local"); }
+            }
+        }
+    }
+}
+
+component DiscoveryModePill inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    callback clicked();
+
+    height: 30px;
+    width: dp-hl.preferred-width;
+    border-radius: 15px;
+    background: root.active
+        ? Theme.accent-fill
+        : (ta.has-hover ? Theme.bg-elevated : Theme.bg-input);
+    border-width: root.active ? 0px : 1px;
+    border-color: Theme.border;
+    animate background, border-color { duration: 180ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+    dp-hl := HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: center;
+        Text {
+            text: root.label;
+            color: root.active ? #ffffff : Theme.label;
+            font-size: 12px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component LikesView inherits VerticalLayout {
+    in property <string> user-display-name: "";
+    in property <[UiTrack]> tracks: [];
+    in property <int> total-count: 0;
+    in property <int> page: 1;
+    in property <int> total-pages: 1;
+
+    callback tab-changed(string);
+    callback refresh-likes();
+    callback play-all();
+    callback play-track(int);
+    callback toggle-like(int);
+    callback download-track(int);
+    callback playlist-add(int);
+    callback radio-track(int);
+    callback enqueue-track(int);
+    callback page-changed(int);
+
+    spacing: 20px;
+
+    LibraryHeader {
+        user-display-name: root.user-display-name;
+        active-tab: "likes";
+        tab-changed(t) => { root.tab-changed(t); }
+    }
+
+    Rectangle {
+        border-radius: 16px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 16px;
+                padding-bottom: 16px;
+                spacing: 10px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    spacing: 2px;
+
+                    Text {
+                        min-width: 0px;
+                        text: "Bài hát yêu thích";
+                        color: Theme.label;
+                        font-size: 17px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        min-width: 0px;
+                        text: root.total-count > 0
+                            ? "\{root.total-count} bài hát đã thả tim"
+                            : "Chạm biểu tượng trái tim để lưu bài hát yêu thích của bạn";
+                        color: Theme.label-secondary;
+                        font-size: 13px;
+                        overflow: elide;
+                    }
+                }
+
+                if root.tracks.length > 0 : Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 32px;
+                    width: lp-hl.preferred-width;
+                    border-radius: 10px;
+                    background: lp-ta.pressed ? #78788052 : lp-ta.has-hover ? #7878804c : Theme.fill-subtle;
+
+                    lp-hl := HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 6px;
+                        alignment: center;
+                        IconPlay {
+                            y: (parent.height - self.height) / 2;
+                            size: 12px;
+                            icon-color: #ffffff;
+                        }
+                        Text {
+                            text: "Phát tất cả";
+                            color: #ffffff;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    lp-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.play-all(); }
+                    }
+                }
+
+                IconCircleButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 32px;
+                    clicked => { root.refresh-likes(); }
+                    IconRefresh {
+                        x: 8px;
+                        y: 8px;
+                        size: 16px;
+                        icon-color: Theme.label-secondary;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            if root.tracks.length == 0 : VerticalLayout {
+                padding: 40px;
+                spacing: 8px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: Theme.fill-subtle;
+                        IconHeart {
+                            x: 12px;
+                            y: 12px;
+                            size: 20px;
+                            icon-color: Theme.label-secondary;
+                        }
+                    }
+                }
+                Text {
+                    text: "Bạn chưa thích bài hát nào.";
+                    color: Theme.label;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Thả tim bài hát khi nghe để nhanh chóng tìm lại tại đây.";
+                    color: Theme.label-muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            for track[idx] in root.tracks : TrackRow {
+                track: track;
+                show-download: true;
+                show-playlist-add: true;
+                show-radio: true;
+                show-divider: idx < root.tracks.length - 1;
+                play-clicked => { root.play-track(idx); }
+                like-clicked => { root.toggle-like(idx); }
+                download-clicked => { root.download-track(idx); }
+                playlist-add-clicked => { root.playlist-add(idx); }
+                radio-clicked => { root.radio-track(idx); }
+                enqueue-clicked => { root.enqueue-track(idx); }
+            }
+
+            PagerBar {
+                page: root.page;
+                total-pages: root.total-pages;
+                page-changed(p) => { root.page-changed(p); }
+            }
+        }
+    }
+}
+
+export component HistoryView inherits VerticalLayout {
+    in property <string> user-display-name: "";
+    in property <[UiTrack]> tracks: [];
+    in property <int> total-count: 0;
+    in property <int> page: 1;
+    in property <int> total-pages: 1;
+
+    callback tab-changed(string);
+    callback refresh-history();
+    callback play-all();
+    callback play-track(int);
+    callback toggle-like(int);
+    callback download-track(int);
+    callback playlist-add(int);
+    callback radio-track(int);
+    callback enqueue-track(int);
+    callback page-changed(int);
+
+    spacing: 20px;
+
+    LibraryHeader {
+        user-display-name: root.user-display-name;
+        active-tab: "history";
+        tab-changed(t) => { root.tab-changed(t); }
+    }
+
+    Rectangle {
+        border-radius: 16px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 16px;
+                padding-bottom: 16px;
+                spacing: 10px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    spacing: 2px;
+
+                    Text {
+                        min-width: 0px;
+                        text: "Nghe gần đây";
+                        color: Theme.label;
+                        font-size: 17px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        min-width: 0px;
+                        text: root.total-count > 0
+                            ? "\{root.total-count} bài hát gần đây"
+                            : "Lịch sử nghe nhạc sẽ hiển thị tại đây";
+                        color: Theme.label-secondary;
+                        font-size: 13px;
+                        overflow: elide;
+                    }
+                }
+
+                if root.tracks.length > 0 : Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 32px;
+                    width: hp-hl.preferred-width;
+                    border-radius: 10px;
+                    background: hp-ta.pressed ? #78788052 : hp-ta.has-hover ? #7878804c : Theme.fill-subtle;
+
+                    hp-hl := HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 6px;
+                        alignment: center;
+                        IconPlay {
+                            y: (parent.height - self.height) / 2;
+                            size: 12px;
+                            icon-color: #ffffff;
+                        }
+                        Text {
+                            text: "Phát tất cả";
+                            color: #ffffff;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    hp-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.play-all(); }
+                    }
+                }
+
+                IconCircleButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 32px;
+                    clicked => { root.refresh-history(); }
+                    IconRefresh {
+                        x: 8px;
+                        y: 8px;
+                        size: 16px;
+                        icon-color: Theme.label-secondary;
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            if root.tracks.length == 0 : VerticalLayout {
+                padding: 40px;
+                spacing: 8px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: Theme.fill-subtle;
+                        IconClock {
+                            x: 12px;
+                            y: 12px;
+                            size: 20px;
+                            icon-color: Theme.label-secondary;
+                        }
+                    }
+                }
+                Text {
+                    text: "Chưa có lịch sử nghe nhạc.";
+                    color: Theme.label;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Các bài hát bạn phát gần đây sẽ xuất hiện tại đây.";
+                    color: Theme.label-muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            for track[idx] in root.tracks : TrackRow {
+                track: track;
+                show-download: true;
+                show-playlist-add: true;
+                show-radio: true;
+                show-divider: idx < root.tracks.length - 1;
+                play-clicked => { root.play-track(idx); }
+                like-clicked => { root.toggle-like(idx); }
+                download-clicked => { root.download-track(idx); }
+                playlist-add-clicked => { root.playlist-add(idx); }
+                radio-clicked => { root.radio-track(idx); }
+                enqueue-clicked => { root.enqueue-track(idx); }
+            }
+
+            PagerBar {
+                page: root.page;
+                total-pages: root.total-pages;
+                page-changed(p) => { root.page-changed(p); }
+            }
+        }
+    }
+}
+
+export component PlaylistsView inherits VerticalLayout {
+    in property <string> user-display-name: "";
+    in property <bool> offline-mode: false;
+    in property <[UiPlaylist]> playlists: [];
+    in property <int> total-count: 0;
+    in property <int> page: 1;
+    in property <int> total-pages: 1;
+    in property <int> index-offset: 0;
+
+    callback tab-changed(string);
+    callback refresh-playlists();
+    callback open-import();
+    callback open-create();
+    callback open-playlist(int);
+    callback page-changed(int);
+
+    spacing: 20px;
+
+    LibraryHeader {
+        user-display-name: root.user-display-name;
+        active-tab: "playlists";
+        tab-changed(t) => { root.tab-changed(t); }
+    }
+
+    Rectangle {
+        border-radius: 16px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 16px;
+                padding-bottom: 16px;
+                spacing: 10px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    spacing: 2px;
+
+                    Text {
+                        min-width: 0px;
+                        text: "Playlist của tôi";
+                        color: Theme.label;
+                        font-size: 17px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        min-width: 0px;
+                        text: root.total-count > 0
+                            ? "\{root.total-count} playlist đã lưu"
+                            : "Tạo playlist cá nhân hoặc nhập từ YouTube";
+                        color: Theme.label-secondary;
+                        font-size: 13px;
+                        overflow: elide;
+                    }
+                }
+
+                IconCircleButton {
+                    y: (parent.height - self.height) / 2;
+                    size: 32px;
+                    clicked => { root.refresh-playlists(); }
+                    IconRefresh {
+                        x: 8px;
+                        y: 8px;
+                        size: 16px;
+                        icon-color: Theme.label-secondary;
+                    }
+                }
+
+                if !root.offline-mode : Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 36px;
+                    width: imp-hl.preferred-width;
+                    border-radius: 10px;
+                    background: imp-ta.pressed ? #78788052 : imp-ta.has-hover ? #7878804c : Theme.fill-subtle;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    imp-hl := HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 7px;
+                        alignment: center;
+                        IconDownload {
+                            y: (parent.height - self.height) / 2;
+                            size: 15px;
+                            icon-color: Theme.label;
+                        }
+                        Text {
+                            text: "Nhập từ YouTube";
+                            color: Theme.label;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    imp-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.open-import(); }
+                    }
+                }
+
+                if !root.offline-mode : Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 36px;
+                    width: crt-hl.preferred-width;
+                    border-radius: 10px;
+                    background: crt-ta.pressed ? Theme.bg-elevated : crt-ta.has-hover ? Theme.bg-surface-hover : Theme.bg-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    crt-hl := HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 6px;
+                        alignment: center;
+                        IconPlus {
+                            y: (parent.height - self.height) / 2;
+                            size: 15px;
+                            icon-color: Theme.accent-text;
+                        }
+                        Text {
+                            text: "Tạo playlist";
+                            color: Theme.accent-text;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    crt-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.open-create(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            if root.playlists.length == 0 : VerticalLayout {
+                padding: 40px;
+                spacing: 8px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: Theme.fill-subtle;
+                        IconListMusic {
+                            x: 12px;
+                            y: 12px;
+                            size: 20px;
+                            icon-color: Theme.label-secondary;
+                        }
+                    }
+                }
+                Text {
+                    text: "Chưa có playlist nào.";
+                    color: Theme.label;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Hãy bấm 'Tạo playlist' hoặc 'Nhập từ YouTube' để bắt đầu sắp xếp nhạc của bạn.";
+                    color: Theme.label-muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            for pl[idx] in root.playlists : Rectangle {
+                height: 72px;
+                background: pl-ta.has-hover ? Theme.fill-subtle : transparent;
+                animate background { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+                pl-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => { root.open-playlist(root.index-offset + idx); }
+                }
+
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    spacing: 14px;
+
+                    ArtworkBox {
+                        y: (parent.height - self.height) / 2;
+                        size: 48px;
+                        radius: 12px;
+                        artwork: pl.artwork;
+                        has-artwork: pl.has-artwork;
+                        is-collection: true;
+                        bordered: true;
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        alignment: center;
+                        spacing: 2px;
+
+                        Text {
+                            min-width: 0px;
+                            text: pl.name;
+                            color: Theme.label;
+                            font-size: 15px;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            min-width: 0px;
+                            text: pl.track-count-text;
+                            color: Theme.label-secondary;
+                            font-size: 13px;
+                            overflow: elide;
+                        }
+                    }
+
+                    IconChevronRight {
+                        y: (parent.height - self.height) / 2;
+                        size: 16px;
+                        icon-color: Theme.label-muted;
+                    }
+                }
+
+                if idx < root.playlists.length - 1 : Rectangle {
+                    x: 0px;
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+
+            PagerBar {
+                page: root.page;
+                total-pages: root.total-pages;
+                page-changed(p) => { root.page-changed(p); }
+            }
+        }
+    }
+}
+
+export component PlaylistDetailView inherits VerticalLayout {
+    in property <string> playlist-name: "";
+    in property <string> playlist-desc: "";
+    in property <string> playlist-stats: "";
+    in property <image> playlist-artwork;
+    in property <bool> playlist-has-artwork: false;
+    in property <[UiTrack]> tracks: [];
+    in property <int> total-count: 0;
+    in property <int> page: 1;
+    in property <int> total-pages: 1;
+    in property <int> index-offset: 0;
+
+    callback back();
+    callback play-all();
+    callback play-shuffled();
+    callback add-tracks();
+    callback edit-playlist();
+    callback delete-playlist();
+    callback play-track(int);
+    callback toggle-like(int);
+    callback download-track(int);
+    callback radio-track(int);
+    callback enqueue-track(int);
+    callback remove-track(int);
+    callback page-changed(int);
+
+    spacing: 20px;
+
+    // Back link button
+    HorizontalLayout {
+        alignment: start;
+
+        Rectangle {
+            height: 32px;
+            width: bk-hl.preferred-width;
+            border-radius: 8px;
+            background: bk-ta.has-hover ? Theme.accent-soft : transparent;
+
+            bk-hl := HorizontalLayout {
+                padding-left: 8px;
+                padding-right: 12px;
+                spacing: 6px;
+                alignment: center;
+
+                IconArrowLeft {
+                    y: (parent.height - self.height) / 2;
+                    size: 16px;
+                    icon-color: Theme.accent-text;
+                }
+                Text {
+                    text: "Quay lại thư viện";
+                    color: Theme.accent-text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+
+            bk-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => { root.back(); }
+            }
+        }
+    }
+
+    // Hero Card
+    Rectangle {
+        border-radius: 16px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        HorizontalLayout {
+            padding: 24px;
+            spacing: 24px;
+
+            ArtworkBox {
+                y: (parent.height - self.height) / 2;
+                size: 160px;
+                radius: 14px;
+                artwork: root.playlist-artwork;
+                has-artwork: root.playlist-has-artwork;
+                is-collection: true;
+                bordered: true;
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                min-width: 0px;
+                preferred-width: 0px;
+                alignment: center;
+                spacing: 6px;
+
+                Text {
+                    min-width: 0px;
+                    text: "PLAYLIST CÁ NHÂN";
+                    color: Theme.label-muted;
+                    font-size: 11px;
+                    font-weight: 700;
+                    letter-spacing: 0.8px;
+                }
+
+                Text {
+                    min-width: 0px;
+                    text: root.playlist-name;
+                    color: Theme.label;
+                    font-size: 30px;
+                    font-weight: 700;
+                    wrap: word-wrap;
+                }
+
+                Text {
+                    min-width: 0px;
+                    text: root.playlist-stats;
+                    color: Theme.label-secondary;
+                    font-size: 14px;
+                    overflow: elide;
+                }
+
+                if root.playlist-desc != "" : Text {
+                    min-width: 0px;
+                    text: root.playlist-desc;
+                    color: Theme.label-muted;
+                    font-size: 13px;
+                    wrap: word-wrap;
+                }
+
+                HorizontalLayout {
+                    padding-top: 10px;
+                    spacing: 8px;
+                    alignment: start;
+
+                    // 1. Play All (crimson)
+                    Rectangle {
+                        height: 38px;
+                        width: pa-hl.preferred-width;
+                        border-radius: 10px;
+                        background: root.tracks.length == 0
+                            ? Theme.bg-elevated
+                            : (pa-ta.pressed ? Theme.accent-pressed : pa-ta.has-hover ? Theme.accent-hover : Theme.accent-fill);
+                        opacity: root.tracks.length > 0 ? 1.0 : 0.5;
+
+                        pa-hl := HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            spacing: 7px;
+                            alignment: center;
+                            IconPlay {
+                                y: (parent.height - self.height) / 2;
+                                size: 13px;
+                                icon-color: #ffffff;
+                            }
+                            Text {
+                                text: "Phát tất cả";
+                                color: #ffffff;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        pa-ta := TouchArea {
+                            enabled: root.tracks.length > 0;
+                            mouse-cursor: root.tracks.length > 0 ? MouseCursor.pointer : MouseCursor.default;
+                            clicked => { root.play-all(); }
+                        }
+                    }
+
+                    // 2. Play Shuffled (subtle)
+                    Rectangle {
+                        height: 38px;
+                        width: ps-hl.preferred-width;
+                        border-radius: 10px;
+                        background: ps-ta.pressed ? #78788052 : ps-ta.has-hover ? #7878804c : Theme.fill-subtle;
+                        opacity: root.tracks.length > 0 ? 1.0 : 0.5;
+
+                        ps-hl := HorizontalLayout {
+                            padding-left: 13px;
+                            padding-right: 13px;
+                            spacing: 7px;
+                            alignment: center;
+                            IconShuffle {
+                                y: (parent.height - self.height) / 2;
+                                size: 15px;
+                                icon-color: Theme.label;
+                            }
+                            Text {
+                                text: "Phát ngẫu nhiên";
+                                color: Theme.label;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        ps-ta := TouchArea {
+                            enabled: root.tracks.length > 0;
+                            mouse-cursor: root.tracks.length > 0 ? MouseCursor.pointer : MouseCursor.default;
+                            clicked => { root.play-shuffled(); }
+                        }
+                    }
+
+                    // 3. Add Tracks (dark bordered)
+                    Rectangle {
+                        height: 38px;
+                        width: at-hl.preferred-width;
+                        border-radius: 10px;
+                        background: at-ta.pressed ? Theme.bg-elevated : at-ta.has-hover ? Theme.bg-surface-hover : Theme.bg-input;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        at-hl := HorizontalLayout {
+                            padding-left: 13px;
+                            padding-right: 13px;
+                            spacing: 6px;
+                            alignment: center;
+                            IconPlus {
+                                y: (parent.height - self.height) / 2;
+                                size: 15px;
+                                icon-color: Theme.label;
+                            }
+                            Text {
+                                text: "Thêm bài hát";
+                                color: Theme.label;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        at-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.add-tracks(); }
+                        }
+                    }
+
+                    // 4. Edit Playlist (dark bordered)
+                    Rectangle {
+                        height: 38px;
+                        width: ed-hl.preferred-width;
+                        border-radius: 10px;
+                        background: ed-ta.pressed ? Theme.bg-elevated : ed-ta.has-hover ? Theme.bg-surface-hover : Theme.bg-input;
+                        border-width: 1px;
+                        border-color: Theme.border;
+
+                        ed-hl := HorizontalLayout {
+                            padding-left: 13px;
+                            padding-right: 13px;
+                            spacing: 6px;
+                            alignment: center;
+                            IconEdit {
+                                y: (parent.height - self.height) / 2;
+                                size: 14px;
+                                icon-color: Theme.label;
+                            }
+                            Text {
+                                text: "Chỉnh sửa";
+                                color: Theme.label;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        ed-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.edit-playlist(); }
+                        }
+                    }
+
+                    // 5. Delete Playlist (dark bordered, crimson icon & text)
+                    Rectangle {
+                        height: 38px;
+                        width: dl-hl.preferred-width;
+                        border-radius: 10px;
+                        background: dl-ta.pressed ? #521a23 : dl-ta.has-hover ? Theme.danger-bg : Theme.bg-input;
+                        border-width: 1px;
+                        border-color: dl-ta.has-hover ? #ff375f44 : Theme.border;
+
+                        dl-hl := HorizontalLayout {
+                            padding-left: 13px;
+                            padding-right: 13px;
+                            spacing: 6px;
+                            alignment: center;
+                            IconTrash {
+                                y: (parent.height - self.height) / 2;
+                                size: 14px;
+                                icon-color: Theme.accent-text;
+                            }
+                            Text {
+                                text: "Xóa playlist";
+                                color: Theme.accent-text;
+                                font-size: 13px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        dl-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.delete-playlist(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Separate Tracks Card
+    Rectangle {
+        border-radius: 16px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 16px;
+                padding-bottom: 16px;
+
+                Text {
+                    text: "Bài hát trong playlist";
+                    color: Theme.label;
+                    font-size: 16px;
+                    font-weight: 700;
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            if root.tracks.length == 0 : VerticalLayout {
+                padding: 40px;
+                spacing: 8px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: Theme.fill-subtle;
+                        IconListMusic {
+                            x: 12px;
+                            y: 12px;
+                            size: 20px;
+                            icon-color: Theme.label-secondary;
+                        }
+                    }
+                }
+                Text {
+                    text: "Playlist này chưa có bài hát nào.";
+                    color: Theme.label;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Bấm 'Thêm bài hát' để tìm và thêm nhạc vào playlist này.";
+                    color: Theme.label-muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            for track[idx] in root.tracks : TrackRow {
+                track: track;
+                index-text: "\{root.index-offset + idx + 1}";
+                show-like: false;
+                show-download: true;
+                show-radio: true;
+                show-delete: true;
+                show-divider: idx < root.tracks.length - 1;
+                play-clicked => { root.play-track(idx); }
+                like-clicked => { root.toggle-like(idx); }
+                download-clicked => { root.download-track(idx); }
+                radio-clicked => { root.radio-track(idx); }
+                enqueue-clicked => { root.enqueue-track(idx); }
+                delete-clicked => { root.remove-track(idx); }
+            }
+
+            PagerBar {
+                page: root.page;
+                total-pages: root.total-pages;
+                page-changed(p) => { root.page-changed(p); }
+            }
+        }
+    }
+}
+
+export component OfflineView inherits VerticalLayout {
+    in property <string> user-display-name: "";
+    in property <[UiTrack]> tracks: [];
+    in property <string> total-size: "0 B";
+    in property <int> total-count: 0;
+    in property <int> page: 1;
+    in property <int> total-pages: 1;
+
+    callback tab-changed(string);
+    callback clear-all();
+    callback play-all();
+    callback play-track(int);
+    callback enqueue-track(int);
+    callback delete-track(int);
+    callback page-changed(int);
+
+    spacing: 20px;
+
+    LibraryHeader {
+        user-display-name: root.user-display-name;
+        active-tab: "offline";
+        tab-changed(t) => { root.tab-changed(t); }
+    }
+
+    Rectangle {
+        border-radius: 16px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 16px;
+                padding-bottom: 16px;
+                spacing: 10px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    spacing: 2px;
+
+                    Text {
+                        min-width: 0px;
+                        text: "Đã tải về";
+                        color: Theme.label;
+                        font-size: 17px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        min-width: 0px;
+                        text: root.total-count > 0
+                            ? "\{root.total-count} bài hát đã tải về"
+                            : "Chưa có bài hát nào đã tải về";
+                        color: Theme.label-secondary;
+                        font-size: 13px;
+                        overflow: elide;
+                    }
+                }
+
+                if root.tracks.length > 0 : Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 36px;
+                    width: clr-hl.preferred-width;
+                    border-radius: 10px;
+                    background: clr-ta.pressed ? #521a23 : clr-ta.has-hover ? Theme.danger-bg : Theme.bg-input;
+                    border-width: 1px;
+                    border-color: clr-ta.has-hover ? #ff375f44 : Theme.border;
+
+                    clr-hl := HorizontalLayout {
+                        padding-left: 13px;
+                        padding-right: 13px;
+                        spacing: 6px;
+                        alignment: center;
+                        IconTrash {
+                            y: (parent.height - self.height) / 2;
+                            size: 14px;
+                            icon-color: Theme.accent-text;
+                        }
+                        Text {
+                            text: "Xóa tất cả";
+                            color: Theme.accent-text;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    clr-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.clear-all(); }
+                    }
+                }
+
+                if root.tracks.length > 0 : Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 36px;
+                    width: op-hl.preferred-width;
+                    border-radius: 10px;
+                    background: op-ta.pressed ? Theme.accent-pressed : op-ta.has-hover ? Theme.accent-hover : Theme.accent-fill;
+
+                    op-hl := HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 7px;
+                        alignment: center;
+                        IconPlay {
+                            y: (parent.height - self.height) / 2;
+                            size: 13px;
+                            icon-color: #ffffff;
+                        }
+                        Text {
+                            text: "Phát tất cả";
+                            color: #ffffff;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    op-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.play-all(); }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            if root.tracks.length == 0 : VerticalLayout {
+                padding: 40px;
+                spacing: 8px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: Theme.fill-subtle;
+                        IconDownload {
+                            x: 12px;
+                            y: 12px;
+                            size: 20px;
+                            icon-color: Theme.label-secondary;
+                        }
+                    }
+                }
+                Text {
+                    text: "Chưa có bài hát nào đã tải về.";
+                    color: Theme.label;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Bấm biểu tượng tải xuống trên bài hát hoặc trình phát để nghe khi không có mạng.";
+                    color: Theme.label-muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            for track[idx] in root.tracks : TrackRow {
+                track: track;
+                show-like: false;
+                show-delete: true;
+                show-divider: idx < root.tracks.length - 1;
+                play-clicked => { root.play-track(idx); }
+                enqueue-clicked => { root.enqueue-track(idx); }
+                delete-clicked => { root.delete-track(idx); }
+            }
+
+            PagerBar {
+                page: root.page;
+                total-pages: root.total-pages;
+                page-changed(p) => { root.page-changed(p); }
+            }
+        }
+    }
+}
+
+export component LocalLibraryView inherits VerticalLayout {
+    in property <string> user-display-name: "";
+    in property <[string]> folders: [];
+    in property <[UiTrack]> tracks: [];
+    in property <bool> scanning: false;
+    in property <int> total-count: 0;
+    in property <int> page: 1;
+    in property <int> total-pages: 1;
+
+    callback tab-changed(string);
+    callback add-folder();
+    callback rescan();
+    callback remove-folder(int);
+    callback play-track(int);
+    callback enqueue-track(int);
+    callback page-changed(int);
+
+    spacing: 20px;
+
+    LibraryHeader {
+        user-display-name: root.user-display-name;
+        active-tab: "local";
+        tab-changed(t) => { root.tab-changed(t); }
+    }
+
+    Rectangle {
+        border-radius: 16px;
+        background: Theme.bg-surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        clip: true;
+
+        VerticalLayout {
+            HorizontalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-top: 16px;
+                padding-bottom: 16px;
+                spacing: 10px;
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    spacing: 2px;
+
+                    Text {
+                        min-width: 0px;
+                        text: "Nhạc trên máy";
+                        color: Theme.label;
+                        font-size: 17px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        min-width: 0px;
+                        text: "\{root.total-count} bài hát";
+                        color: Theme.label-secondary;
+                        font-size: 13px;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 36px;
+                    width: rs-hl.preferred-width;
+                    border-radius: 10px;
+                    background: rs-ta.pressed ? Theme.bg-elevated : rs-ta.has-hover ? Theme.bg-surface-hover : Theme.bg-input;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    opacity: root.scanning ? 0.5 : 1.0;
+
+                    rs-hl := HorizontalLayout {
+                        padding-left: 13px;
+                        padding-right: 13px;
+                        spacing: 6px;
+                        alignment: center;
+                        IconRefresh {
+                            y: (parent.height - self.height) / 2;
+                            size: 14px;
+                            icon-color: Theme.label;
+                        }
+                        Text {
+                            text: root.scanning ? "Đang quét..." : "Quét lại";
+                            color: Theme.label;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    rs-ta := TouchArea {
+                        enabled: !root.scanning;
+                        mouse-cursor: !root.scanning ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => { root.rescan(); }
+                    }
+                }
+
+                Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    height: 36px;
+                    width: af-hl.preferred-width;
+                    border-radius: 10px;
+                    background: root.scanning
+                        ? Theme.bg-elevated
+                        : (af-ta.pressed ? Theme.accent-pressed : af-ta.has-hover ? Theme.accent-hover : Theme.accent-fill);
+                    opacity: root.scanning ? 0.5 : 1.0;
+
+                    af-hl := HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        spacing: 6px;
+                        alignment: center;
+                        IconPlus {
+                            y: (parent.height - self.height) / 2;
+                            size: 15px;
+                            icon-color: #ffffff;
+                        }
+                        Text {
+                            text: "Thêm thư mục";
+                            color: #ffffff;
+                            font-size: 13px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    af-ta := TouchArea {
+                        enabled: !root.scanning;
+                        mouse-cursor: !root.scanning ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => { root.add-folder(); }
+                    }
+                }
+            }
+
+            if root.folders.length > 0 : VerticalLayout {
+                padding-left: 20px;
+                padding-right: 20px;
+                padding-bottom: 14px;
+                spacing: 6px;
+
+                for folder[idx] in root.folders : Rectangle {
+                    height: 38px;
+                    border-radius: 10px;
+                    background: Theme.bg-input;
+                    border-width: 1px;
+                    border-color: Theme.border;
+
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 8px;
+                        spacing: 8px;
+
+                        IconFolder {
+                            y: (parent.height - self.height) / 2;
+                            size: 15px;
+                            icon-color: Theme.label-secondary;
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            text: folder;
+                            color: Theme.label;
+                            font-size: 12px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        ActionButton {
+                            y: (parent.height - self.height) / 2;
+                            label: "Gỡ";
+                            subtle: true;
+                            height: 26px;
+                            min-width: 48px;
+                            font-size: 12px;
+                            pad-h: 10px;
+                            clicked => { root.remove-folder(idx); }
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.border;
+            }
+
+            if root.tracks.length == 0 : VerticalLayout {
+                padding: 40px;
+                spacing: 8px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        background: Theme.fill-subtle;
+                        IconHardDrive {
+                            x: 12px;
+                            y: 12px;
+                            size: 20px;
+                            icon-color: Theme.label-secondary;
+                        }
+                    }
+                }
+                Text {
+                    text: "Chưa có bài hát nào trên máy.";
+                    color: Theme.label;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Bấm 'Thêm thư mục' để thêm nhạc có sẵn trên máy của bạn.";
+                    color: Theme.label-muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            for track[idx] in root.tracks : TrackRow {
+                track: track;
+                show-like: false;
+                show-divider: idx < root.tracks.length - 1;
+                play-clicked => { root.play-track(idx); }
+                enqueue-clicked => { root.enqueue-track(idx); }
+            }
+
+            PagerBar {
+                page: root.page;
+                total-pages: root.total-pages;
+                page-changed(p) => { root.page-changed(p); }
+            }
+        }
+    }
+}
+
+export component AccountView inherits VerticalLayout {
+    in property <bool> offline-mode: false;
+    in property <string> user-display-name: "";
+    in property <string> user-email: "";
+    in property <string> user-initial: "U";
+    in property <string> explore-region: "VN";
+    in property <string> taste-summary-genres: "";
+    in property <string> taste-summary-artists: "";
+    in property <string> discovery-mode: "balanced";
+    in property <string> app-version: "2.0.0";
+    in property <string> update-status: "";
+    in property <string> update-latest-version: "";
+    in property <string> update-message: "";
+    in property <int> update-progress: 0;
+    in-out property <string> settings-api-url: "http://localhost:4000";
+
+    callback logout();
+    callback open-edit-taste();
+    callback discovery-mode-changed(string);
+    callback save-api-url();
+    callback check-for-updates();
+    callback download-update();
+    callback install-update();
+
+    outer := Rectangle {
+        height: content-vl.preferred-height;
+
+        content-vl := VerticalLayout {
+            x: (parent.width - self.width) / 2;
+            y: 0px;
+            width: min(576px, parent.width);
+            spacing: 20px;
+
+            // Header
+            VerticalLayout {
+                spacing: 4px;
+
+                Text {
+                    text: "Tài khoản";
+                    color: Theme.label;
+                    font-size: 32px;
+                    font-weight: 700;
+                }
+
+                Text {
+                    text: "Thông tin phiên đăng nhập hiện tại của bạn.";
+                    color: Theme.label-secondary;
+                    font-size: 14px;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Card 1: Profile Card
+            Rectangle {
+                border-radius: 16px;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 16px;
+
+                    HorizontalLayout {
+                        spacing: 14px;
+
+                        Rectangle {
+                            horizontal-stretch: 0;
+                            width: 48px;
+                            height: 48px;
+                            border-radius: 24px;
+                            background: Theme.fill-subtle;
+
+                            Text {
+                                width: 100%;
+                                height: 100%;
+                                text: root.user-initial;
+                                color: Theme.label;
+                                font-size: 18px;
+                                font-weight: 700;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            alignment: center;
+                            spacing: 2px;
+
+                            Text {
+                                min-width: 0px;
+                                text: root.offline-mode
+                                    ? "Đang ngoại tuyến"
+                                    : (root.user-display-name != "" ? root.user-display-name : "Người dùng");
+                                color: Theme.label;
+                                font-size: 16px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+
+                            Text {
+                                min-width: 0px;
+                                text: root.offline-mode
+                                    ? "Đang phát nhạc đã tải về và trên máy"
+                                    : root.user-email;
+                                color: Theme.label-secondary;
+                                font-size: 13px;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 12px;
+                        background: lo-ta.pressed ? #78788052 : lo-ta.has-hover ? #7878804c : Theme.fill-subtle;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 8px;
+
+                            IconLogOut {
+                                y: (parent.height - self.height) / 2;
+                                size: 16px;
+                                icon-color: Theme.accent-text;
+                            }
+                            Text {
+                                text: "Đăng xuất";
+                                color: Theme.accent-text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        lo-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.logout(); }
+                        }
+                    }
+                }
+            }
+
+            // Card 2: Taste Card
+            if !root.offline-mode : Rectangle {
+                border-radius: 16px;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 14px;
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        IconSparkles {
+                            y: (parent.height - self.height) / 2;
+                            size: 18px;
+                            icon-color: Theme.accent-text;
+                        }
+                        Text {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            text: "Gu âm nhạc của bạn";
+                            color: Theme.label;
+                            font-size: 17px;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+
+                    Text {
+                        text: root.explore-region == "VN"
+                            ? "Khu vực: Việt Nam (VN)"
+                            : root.explore-region == "US"
+                                ? "Khu vực: Hoa Kỳ (US)"
+                                : root.explore-region == "KR"
+                                    ? "Khu vực: Hàn Quốc (KR)"
+                                    : root.explore-region == "JP"
+                                        ? "Khu vực: Nhật Bản (JP)"
+                                        : root.explore-region == "GB"
+                                            ? "Khu vực: Anh (GB)"
+                                            : "Khu vực: \{root.explore-region}";
+                        color: Theme.label-secondary;
+                        font-size: 13px;
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: "THỂ LOẠI & TÂM TRẠNG";
+                            color: Theme.label-muted;
+                            font-size: 11px;
+                            font-weight: 700;
+                            letter-spacing: 0.6px;
+                        }
+                        Text {
+                            text: root.taste-summary-genres != ""
+                                ? root.taste-summary-genres
+                                : "Chưa chọn thể loại nào.";
+                            color: Theme.label-secondary;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: "NGHỆ SĨ YÊU THÍCH";
+                            color: Theme.label-muted;
+                            font-size: 11px;
+                            font-weight: 700;
+                            letter-spacing: 0.6px;
+                        }
+                        Text {
+                            text: root.taste-summary-artists != ""
+                                ? root.taste-summary-artists
+                                : "Chưa chọn nghệ sĩ nào.";
+                            color: Theme.label-secondary;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: "CHẾ ĐỘ GỢI Ý";
+                            color: Theme.label-muted;
+                            font-size: 11px;
+                            font-weight: 700;
+                            letter-spacing: 0.6px;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+
+                            DiscoveryModePill {
+                                label: "Khám phá";
+                                active: root.discovery-mode == "discover";
+                                clicked => { root.discovery-mode-changed("discover"); }
+                            }
+                            DiscoveryModePill {
+                                label: "Cân bằng";
+                                active: root.discovery-mode == "balanced";
+                                clicked => { root.discovery-mode-changed("balanced"); }
+                            }
+                            DiscoveryModePill {
+                                label: "Quen thuộc";
+                                active: root.discovery-mode == "familiar";
+                                clicked => { root.discovery-mode-changed("familiar"); }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.border;
+                    }
+
+                    Rectangle {
+                        height: 44px;
+                        border-radius: 12px;
+                        background: ed-ta.pressed ? #78788052 : ed-ta.has-hover ? #7878804c : Theme.fill-subtle;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 8px;
+
+                            IconSparkles {
+                                y: (parent.height - self.height) / 2;
+                                size: 16px;
+                                icon-color: Theme.accent-text;
+                            }
+                            Text {
+                                text: "Chỉnh sửa gu âm nhạc";
+                                color: Theme.accent-text;
+                                font-size: 14px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        ed-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.open-edit-taste(); }
+                        }
+                    }
+                }
+            }
+
+            // Card 3: Desktop App & Updater
+            Rectangle {
+                border-radius: 16px;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+
+                    HorizontalLayout {
+                        spacing: 12px;
+
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            min-width: 0px;
+                            preferred-width: 0px;
+                            spacing: 2px;
+
+                            Text {
+                                min-width: 0px;
+                                text: "Ứng dụng MuSound";
+                                color: Theme.label;
+                                font-size: 17px;
+                                font-weight: 700;
+                                overflow: elide;
+                            }
+                            Text {
+                                min-width: 0px;
+                                text: "Phiên bản \{root.app-version}";
+                                color: Theme.label-secondary;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+
+                        if root.update-status != "available" && root.update-status != "ready" : ActionButton {
+                            y: (parent.height - self.height) / 2;
+                            label: root.update-status == "checking"
+                                ? "Đang kiểm tra..."
+                                : root.update-status == "downloading"
+                                    ? "Đang tải \{root.update-progress}%..."
+                                    : "Kiểm tra cập nhật";
+                            subtle: true;
+                            enabled: root.update-status != "checking" && root.update-status != "downloading";
+                            clicked => { root.check-for-updates(); }
+                        }
+
+                        if root.update-status == "available" : ActionButton {
+                            y: (parent.height - self.height) / 2;
+                            label: "Tải bản v\{root.update-latest-version}";
+                            primary: true;
+                            clicked => { root.download-update(); }
+                        }
+
+                        if root.update-status == "ready" : ActionButton {
+                            y: (parent.height - self.height) / 2;
+                            label: "Cài đặt & khởi động lại";
+                            primary: true;
+                            clicked => { root.install-update(); }
+                        }
+                    }
+
+                    if root.update-status == "downloading" : Rectangle {
+                        height: 4px;
+                        border-radius: 2px;
+                        background: Theme.fill-subtle;
+                        clip: true;
+
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: parent.height;
+                            width: (parent.width * min(100, max(0, root.update-progress))) / 100;
+                            border-radius: 2px;
+                            background: Theme.accent-fill;
+                            animate width { duration: 220ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                        }
+                    }
+
+                    if root.update-message != "" : Text {
+                        text: root.update-message;
+                        color: root.update-status == "error" ? Theme.danger-text : Theme.label-secondary;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+    }
+}

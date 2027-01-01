@@ -257,14 +257,14 @@ pub fn load_index(index_path: &Path) -> LocalLibraryIndex {
 
 pub fn save_index(index_path: &Path, index: &LocalLibraryIndex) -> Result<(), String> {
     if let Some(parent) = index_path.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("Không thể tạo thư mục dữ liệu: {err}"))?;
+        fs::create_dir_all(parent).map_err(|_| "Không thể lưu danh sách nhạc trên máy.".to_string())?;
     }
     let json = serde_json::to_string_pretty(index)
-        .map_err(|err| format!("Không thể lưu chỉ mục thư viện: {err}"))?;
+        .map_err(|_| "Không thể lưu danh sách nhạc trên máy.".to_string())?;
     let tmp_path = index_path.with_extension("json.tmp");
-    fs::write(&tmp_path, json).map_err(|err| format!("Không thể ghi tệp chỉ mục tạm: {err}"))?;
+    fs::write(&tmp_path, json).map_err(|_| "Không thể lưu danh sách nhạc trên máy.".to_string())?;
     atomic_replace_file(&tmp_path, index_path)
-        .map_err(|err| format!("Không thể hoàn tất lưu chỉ mục: {err}"))
+        .map_err(|_| "Không thể lưu danh sách nhạc trên máy.".to_string())
 }
 
 pub fn add_folder_to_index(index: &mut LocalLibraryIndex, folder_path: &str) -> bool {

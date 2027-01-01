@@ -8,6 +8,7 @@ import {
 } from "../lib/playerShortcuts";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
+import { useSleepTimerStore } from "../store/sleepTimerStore";
 import { DESKTOP_MEDIA_QUERY } from "./useDialogA11y";
 
 export interface UsePlayerShortcutsOptions {
@@ -70,13 +71,16 @@ export function usePlayerShortcuts(options?: UsePlayerShortcutsOptions) {
                 ? window.matchMedia(DESKTOP_MEDIA_QUERY).matches
                 : true;
             const action = resolvePlayerEscapeAction({
+              isSleepTimerOpen: useSleepTimerStore.getState().isOpen,
               isNowPlayingOpen: state.isNowPlayingOpen,
               isPlayerSheetOpen: state.isPlayerSheetOpen,
               isLyricsOpen: useLyricsStore.getState().isOpen,
               isQueueOpen: state.isQueueOpen,
               isDesktopViewport,
             });
-            if (action === "close-now-playing") {
+            if (action === "close-sleep-timer") {
+              useSleepTimerStore.getState().setOpen(false);
+            } else if (action === "close-now-playing") {
               state.closeNowPlaying();
             } else if (action === "close-player-sheet") {
               state.closePlayerSheet();

@@ -1,12 +1,16 @@
 import fsp from "node:fs/promises";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FAST_STREAM_USER_AGENTS,
   createFastInnerTubeStreamResolver,
+  createProxiedFetch,
   fetchPotTokenFromProvider,
   parseNetscapeCookiesToHeader,
+  redactProxyUrl,
   resolveBestInnerTubeAudioFormat,
   selectBestInnerTubeAudioFormat,
 } from "./services/fastStream.js";
@@ -497,5 +501,216 @@ describe("fastStream helpers", () => {
     });
     expect(await errorResolver("err-id")).toBeNull();
     expect(failingFactory).toHaveBeenCalledTimes(1);
+  });
+
+  it("redactProxyUrl masks credentials and rejects invalid URLs", () => {
+    expect(redactProxyUrl("http://user:secret@proxy.example.test:8080/path")).toBe(
+      "http://***@proxy.example.test:8080/path"
+    );
+    expect(redactProxyUrl("http://useronly@proxy.example.test:8080")).toBe(
+      "http://***@proxy.example.test:8080/"
+    );
+    expect(redactProxyUrl("http://127.0.0.1:25345")).toBe("http://127.0.0.1:25345/");
+    expect(redactProxyUrl("not-a-url")).toBe("[invalid-proxy-url]");
+  });
+
+  it("createProxiedFetch routes both string URLs and Request+init through the HTTP proxy", async () => {
+    const received: Array<{ url?: string; method?: string; headers: http.IncomingHttpHeaders; body: string }> = [];
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = [];
+      req.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+      req.on("end", () => {
+        received.push({
+          url: req.url,
+          method: req.method,
+          headers: req.headers,
+          body: Buffer.concat(chunks).toString("utf8"),
+        });
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ ok: true }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+
+    try {
+      const { port } = server.address() as AddressInfo;
+      const proxiedFetch = createProxiedFetch(`http://127.0.0.1:${port}`);
+      expect(proxiedFetch).toBeTypeOf("function");
+
+      const r1 = await proxiedFetch!("http://example.test/audio", {
+        headers: new Headers({ "X-Direct": "yes" }),
+      });
+      expect(r1.status).toBe(200);
+      expect(await r1.json()).toEqual({ ok: true });
+
+      const req = new Request("http://example.test/youtubei", {
+        method: "POST",
+        headers: { "X-Req": "from-request" },
+      });
+      const r2 = await proxiedFetch!(req, {
+        headers: new Headers({ "Content-Type": "application/json", "X-Init": "from-init" }),
+        body: JSON.stringify({ videoId: "abc" }),
+      });
+      expect(r2.status).toBe(200);
+      expect(await r2.json()).toEqual({ ok: true });
+
+      expect(received).toHaveLength(2);
+      expect(received[0]?.url).toBe("http://example.test/audio");
+      expect(received[0]?.method).toBe("GET");
+      expect(received[0]?.headers["x-direct"]).toBe("yes");
+
+      expect(received[1]?.url).toBe("http://example.test/youtubei");
+      expect(received[1]?.method).toBe("POST");
+      expect(received[1]?.headers["x-req"]).toBe("from-request");
+      expect(received[1]?.headers["x-init"]).toBe("from-init");
+      expect(received[1]?.headers["content-type"]).toBe("application/json");
+      expect(received[1]?.body).toBe(JSON.stringify({ videoId: "abc" }));
+
+      expect(createProxiedFetch("socks5://127.0.0.1:1080")).toBeUndefined();
+      expect(createProxiedFetch(undefined)).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("fetchPotTokenFromProvider forwards proxyUrl in POST body only when provided", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(JSON.stringify({ poToken: "pot-1" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })
+    );
+
+    try {
+      await fetchPotTokenFromProvider("http://127.0.0.1:4416", {
+        proxyUrl: "http://127.0.0.1:25345",
+      });
+      expect(fetchSpy).toHaveBeenNthCalledWith(
+        1,
+        "http://127.0.0.1:4416/get_pot",
+        expect.objectContaining({
+          body: JSON.stringify({ proxy: "http://127.0.0.1:25345" }),
+        })
+      );
+
+      await fetchPotTokenFromProvider("http://127.0.0.1:4416");
+      expect(fetchSpy).toHaveBeenNthCalledWith(
+        2,
+        "http://127.0.0.1:4416/get_pot",
+        expect.objectContaining({ body: "{}" })
+      );
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("cools down dead auth cookies when all auth clients return UNPLAYABLE and fallback succeeds", async () => {
+    const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), "musound-fast-stream-unplayable-"));
+    tempDirs.push(workDir);
+    const cookiePath = path.join(workDir, "cookies.txt");
+    await fsp.writeFile(
+      cookiePath,
+      `.youtube.com\tTRUE\t/\tTRUE\t0\tSID\texpired-cookie\n`,
+      "utf8"
+    );
+
+    const calls: string[] = [];
+    const resolver = createFastInnerTubeStreamResolver({
+      cookiesFile: cookiePath,
+      authCooldownMs: 60_000,
+      potFetcher: async () => ({
+        poToken: "pot-ok",
+        visitorData: "vis-ok",
+        expiresAtMs: Date.now() + 60 * 60 * 1000,
+      }),
+      innertubeFactory: async (config) => {
+        const mode = config.cookie ? "auth" : config.poToken ? "anon+pot" : "anon";
+        return {
+          session: config.retrievePlayer ? { player: { id: "player" } } : undefined,
+          async getBasicInfo(videoId, opts) {
+            calls.push(`${mode}:${opts?.client}:${videoId}`);
+            if (mode === "anon+pot" && opts?.client === "MWEB") {
+              return {
+                playability_status: { status: "OK" },
+                streaming_data: {
+                  adaptive_formats: [
+                    {
+                      itag: 140,
+                      url: `https://rr1.googlevideo.com/${videoId}`,
+                      mime_type: 'audio/mp4; codecs="mp4a.40.2"',
+                      bitrate: 129_000,
+                      has_audio: true,
+                      has_video: false,
+                    },
+                  ],
+                },
+              };
+            }
+            return {
+              playability_status: { status: "UNPLAYABLE", reason: "The page needs to be reloaded." },
+            };
+          },
+        };
+      },
+    });
+
+    const first = await resolver("vid-1");
+    expect(first?.url).toBe("https://rr1.googlevideo.com/vid-1");
+    expect(calls).toEqual([
+      "auth:YTMUSIC:vid-1",
+      "auth:TV:vid-1",
+      "auth:WEB:vid-1",
+      "anon+pot:MWEB:vid-1",
+    ]);
+
+    calls.length = 0;
+    const second = await resolver("vid-2");
+    expect(second?.url).toBe("https://rr1.googlevideo.com/vid-2");
+    expect(calls).toEqual(["anon+pot:MWEB:vid-2"]);
+  });
+
+  it("without cookies and with potFetcher, tries anon:ANDROID_VR and anon:IOS before anon+pot:MWEB", async () => {
+    const calls: string[] = [];
+    const resolver = createFastInnerTubeStreamResolver({
+      potFetcher: async () => ({
+        poToken: "pot-token",
+        expiresAtMs: Date.now() + 60 * 60 * 1000,
+      }),
+      innertubeFactory: async (config) => {
+        const mode = config.poToken ? "anon+pot" : "anon";
+        return {
+          session: config.retrievePlayer ? { player: { id: "player" } } : undefined,
+          async getBasicInfo(videoId, opts) {
+            calls.push(`${mode}:${opts?.client}:${videoId}`);
+            if (mode === "anon+pot" && opts?.client === "MWEB") {
+              return {
+                playability_status: { status: "OK" },
+                streaming_data: {
+                  adaptive_formats: [
+                    {
+                      itag: 140,
+                      url: "https://rr1.googlevideo.com/pot-hit",
+                      mime_type: 'audio/mp4; codecs="mp4a.40.2"',
+                      bitrate: 129_000,
+                      has_audio: true,
+                      has_video: false,
+                    },
+                  ],
+                },
+              };
+            }
+            return { playability_status: { status: "UNPLAYABLE" } };
+          },
+        };
+      },
+    });
+
+    const hit = await resolver("vid-pot");
+    expect(hit?.url).toBe("https://rr1.googlevideo.com/pot-hit");
+    expect(calls).toEqual([
+      "anon:ANDROID_VR:vid-pot",
+      "anon:IOS:vid-pot",
+      "anon+pot:MWEB:vid-pot",
+    ]);
   });
 });

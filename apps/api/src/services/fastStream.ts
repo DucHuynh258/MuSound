@@ -2,12 +2,13 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import vm from "node:vm";
+import { ProxyAgent, fetch as undiciFetch } from "undici";
 import { Innertube, Log, Platform, UniversalCache } from "youtubei.js";
 import type { DirectStreamInfo } from "./music.js";
 
 export const MIN_FAST_STREAM_ABR_KBPS = 96;
 const DEFAULT_FAST_STREAM_TIMEOUT_MS = 15_000;
-const DEFAULT_POT_FETCH_TIMEOUT_MS = 10_000;
+const DEFAULT_POT_FETCH_TIMEOUT_MS = 20_000;
 const DEFAULT_POT_TTL_MS = 30 * 60 * 1000;
 const DEFAULT_POT_RETRY_COOLDOWN_MS = 30_000;
 const DEFAULT_AUTH_COOLDOWN_MS = 5 * 60 * 1000;
@@ -70,8 +71,97 @@ export interface InnerTubeAudioFormatLike {
   decipher?: (player?: unknown) => Promise<string>;
 }
 
+export function redactProxyUrl(raw: string): string {
+  try {
+    const parsed = new URL(raw);
+    if (parsed.username || parsed.password) {
+      parsed.username = "***";
+      parsed.password = "";
+    }
+    return parsed.toString();
+  } catch {
+    return "[invalid-proxy-url]";
+  }
+}
+
+function mergeHeadersToRecord(
+  ...sources: Array<HeadersInit | undefined>
+): Record<string, string> {
+  const merged: Record<string, string> = {};
+  for (const source of sources) {
+    if (!source) {
+      continue;
+    }
+    if (typeof (source as Headers).forEach === "function" && !Array.isArray(source)) {
+      (source as Headers).forEach((value, key) => {
+        merged[key] = value;
+      });
+    } else if (Array.isArray(source)) {
+      for (const [key, value] of source) {
+        merged[key] = value;
+      }
+    } else {
+      for (const [key, value] of Object.entries(source)) {
+        if (value !== undefined) {
+          merged[key] = value;
+        }
+      }
+    }
+  }
+  return merged;
+}
+
+export function createProxiedFetch(proxyUrl?: string): typeof fetch | undefined {
+  const trimmed = proxyUrl?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    if (process.env.NODE_ENV !== "test") {
+      console.warn(
+        `[fastStream] proxy protocol ${parsed.protocol} is not supported by HTTP fetch; only yt-dlp will use it (${redactProxyUrl(trimmed)})`
+      );
+    }
+    return undefined;
+  }
+
+  const dispatcher = new ProxyAgent(trimmed);
+  return (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    if (input instanceof Request) {
+      // Unwrap global Request/Headers to avoid class mismatch with npm undici.
+      const headers = mergeHeadersToRecord(input.headers, init?.headers);
+      const res = await undiciFetch(input.url, {
+        method: init?.method ?? input.method,
+        headers,
+        ...(init?.body !== undefined ? { body: init.body as never } : {}),
+        redirect: init?.redirect ?? input.redirect,
+        signal: (init?.signal ?? input.signal) as never,
+        dispatcher,
+      });
+      return res as unknown as Response;
+    }
+
+    const headers = init?.headers ? mergeHeadersToRecord(init.headers) : undefined;
+    const res = await undiciFetch(input.toString(), {
+      method: init?.method,
+      ...(headers ? { headers } : {}),
+      ...(init?.body !== undefined ? { body: init.body as never } : {}),
+      redirect: init?.redirect,
+      ...(init?.signal ? { signal: init.signal as never } : {}),
+      dispatcher,
+    });
+    return res as unknown as Response;
+  }) as typeof fetch;
+}
+
 export interface FastInnertubeVideoInfoLike {
-  playability_status?: { status?: string };
+  playability_status?: { status?: string; reason?: string };
   streaming_data?: {
     adaptive_formats?: InnerTubeAudioFormatLike[];
   };
@@ -340,21 +430,47 @@ export interface PotTokenResult {
 
 export async function fetchPotTokenFromProvider(
   potProviderUrl: string,
-  timeoutMs = DEFAULT_POT_FETCH_TIMEOUT_MS
+  timeoutOrOptions: number | { timeoutMs?: number; proxyUrl?: string } = DEFAULT_POT_FETCH_TIMEOUT_MS
 ): Promise<PotTokenResult | null> {
   const baseUrl = potProviderUrl.trim().replace(/\/+$/, "");
   if (!baseUrl) {
     return null;
   }
 
+  const timeoutMs =
+    typeof timeoutOrOptions === "number"
+      ? timeoutOrOptions
+      : (timeoutOrOptions.timeoutMs ?? DEFAULT_POT_FETCH_TIMEOUT_MS);
+  const proxyUrl =
+    typeof timeoutOrOptions === "number"
+      ? undefined
+      : timeoutOrOptions.proxyUrl?.trim() || undefined;
+  const shouldLog = process.env.NODE_ENV !== "test";
+  const sanitize = (text: string) =>
+    proxyUrl ? text.split(proxyUrl).join(redactProxyUrl(proxyUrl)) : text;
+
   try {
     const res = await fetch(`${baseUrl}/get_pot`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: "{}",
+      body: proxyUrl ? JSON.stringify({ proxy: proxyUrl }) : "{}",
       signal: AbortSignal.timeout(Math.max(500, Math.floor(timeoutMs))),
     });
     if (!res.ok) {
+      if (shouldLog) {
+        let detail = "";
+        try {
+          const errBody = (await res.json()) as { error?: unknown } | null;
+          if (errBody && typeof errBody.error === "string" && errBody.error.trim()) {
+            detail = errBody.error.replace(/\s+/g, " ").trim().slice(0, 160);
+          }
+        } catch {
+          // Non-JSON error response
+        }
+        console.warn(
+          `[fastStream] /get_pot failed: HTTP ${res.status}${detail ? ` (${sanitize(detail)})` : ""}`
+        );
+      }
       return null;
     }
 
@@ -388,7 +504,11 @@ export async function fetchPotTokenFromProvider(
     }
 
     return { poToken, visitorData, expiresAtMs };
-  } catch {
+  } catch (error) {
+    if (shouldLog) {
+      const msg = error instanceof Error ? error.message.split("\n")[0] : String(error);
+      console.warn(`[fastStream] /get_pot failed: ${sanitize(msg)}`);
+    }
     return null;
   }
 }
@@ -396,7 +516,9 @@ export async function fetchPotTokenFromProvider(
 export interface FastInnerTubeStreamResolverOptions {
   cookiesFile?: string;
   potProviderUrl?: string;
+  proxyUrl?: string;
   potFetcher?: () => Promise<PotTokenResult | null>;
+  warmPotInBackground?: boolean;
   authCooldownMs?: number;
   timeoutMs?: number;
   playerCacheDir?: string;
@@ -427,9 +549,13 @@ export function createFastInnerTubeStreamResolver(
   const timeoutMs = Math.max(500, Math.floor(options.timeoutMs ?? DEFAULT_FAST_STREAM_TIMEOUT_MS));
   const authCooldownMs = Math.max(0, Math.floor(options.authCooldownMs ?? DEFAULT_AUTH_COOLDOWN_MS));
   const potProviderUrl = options.potProviderUrl?.trim() || undefined;
+  const proxyUrl = options.proxyUrl?.trim() || undefined;
+  const proxiedFetch = createProxiedFetch(proxyUrl);
   const potFetcher =
     options.potFetcher ??
-    (potProviderUrl ? () => fetchPotTokenFromProvider(potProviderUrl) : undefined);
+    (potProviderUrl
+      ? () => fetchPotTokenFromProvider(potProviderUrl, { proxyUrl })
+      : undefined);
   const cacheDir =
     options.playerCacheDir?.trim() ||
     process.env.YOUTUBE_PLAYER_CACHE_DIR?.trim() ||
@@ -448,6 +574,7 @@ export function createFastInnerTubeStreamResolver(
       }
       const instance = await Innertube.create({
         retrieve_player: Boolean(config.retrievePlayer),
+        ...(proxiedFetch ? { fetch: proxiedFetch as never } : {}),
         ...(config.retrievePlayer ? { cache: new UniversalCache(true, cacheDir) } : {}),
         ...(config.cookie ? { cookie: config.cookie } : {}),
         ...(config.poToken ? { po_token: config.poToken } : {}),
@@ -555,6 +682,10 @@ export function createFastInnerTubeStreamResolver(
     return anonPotClientPromise;
   }
 
+  if (options.warmPotInBackground && potFetcher) {
+    void getAnonPotClient().catch(() => {});
+  }
+
   async function attemptResolve(
     yt: FastInnertubeLike,
     sourceId: string,
@@ -566,7 +697,14 @@ export function createFastInnerTubeStreamResolver(
       const info = await yt.getBasicInfo(sourceId, { client: clientType });
       const status = info?.playability_status?.status;
       if (status !== "OK") {
-        reasons.push(`${label}:${clientType}=${status ?? "UNKNOWN"}`);
+        const rawReason = info?.playability_status?.reason;
+        const reason =
+          typeof rawReason === "string"
+            ? rawReason.replace(/\s+/g, " ").trim().slice(0, 80)
+            : "";
+        reasons.push(
+          `${label}:${clientType}=${status ?? "UNKNOWN"}${reason ? `:${reason}` : ""}`
+        );
         return null;
       }
       const adaptiveFormats = info.streaming_data?.adaptive_formats;
@@ -627,7 +765,7 @@ export function createFastInnerTubeStreamResolver(
         return null;
       }
 
-      for (const clientType of ["MWEB", "WEB", "WEB_EMBEDDED"] as const) {
+      for (const clientType of ["MWEB", "WEB", "WEB_EMBEDDED", "YTMUSIC"] as const) {
         const hit = await attemptResolve(potClient, trimmedId, clientType, "anon+pot", reasons);
         if (hit) {
           if (shouldLog) {
@@ -648,7 +786,7 @@ export function createFastInnerTubeStreamResolver(
         // When web cookies are configured (e.g. cloud datacenter IPs), prefer
         // authenticated YTMUSIC / TV / WEB first — never send web cookies to IOS / ANDROID_VR.
         let attemptedAuth = false;
-        let allAuthLoginRequired = false;
+        let allAuthDead = false;
 
         if (Date.now() >= authCooldownUntil) {
           let authClient: FastInnertubeLike | null = null;
@@ -675,9 +813,9 @@ export function createFastInnerTubeStreamResolver(
               }
             }
             const authReasons = reasons.slice(authReasonsStart);
-            allAuthLoginRequired =
+            allAuthDead =
               authReasons.length === authClients.length &&
-              authReasons.every((entry) => entry.endsWith("=LOGIN_REQUIRED"));
+              authReasons.every((entry) => /=(LOGIN_REQUIRED|UNPLAYABLE)(:|$)/.test(entry));
           }
         } else {
           reasons.push("auth=cooldown");
@@ -685,7 +823,7 @@ export function createFastInnerTubeStreamResolver(
 
         const potHit = await tryPotClients();
         if (potHit) {
-          if (attemptedAuth && allAuthLoginRequired && authCooldownMs > 0) {
+          if (attemptedAuth && allAuthDead && authCooldownMs > 0) {
             authCooldownUntil = Date.now() + authCooldownMs;
           }
           return potHit;
@@ -703,7 +841,7 @@ export function createFastInnerTubeStreamResolver(
           for (const clientType of ["ANDROID_VR", "IOS"] as const) {
             const hit = await attemptResolve(anonMobile, trimmedId, clientType, "anon", reasons);
             if (hit) {
-              if (attemptedAuth && allAuthLoginRequired && authCooldownMs > 0) {
+              if (attemptedAuth && allAuthDead && authCooldownMs > 0) {
                 authCooldownUntil = Date.now() + authCooldownMs;
               }
               if (shouldLog) {
@@ -719,20 +857,17 @@ export function createFastInnerTubeStreamResolver(
         return null;
       }
 
-      // No cookies configured: prefer anon+pot clients when PO Token provider is available.
-      const potHit = await tryPotClients();
-      if (potHit) {
-        return potHit;
-      }
-
-      // Fallback to lightweight anonymous mobile clients, then YTMUSIC with player.
+      // No cookies configured: try lightweight anonymous mobile clients first,
+      // then anon+pot (BotGuard), then anon:YTMUSIC with player.
       let anonMobile: FastInnertubeLike | null = null;
       try {
         anonMobile = await getAnonMobileClient();
       } catch (error) {
         const msg = error instanceof Error ? error.message.split("\n")[0] : "init-error";
         reasons.push(`anonMobile=err(${msg})`);
-        return null;
+        if (!potFetcher) {
+          return null;
+        }
       }
 
       if (anonMobile) {
@@ -747,6 +882,11 @@ export function createFastInnerTubeStreamResolver(
             return hit;
           }
         }
+      }
+
+      const potHit = await tryPotClients();
+      if (potHit) {
+        return potHit;
       }
 
       let anonPlayer: FastInnertubeLike | null = null;

@@ -21,6 +21,8 @@ import { primeAudioPlayback } from "../lib/audioGestureUnlock";
 import { getAllCachedHomeRecommendationIds } from "../lib/homeRecommendations";
 import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
 import { usePreferencesStore } from "./preferencesStore";
+import { useSleepTimerStore } from "./sleepTimerStore";
+import { useToastStore } from "./toastStore";
 
 const MAX_NATURAL_PROGRESS_STEP_SEC = 5;
 const CACHE_REFRESH_DELAYS_MS = [4_000, 10_000, 20_000] as const;
@@ -1446,6 +1448,13 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
   },
 
   handleTrackEnded: () => {
+    if (useSleepTimerStore.getState().consumeEndOfTrack()) {
+      set({ isPlaying: false });
+      useToastStore
+        .getState()
+        .showToast("Đã hết bài hiện tại · Đã tạm dừng nhạc");
+      return;
+    }
     get().nextTrack({ fromEnded: true });
   },
 
@@ -1620,6 +1629,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => {
     cancelInFlightAutoplay();
     dismissedTrackIds.clear();
     refreshedAutoplayTrackIds = [];
+    useSleepTimerStore.getState().reset();
     set({ ...initialState, autoplayEnabled: readPersistedAutoplay() });
   },
 };

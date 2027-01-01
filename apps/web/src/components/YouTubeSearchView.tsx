@@ -28,11 +28,13 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
+import { usePagination } from "../hooks/usePagination";
 import { ApiError, importExternalCollection } from "../lib/api";
 import { primeAudioPlayback } from "../lib/audioGestureUnlock";
 import { desktopBridge } from "../lib/desktopBridge";
 import { formatDuration } from "../lib/format";
+import { paginate } from "../lib/pagination";
 import { useExploreStore } from "../store/exploreStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { useOfflineStore } from "../store/offlineStore";
@@ -46,8 +48,11 @@ import { ImportYouTubePlaylistDialog } from "./ImportYouTubePlaylistDialog";
 import { LikeButton } from "./LikeButton";
 import { MobileAccountButton } from "./MobileAccountButton";
 import { OfflineDownloadButton } from "./OfflineDownloadButton";
+import { Pager } from "./Pager";
 import { PlayingEqualizer } from "./PlayingEqualizer";
 import { PlaylistPickerButton } from "./PlaylistPickerButton";
+
+const SEARCH_RESULTS_PAGE_SIZE = 20;
 
 type CandidateActionKind = "play" | "like" | "offline" | "next" | "end" | "radio";
 
@@ -236,6 +241,11 @@ export function YouTubeSearchView({
   const isUrlInput = Boolean(detectedVideoId || detectedPlaylistId);
   const isSubmitting = searching || resolvingUrl;
   const isCollectionMode = source === "ytmusic" && (filterType === "album" || filterType === "playlist");
+  const paging = usePagination(candidates.length, SEARCH_RESULTS_PAGE_SIZE);
+  const { pageItems: pagedCandidates } = useMemo(
+    () => paginate(candidates, paging.page, SEARCH_RESULTS_PAGE_SIZE),
+    [candidates, paging.page]
+  );
 
   const trimmedQuery = query.trim();
   const showRecentDropdown =
@@ -326,6 +336,7 @@ export function YouTubeSearchView({
     }
 
     addRecentSearch(trimmed);
+    paging.setPage(1);
     await search(trimmed);
   }
 
@@ -853,6 +864,7 @@ export function YouTubeSearchView({
       </div>
 
       <section
+        ref={paging.containerRef}
         aria-label="Kết quả tìm kiếm"
         className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
       >
@@ -978,8 +990,9 @@ export function YouTubeSearchView({
             </p>
           </div>
         ) : (
+          <>
           <ul className="divide-y divide-[var(--separator)]">
-            {candidates.map((candidate) => {
+            {pagedCandidates.map((candidate) => {
               const isCurrent =
                 currentTrack?.sourceType === "youtube" &&
                 currentTrack.sourceId === candidate.sourceId;
@@ -1218,6 +1231,15 @@ export function YouTubeSearchView({
               );
             })}
           </ul>
+          <div className="px-4 pb-4">
+            <Pager
+              page={paging.page}
+              totalPages={paging.totalPages}
+              onPageChange={paging.setPage}
+              ariaLabel="Phân trang kết quả tìm kiếm"
+            />
+          </div>
+          </>
         )}
       </section>
 

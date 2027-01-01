@@ -112,8 +112,15 @@ export function LyricsContent({
     }
 
     const scrollBehavior = behavior ?? (prefersReducedMotion() ? "auto" : "smooth");
+    const containerRect = container.getBoundingClientRect();
+    const lineRect = lineEl.getBoundingClientRect();
     const targetTop =
-      lineEl.offsetTop - container.clientHeight / 2 + lineEl.clientHeight / 2;
+      containerRect.height > 0
+        ? container.scrollTop +
+          (lineRect.top - containerRect.top) -
+          container.clientHeight / 2 +
+          lineRect.height / 2
+        : lineEl.offsetTop - container.clientHeight / 2 + lineEl.clientHeight / 2;
 
     container.scrollTo({
       top: Math.max(0, targetTop),
@@ -154,7 +161,7 @@ export function LyricsContent({
     setAutoScrollPaused(false);
     setManualSearchOpen(false);
     setHasSearchedManual(false);
-    setManualQuery(currentTrack.title);
+    setManualQuery("");
     setSyncPanelOpen(false);
     setPickSyncLineMode(false);
     lineRefs.current = [];
@@ -212,9 +219,7 @@ export function LyricsContent({
   };
 
   const openManualSearch = () => {
-    if (currentTrack && !manualQuery.trim()) {
-      setManualQuery(currentTrack.title);
-    }
+    setManualQuery("");
     setManualSearchOpen(true);
   };
 
@@ -293,12 +298,12 @@ export function LyricsContent({
           <button
             type="submit"
             disabled={searching || applyingSelection}
-            className="apple-press inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1.5 rounded-xl bg-[var(--accent-fill)] px-3.5 text-[13px] font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+            className="apple-press inline-flex min-h-[40px] shrink-0 cursor-pointer items-center gap-1 rounded-xl bg-[var(--accent-fill)] px-2.5 text-[12px] font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {searching ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             ) : (
-              <Search className="h-4 w-4" aria-hidden="true" />
+              <Search className="h-3.5 w-3.5" aria-hidden="true" />
             )}
             <span>Tìm</span>
           </button>
@@ -606,9 +611,10 @@ export function LyricsContent({
           }
         }}
         aria-label="Lời bài hát đồng bộ"
-        className={`min-h-0 flex-1 overflow-y-auto ${paddingClass} space-y-1.5`}
+        className={`relative min-h-0 flex-1 overflow-y-auto ${variant === "mobile" ? "px-6" : "px-4"}`}
       >
-        <div className="py-6">
+        <div aria-hidden="true" className="h-[45%] min-h-[24px]" />
+        <div className="space-y-1.5">
           {lyrics.lines.map((line, index) => {
             const isActive = index === activeLineIndex;
             return (
@@ -665,6 +671,7 @@ export function LyricsContent({
             );
           })}
         </div>
+        <div aria-hidden="true" className="h-[45%] min-h-[24px]" />
       </div>
 
       {autoScrollPaused && activeLineIndex >= 0 && (

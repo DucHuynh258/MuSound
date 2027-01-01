@@ -1,0 +1,63 @@
+[package]
+name = "musound-desktop"
+version = "2.0.0"
+description = "MuSound Native Desktop (Rust + Slint, zero Chromium)"
+authors = ["MuSound"]
+edition = "2021"
+
+[dependencies]
+slint = { version = "1", default-features = false, features = ["compat-1-2", "std", "backend-winit", "renderer-software", "raw-window-handle-06"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rodio = { version = "0.20", default-features = false }
+symphonia = { version = "0.5", features = ["aac", "isomp4", "mp3", "flac", "wav", "ogg", "vorbis", "mkv", "pcm", "adpcm"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+lofty = "0.22"
+walkdir = "2"
+tray-icon = "0.19"
+souvlaki = "0.8"
+raw-window-handle = "0.6"
+rfd = "0.15"
+
+[build-dependencies]
+slint-build = "1"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = 0
+
+[profile.dev.package.i-slint-renderer-software]
+opt-level = 3
+
+[profile.dev.package.i-slint-backend-winit]
+opt-level = 3
+
+[profile.dev.package.softbuffer]
+opt-level = 3
+
+[profile.dev.package.i-slint-core]
+opt-level = 2
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.release.package.i-slint-renderer-software]
+opt-level = 3
+
+[profile.release.package.i-slint-backend-winit]
+opt-level = 3
+
+[profile.release-fast]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
+strip = false

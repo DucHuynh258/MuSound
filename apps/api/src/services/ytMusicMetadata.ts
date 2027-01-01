@@ -1403,22 +1403,69 @@ function parseRawListItemRenderer(renderer: RawRawListItem): SearchCandidate | n
   };
 }
 
+export async function decodeResponseTextWithCharset(
+  response: Pick<Response, "headers" | "arrayBuffer">
+): Promise<string> {
+  const contentType = response.headers.get("content-type") ?? "";
+  const match = /charset=([^\s;]+)/i.exec(contentType);
+  const rawCharset = match?.[1]?.trim().replace(/^["']|["']$/g, "") || "utf-8";
+  const bytes = await response.arrayBuffer();
+  try {
+    return new TextDecoder(rawCharset).decode(bytes);
+  } catch {
+    return new TextDecoder("utf-8").decode(bytes);
+  }
+}
+
+export async function fetchYouTubeSuggestQueries(
+  query: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<string[]> {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return [];
+  }
+  const url = `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=vi&gl=VN&q=${encodeURIComponent(trimmed)}`;
+  const response = await fetchImpl(url, {
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!response.ok) {
+    throw new Error(`YouTube suggest HTTP ${response.status}`);
+  }
+  const body = await decodeResponseTextWithCharset(response);
+  const parsed: unknown = JSON.parse(body);
+  if (!Array.isArray(parsed) || !Array.isArray(parsed[1])) {
+    return [];
+  }
+  return parsed[1].filter((item): item is string => typeof item === "string");
+}
+
 function normalizeSuggestionText(raw: unknown): string {
+  const clean = (value: string): string => {
+    const trimmed = value.trim();
+    return trimmed && !trimmed.includes("\uFFFD") ? trimmed : "";
+  };
   if (typeof raw === "string") {
-    return raw.trim();
+    return clean(raw);
   }
   if (raw && typeof raw === "object") {
     const item = raw as RawMusicItem;
-    if (typeof item.query === "string" && item.query.trim()) {
-      return item.query.trim();
+    if (typeof item.query === "string") {
+      const cleaned = clean(item.query);
+      if (cleaned) {
+        return cleaned;
+      }
     }
     const suggestion = toCleanText(item.suggestion);
     if (suggestion) {
-      return suggestion;
+      const cleaned = clean(suggestion);
+      if (cleaned) {
+        return cleaned;
+      }
     }
     const title = toCleanText(item.title);
     if (title) {
-      return title;
+      return clean(title);
     }
   }
   return "";
@@ -1683,6 +1730,7 @@ function pickFourOverviewShelves(shelves: readonly ExploreShelf[]): ExploreShelf
 
 export class YouTubeMusicInnerTubeClient implements MetadataProvider {
   private readonly innertubeFactory: (config?: { location: string; lang: string }) => Promise<InnertubeLike>;
+  private readonly suggestFetch: typeof fetch;
   private readonly relatedCache: LRUCache<string, SearchCandidate[]>;
   private readonly artistProfileCache: LRUCache<string, ArtistProfile>;
   private readonly suggestionsCache: LRUCache<string, string[]>;
@@ -1698,11 +1746,13 @@ export class YouTubeMusicInnerTubeClient implements MetadataProvider {
 
   constructor(options?: {
     innertubeFactory?: (config?: { location: string; lang: string }) => Promise<InnertubeLike>;
+    suggestFetch?: typeof fetch;
     relatedCacheTtlMs?: number;
     suggestionsCacheTtlMs?: number;
     exploreShelvesCacheTtlMs?: number;
     collectionDetailCacheTtlMs?: number;
   }) {
+    this.suggestFetch = options?.suggestFetch ?? fetch;
     this.innertubeFactory =
       options?.innertubeFactory ??
       (async (config) => {
@@ -1922,11 +1972,21 @@ export class YouTubeMusicInnerTubeClient implements MetadataProvider {
       suggestions.push(text);
     };
 
-    if (source === "youtube" && typeof yt.getSearchSuggestions === "function") {
-      const rawList = await yt.getSearchSuggestions(trimmed);
-      if (Array.isArray(rawList)) {
+    if (source === "youtube") {
+      try {
+        const rawList = await fetchYouTubeSuggestQueries(trimmed, this.suggestFetch);
         for (const item of rawList) {
           pushUnique(item);
+        }
+      } catch {
+        // Fall through to innertube suggestions fallback
+      }
+      if (suggestions.length === 0 && typeof yt.getSearchSuggestions === "function") {
+        const rawList = await yt.getSearchSuggestions(trimmed);
+        if (Array.isArray(rawList)) {
+          for (const item of rawList) {
+            pushUnique(item);
+          }
         }
       }
     } else if (typeof yt.music.getSearchSuggestions === "function") {

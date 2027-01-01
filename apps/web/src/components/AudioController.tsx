@@ -22,6 +22,8 @@ import { useAuthStore } from "../store/authStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { useOfflineStore } from "../store/offlineStore";
 import { PREFETCH_REMAINING_SEC, usePlayerStore } from "../store/playerStore";
+import { useSleepTimerStore } from "../store/sleepTimerStore";
+import { useToastStore } from "../store/toastStore";
 import { useTracksStore } from "../store/tracksStore";
 import { YouTubeIframePlayer } from "./YouTubeIframePlayer";
 
@@ -40,6 +42,8 @@ export function AudioController() {
   const seekRequest = usePlayerStore((state) => state.seekRequest);
   const volume = usePlayerStore((state) => state.volume);
   const isMuted = usePlayerStore((state) => state.isMuted);
+  const sleepMode = useSleepTimerStore((state) => state.mode);
+  const sleepFadeGain = useSleepTimerStore((state) => state.fadeGain);
 
   const syncProgress = usePlayerStore((state) => state.syncProgress);
   const setIsPlaying = usePlayerStore((state) => state.setIsPlaying);
@@ -109,9 +113,41 @@ export function AudioController() {
     if (!audio) {
       return;
     }
-    audio.volume = Math.min(1, Math.max(0, volume));
+    audio.volume = Math.min(1, Math.max(0, volume * sleepFadeGain));
     audio.muted = isMuted;
-  }, [volume, isMuted]);
+  }, [volume, isMuted, sleepFadeGain]);
+
+  useEffect(() => {
+    if (sleepMode !== "countdown") {
+      return;
+    }
+    const runTick = () => {
+      const wasPlaying = usePlayerStore.getState().isPlaying;
+      const { expired } = useSleepTimerStore.getState().tick(Date.now(), wasPlaying);
+      if (expired) {
+        usePlayerStore.getState().pause();
+        useToastStore
+          .getState()
+          .showToast(
+            wasPlaying
+              ? "Đã hết hẹn giờ ngủ · Đã tạm dừng nhạc"
+              : "Đã kết thúc hẹn giờ ngủ"
+          );
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        runTick();
+      }
+    };
+    runTick();
+    const timer = window.setInterval(runTick, 250);
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [sleepMode]);
 
   useEffect(() => {
     const audio = audioRef.current;

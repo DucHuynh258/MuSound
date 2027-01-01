@@ -21,19 +21,24 @@ import {
   Shuffle,
   Trash2,
 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { usePagination } from "../hooks/usePagination";
 import { ApiError } from "../lib/api";
 import { desktopBridge } from "../lib/desktopBridge";
 import { formatDuration } from "../lib/format";
+import { paginate } from "../lib/pagination";
 import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { useTracksStore } from "../store/tracksStore";
 import { useToastStore } from "../store/toastStore";
 import { OfflineDownloadButton } from "./OfflineDownloadButton";
+import { Pager } from "./Pager";
 import { PlayingEqualizer } from "./PlayingEqualizer";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { TrackArtwork } from "./TrackArtwork";
+
+const PLAYLIST_TRACKS_PAGE_SIZE = 20;
 
 interface PlaylistDetailViewProps {
   playlistId: string;
@@ -117,6 +122,20 @@ export function PlaylistDetailView({
   }, [playlistId, loadPlaylistDetail]);
 
   const tracks = useMemo(() => detail?.tracks ?? [], [detail]);
+  const paging = usePagination(tracks.length, PLAYLIST_TRACKS_PAGE_SIZE);
+  const { pageItems: pagedTracks } = useMemo(
+    () => paginate(tracks, paging.page, PLAYLIST_TRACKS_PAGE_SIZE),
+    [tracks, paging.page]
+  );
+  const prevPlaylistIdRef = useRef(playlistId);
+  const setPage = paging.setPage;
+
+  useEffect(() => {
+    if (prevPlaylistIdRef.current !== playlistId) {
+      prevPlaylistIdRef.current = playlistId;
+      setPage(1);
+    }
+  }, [playlistId, setPage]);
   const existingTrackIds = useMemo(() => new Set(tracks.map((item) => item.id)), [tracks]);
   const offlineSavedCount = useMemo(
     () => tracks.filter((item) => statusesById[item.id] === "saved").length,
@@ -636,6 +655,7 @@ export function PlaylistDetailView({
 
       {/* Track List — Content layer (opaque --bg-cell, NEVER .apple-glass) */}
       <section
+        ref={paging.containerRef}
         aria-label="Danh sách bài hát trong playlist"
         className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
       >
@@ -677,8 +697,10 @@ export function PlaylistDetailView({
             </div>
           </div>
         ) : (
+          <>
           <ul className="divide-y divide-[var(--separator)]">
-            {tracks.map((track, index) => {
+            {pagedTracks.map((track, pageIdx) => {
+              const index = (paging.page - 1) * PLAYLIST_TRACKS_PAGE_SIZE + pageIdx;
               const isCurrent = currentTrack?.id === track.id;
               const isRowPlaying = isCurrent && isPlaying;
               const durationLabel = track.durationSec > 0 ? formatDuration(track.durationSec) : null;
@@ -865,6 +887,15 @@ export function PlaylistDetailView({
               );
             })}
           </ul>
+          <div className="px-4 pb-4">
+            <Pager
+              page={paging.page}
+              totalPages={paging.totalPages}
+              onPageChange={paging.setPage}
+              ariaLabel="Phân trang bài hát trong playlist"
+            />
+          </div>
+          </>
         )}
       </section>
     </section>

@@ -39,6 +39,7 @@ import { usePlayerStore } from "../store/playerStore";
 import { usePlaylistsStore } from "../store/playlistsStore";
 import { usePreferencesStore } from "../store/preferencesStore";
 import { useSearchStore } from "../store/searchStore";
+import { useSleepTimerStore } from "../store/sleepTimerStore";
 import { useTracksStore } from "../store/tracksStore";
 import { AudioController } from "./AudioController";
 import { CreatePlaylistForm } from "./CreatePlaylistForm";
@@ -56,6 +57,7 @@ import { OnboardingWizard } from "./OnboardingWizard";
 import { PlaylistArtwork } from "./PlaylistArtwork";
 import { PlaylistDetailView } from "./PlaylistDetailView";
 import { QueueDrawer } from "./QueueDrawer";
+import { SleepTimerPanel } from "./SleepTimerPanel";
 import { ToastViewport } from "./ToastViewport";
 import { YouTubeSearchView } from "./YouTubeSearchView";
 
@@ -259,6 +261,7 @@ export function AppShell() {
     setLoggingOut(true);
     try {
       resetPlayer();
+      useSleepTimerStore.getState().reset();
       resetLyrics();
       resetSearch();
       resetTracks();
@@ -1098,6 +1101,7 @@ export function AppShell() {
         mode={onboardingMode}
         onClose={() => setManualWizardMode(null)}
       />
+      <SleepTimerPanel />
       <ToastViewport />
 
       {isDesktopViewport === false ? (

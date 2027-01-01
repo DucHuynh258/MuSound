@@ -37,6 +37,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
   && pip3 install --no-cache-dir --break-system-packages bgutil-ytdlp-pot-provider \
   && curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp \
   && chmod a+rx /usr/local/bin/yt-dlp \
+  && WP_ARCH="$(dpkg --print-architecture)" \
+  && curl -fsSL "https://github.com/whyvl/wireproxy/releases/download/v1.1.3/wireproxy_linux_${WP_ARCH}.tar.gz" -o /tmp/wireproxy.tar.gz \
+  && tar -xzf /tmp/wireproxy.tar.gz -C /usr/local/bin wireproxy \
+  && chmod a+rx /usr/local/bin/wireproxy \
+  && rm -f /tmp/wireproxy.tar.gz \
   && printf '%s\n' '--js-runtimes node' '--remote-components ejs:github' > /etc/yt-dlp.conf \
   && chmod 644 /etc/yt-dlp.conf \
   && rm -rf /var/lib/apt/lists/*

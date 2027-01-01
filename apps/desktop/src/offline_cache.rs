@@ -32,6 +32,7 @@ pub struct OfflineCacheIndex {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
 pub struct OfflineClearResult {
     pub freed_bytes: u64,
     pub index: OfflineCacheIndex,
@@ -135,17 +136,17 @@ pub fn load_manifest(index_path: &Path) -> OfflineCacheIndex {
 pub fn save_manifest(index_path: &Path, index: &OfflineCacheIndex) -> Result<(), String> {
     if let Some(parent) = index_path.parent() {
         fs::create_dir_all(parent)
-            .map_err(|err| format!("Không thể tạo thư mục bộ nhớ đệm offline: {err}"))?;
+            .map_err(|_| "Không thể lưu dữ liệu bài hát.".to_string())?;
     }
     let mut normalized = index.clone();
     normalized.total_size_bytes = compute_total_size_bytes(&normalized.tracks);
     let json = serde_json::to_string_pretty(&normalized)
-        .map_err(|err| format!("Không thể tuần tự hóa chỉ mục offline: {err}"))?;
+        .map_err(|_| "Không thể lưu dữ liệu bài hát.".to_string())?;
     let tmp_path = index_path.with_extension("json.tmp");
     fs::write(&tmp_path, json)
-        .map_err(|err| format!("Không thể ghi tệp chỉ mục offline tạm: {err}"))?;
+        .map_err(|_| "Không thể lưu dữ liệu bài hát.".to_string())?;
     atomic_replace_file(&tmp_path, index_path)
-        .map_err(|err| format!("Không thể hoàn tất lưu chỉ mục offline: {err}"))
+        .map_err(|_| "Không thể lưu dữ liệu bài hát.".to_string())
 }
 
 pub fn upsert_track_entry(index: &mut OfflineCacheIndex, record: OfflineTrackRecord) {
@@ -203,7 +204,7 @@ pub fn clear_cache(cache_dir: &Path, index: &mut OfflineCacheIndex) -> Result<u6
 
     if cache_dir.exists() {
         let entries = fs::read_dir(cache_dir)
-            .map_err(|err| format!("Không thể đọc thư mục bộ nhớ đệm offline: {err}"))?;
+            .map_err(|_| "Không thể xóa bài hát đã tải về.".to_string())?;
         for entry in entries.flatten() {
             let path = entry.path();
             if !path.is_file() {
@@ -231,9 +232,26 @@ pub fn clear_cache(cache_dir: &Path, index: &mut OfflineCacheIndex) -> Result<u6
     Ok(freed_bytes)
 }
 
+#[cfg(test)]
 pub async fn download_audio_file_with_progress<F>(
     cache_dir: &Path,
     request: &OfflineDownloadRequest,
+    on_progress: F,
+) -> Result<OfflineTrackRecord, String>
+where
+    F: FnMut(OfflineDownloadProgress),
+{
+    let client = reqwest::Client::builder()
+        .build()
+        .map_err(|err| format!("Không thể khởi tạo trình tải offline: {err}"))?;
+    download_audio_file_with_client(&client, cache_dir, request, None, on_progress).await
+}
+
+pub async fn download_audio_file_with_client<F>(
+    client: &reqwest::Client,
+    cache_dir: &Path,
+    request: &OfflineDownloadRequest,
+    user_agent: Option<&str>,
     mut on_progress: F,
 ) -> Result<OfflineTrackRecord, String>
 where
@@ -241,21 +259,20 @@ where
 {
     let trimmed_url = request.url.trim();
     if trimmed_url.is_empty() {
-        return Err("Đường dẫn tải âm thanh không hợp lệ".to_string());
+        return Err("Không thể tải bài hát này lúc này.".to_string());
     }
     let trimmed_id = request.track_id.trim();
     if trimmed_id.is_empty() {
-        return Err("Mã bài hát không hợp lệ".to_string());
+        return Err("Không thể tải bài hát này lúc này.".to_string());
     }
 
     fs::create_dir_all(cache_dir)
-        .map_err(|err| format!("Không thể tạo thư mục bộ nhớ đệm offline: {err}"))?;
-
-    let client = reqwest::Client::builder()
-        .build()
-        .map_err(|err| format!("Không thể khởi tạo trình tải offline: {err}"))?;
+        .map_err(|_| "Không thể tải bài hát lúc này.".to_string())?;
 
     let mut req_builder = client.get(trimmed_url);
+    if let Some(ua) = user_agent.map(str::trim).filter(|value| !value.is_empty()) {
+        req_builder = req_builder.header(reqwest::header::USER_AGENT, ua);
+    }
     if let Some(token) = request
         .auth_token
         .as_deref()
@@ -268,13 +285,22 @@ where
     let response = req_builder
         .send()
         .await
-        .map_err(|err| format!("Không thể tải luồng âm thanh: {err}"))?;
+        .map_err(|err| {
+            #[cfg(debug_assertions)]
+            eprintln!("[offline] request error: {err}");
+            #[cfg(not(debug_assertions))]
+            let _ = err;
+            "Không thể kết nối mạng để tải bài hát.".to_string()
+        })?;
 
     if !response.status().is_success() {
-        return Err(format!(
-            "Máy chủ trả về mã lỗi {} khi tải bài hát",
-            response.status().as_u16()
-        ));
+        let code = response.status().as_u16();
+        #[cfg(debug_assertions)]
+        eprintln!("[offline] HTTP {code}");
+        if code == 401 {
+            return Err("Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.".to_string());
+        }
+        return Err("Không thể tải bài hát này lúc này.".to_string());
     }
 
     let header_mime = response
@@ -295,7 +321,7 @@ where
     let total_bytes = response.content_length();
 
     let mut temp_file = fs::File::create(&temp_path)
-        .map_err(|err| format!("Không thể tạo tệp tạm để tải bài hát: {err}"))?;
+        .map_err(|_| "Không thể tải bài hát lúc này.".to_string())?;
 
     let mut downloaded_bytes: u64 = 0;
     let mut last_percent: u8 = 0;
@@ -312,16 +338,24 @@ where
         let chunk = match chunk_result {
             Ok(bytes) => bytes,
             Err(err) => {
+                #[cfg(debug_assertions)]
+                eprintln!("[offline] stream error: {err}");
+                #[cfg(not(debug_assertions))]
+                let _ = err;
                 drop(temp_file);
                 let _ = fs::remove_file(&temp_path);
-                return Err(format!("Kết nối bị gián đoạn khi tải bài hát: {err}"));
+                return Err("Kết nối bị gián đoạn khi tải bài hát.".to_string());
             }
         };
 
         if let Err(err) = temp_file.write_all(&chunk) {
+            #[cfg(debug_assertions)]
+            eprintln!("[offline] write error: {err}");
+            #[cfg(not(debug_assertions))]
+            let _ = err;
             drop(temp_file);
             let _ = fs::remove_file(&temp_path);
-            return Err(format!("Không thể ghi dữ liệu bài hát xuống ổ cứng: {err}"));
+            return Err("Không thể lưu bài hát xuống máy.".to_string());
         }
 
         downloaded_bytes = downloaded_bytes.saturating_add(chunk.len() as u64);
@@ -340,21 +374,21 @@ where
         }
     }
 
-    if let Err(err) = temp_file.flush() {
+    if let Err(_) = temp_file.flush() {
         drop(temp_file);
         let _ = fs::remove_file(&temp_path);
-        return Err(format!("Không thể hoàn tất ghi tệp bài hát: {err}"));
+        return Err("Không thể lưu bài hát xuống máy.".to_string());
     }
     drop(temp_file);
 
     if downloaded_bytes == 0 {
         let _ = fs::remove_file(&temp_path);
-        return Err("Tệp âm thanh tải về trống".to_string());
+        return Err("Không thể tải bài hát này lúc này.".to_string());
     }
 
-    if let Err(err) = atomic_replace_file(&temp_path, &final_path) {
+    if let Err(_) = atomic_replace_file(&temp_path, &final_path) {
         let _ = fs::remove_file(&temp_path);
-        return Err(format!("Không thể lưu tệp bài hát offline: {err}"));
+        return Err("Không thể lưu bài hát xuống máy.".to_string());
     }
 
     on_progress(OfflineDownloadProgress {
@@ -578,13 +612,15 @@ mod tests {
         };
 
         let mut progress_events = Vec::new();
-        let index = tauri::async_runtime::block_on(download_to_cache_with_progress(
-            &cache_dir,
-            &index_path,
-            &request,
-            |event| progress_events.push(event),
-        ))
-        .unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let index = rt
+            .block_on(download_to_cache_with_progress(
+                &cache_dir,
+                &index_path,
+                &request,
+                |event| progress_events.push(event),
+            ))
+            .unwrap();
 
         let raw_req = server_handle.join().unwrap().to_ascii_lowercase();
         assert!(raw_req.contains("authorization: bearer secret-jwt"));
@@ -640,7 +676,8 @@ mod tests {
             auth_token: None,
         };
 
-        let result = tauri::async_runtime::block_on(download_to_cache_with_progress(
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let result = rt.block_on(download_to_cache_with_progress(
             &cache_dir,
             &index_path,
             &request,

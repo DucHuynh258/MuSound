@@ -1,12 +1,11 @@
 {
   "name": "@musound/desktop",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "private": true,
   "scripts": {
-    "build:web": "node ./scripts/build-web.mjs",
-    "dev": "npx --yes @tauri-apps/cli@2 dev",
-    "build": "npx --yes @tauri-apps/cli@2 build",
-    "check": "cargo check --manifest-path src-tauri/Cargo.toml",
-    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml --lib"
+    "dev": "cargo run",
+    "build": "cargo build --release",
+    "check": "cargo check",
+    "test:rust": "cargo test"
   }
 }

@@ -16,10 +16,12 @@ import {
   Radio,
   Shuffle,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { usePagination } from "../hooks/usePagination";
 import { ApiError, importExternalCollection } from "../lib/api";
 import { primeAudioPlayback } from "../lib/audioGestureUnlock";
 import { formatDuration } from "../lib/format";
+import { paginate } from "../lib/pagination";
 import { useExploreStore } from "../store/exploreStore";
 import { useLibraryStore } from "../store/libraryStore";
 import { usePlayerStore } from "../store/playerStore";
@@ -28,8 +30,11 @@ import { findYouTubeTrackBySourceId, useSearchStore } from "../store/searchStore
 import { useToastStore } from "../store/toastStore";
 import { useTracksStore } from "../store/tracksStore";
 import { LikeButton } from "./LikeButton";
+import { Pager } from "./Pager";
 import { PlayingEqualizer } from "./PlayingEqualizer";
 import { PlaylistPickerButton } from "./PlaylistPickerButton";
+
+const COLLECTION_TRACKS_PAGE_SIZE = 20;
 
 export interface ExternalCollectionDetailViewProps {
   kind: ExternalCollectionKind;
@@ -98,6 +103,21 @@ export function ExternalCollectionDetailView({
   }, []);
 
   const isLoading = loadingKey === key && !detail;
+  const detailTracks = useMemo(() => detail?.tracks ?? [], [detail]);
+  const paging = usePagination(detailTracks.length, COLLECTION_TRACKS_PAGE_SIZE);
+  const { pageItems: pagedTracks } = useMemo(
+    () => paginate(detailTracks, paging.page, COLLECTION_TRACKS_PAGE_SIZE),
+    [detailTracks, paging.page]
+  );
+  const prevKeyRef = useRef(key);
+  const setPage = paging.setPage;
+
+  useEffect(() => {
+    if (prevKeyRef.current !== key) {
+      prevKeyRef.current = key;
+      setPage(1);
+    }
+  }, [key, setPage]);
 
   function findExistingTrack(sourceId: string) {
     return findYouTubeTrackBySourceId(sourceId, {
@@ -375,6 +395,7 @@ export function ExternalCollectionDetailView({
           </header>
 
           <section
+            ref={paging.containerRef}
             aria-label={`Danh sách bài hát trong ${detail.title}`}
             className="rounded-2xl border border-[var(--separator)] bg-[var(--bg-cell)]"
           >
@@ -383,8 +404,10 @@ export function ExternalCollectionDetailView({
                 Chưa có bài hát nào trong bộ sưu tập này.
               </p>
             ) : (
+              <>
               <ul className="divide-y divide-[var(--separator)]">
-                {detail.tracks.map((candidate, index) => {
+                {pagedTracks.map((candidate, pageIdx) => {
+                  const index = (paging.page - 1) * COLLECTION_TRACKS_PAGE_SIZE + pageIdx;
                   const existingTrack = findExistingTrack(candidate.sourceId);
                   const isCurrent =
                     currentTrack?.sourceType === "youtube" &&
@@ -518,6 +541,15 @@ export function ExternalCollectionDetailView({
                   );
                 })}
               </ul>
+              <div className="px-4 pb-4">
+                <Pager
+                  page={paging.page}
+                  totalPages={paging.totalPages}
+                  onPageChange={paging.setPage}
+                  ariaLabel={`Phân trang bài hát trong ${detail.title}`}
+                />
+              </div>
+              </>
             )}
           </section>
         </>

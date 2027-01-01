@@ -79,6 +79,18 @@ const MAX_QUICK_PICKS = 8;
 const MAX_SHELF_ITEMS = 20;
 const SKELETON_CARD_KEYS = ["sk-1", "sk-2", "sk-3", "sk-4", "sk-5", "sk-6"] as const;
 
+function sanitizeShelfSubtitle(subtitle?: string | null): string | undefined {
+  const trimmed = subtitle?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const lower = trimmed.toLowerCase();
+  if (lower.includes("cùng gu với") || lower.includes("hợp gu với")) {
+    return undefined;
+  }
+  return trimmed;
+}
+
 type QuickPickItem =
   | {
       kind: "likes";
@@ -650,7 +662,7 @@ export function HomeView({
     <HorizontalShelf
       id="home-shelf-community-trending"
       title={communityShelf.title}
-      subtitle={communityShelf.subtitle}
+      subtitle={sanitizeShelfSubtitle(communityShelf.subtitle)}
     >
       {communityShelf.tracks.slice(0, MAX_SHELF_ITEMS).map((track) => {
         const isCurrent = currentTrack?.id === track.id;
@@ -688,7 +700,7 @@ export function HomeView({
       <HorizontalShelf
         id="home-shelf-primary"
         title={homeFeed.primaryShelf.title || "Dành cho gu nhạc của bạn"}
-        subtitle={homeFeed.primaryShelf.subtitle}
+        subtitle={sanitizeShelfSubtitle(homeFeed.primaryShelf.subtitle)}
         ariaBusy={homeFeedLoading || refreshingHomeFeed}
         headerExtra={
           <button
@@ -862,7 +874,7 @@ export function HomeView({
       key={shelf.id}
       id={`home-shelf-genre-${shelf.id}`}
       title={shelf.title}
-      subtitle={shelf.subtitle}
+      subtitle={sanitizeShelfSubtitle(shelf.subtitle)}
     >
       {renderExploreShelfItems(shelf, "genre")}
     </HorizontalShelf>
@@ -873,7 +885,7 @@ export function HomeView({
       <HorizontalShelf
         id="home-shelf-regional"
         title={homeFeed.regionalShelf.title}
-        subtitle={homeFeed.regionalShelf.subtitle}
+        subtitle={sanitizeShelfSubtitle(homeFeed.regionalShelf.subtitle)}
         actionLabel="Khám phá"
         onAction={onOpenExplore}
       >
@@ -1277,7 +1289,6 @@ export function HomeView({
             <HorizontalShelf
               id="home-shelf-recommended"
               title="Khám phá mới cho bạn"
-              subtitle={seedTrack ? `Bài chưa nghe hợp gu với "${seedTrack.title}"` : undefined}
               ariaBusy={relatedLoading || refreshingRecs}
               headerExtra={
                 seedKey ? (

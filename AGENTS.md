@@ -15,3 +15,8 @@ Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root). See `doc
 ## Deployment
 
 Production API (`apps/api`) is deployed on **Render** (superseding the earlier Hugging Face Spaces guide in `deploy/DEPLOY_FREE_CLOUD.md`); Web (`apps/web`) remains on static hosting (Cloudflare Pages).
+
+## Ponytail
+
+Apply the `ponytail` skill at `full` level on every coding task (writing, fixing, refactoring, reviewing, choosing dependencies) unless the user changes level (`lite` / `ultra`) or turns it off.
+

@@ -8,6 +8,7 @@ import {
   Heart,
   ListMusic,
   ListPlus,
+  Moon,
   MoreHorizontal,
   Quote,
   Radio,
@@ -19,9 +20,11 @@ import { useAnimatedPresence } from "../hooks/useAnimatedPresence";
 import { useDialogA11y } from "../hooks/useDialogA11y";
 import { desktopBridge } from "../lib/desktopBridge";
 import { type PlayableTrack, isLocalTrack } from "../lib/localLibrary";
+import { formatSleepTimerRemaining } from "../lib/sleepTimer";
 import { useLibraryStore } from "../store/libraryStore";
 import { useOfflineStore } from "../store/offlineStore";
 import { usePlayerStore } from "../store/playerStore";
+import { useSleepTimerStore } from "../store/sleepTimerStore";
 import { useToastStore } from "../store/toastStore";
 import { PlaylistPickerButton } from "./PlaylistPickerButton";
 
@@ -63,11 +66,14 @@ export function PlayerMoreMenu({
   const nextTrack = usePlayerStore((state) => state.nextTrack);
   const currentTrack = usePlayerStore((state) => state.currentTrack);
   const queue = usePlayerStore((state) => state.queue);
+  const sleepMode = useSleepTimerStore((state) => state.mode);
+  const sleepRemainingMs = useSleepTimerStore((state) => state.remainingMs);
+  const setSleepTimerOpen = useSleepTimerStore((state) => state.setOpen);
 
   const currentIsLocal = isLocalTrack(track);
   const isLiked = Boolean(track && !currentIsLocal && likedIds.has(track.id));
   const isLikePending = Boolean(track && !currentIsLocal && pendingLikeIds.has(track.id));
-  const hasActionRows = !currentIsLocal || Boolean(onOpenQueue) || Boolean(onOpenLyrics);
+  const hasActionRows = true;
 
   useEffect(() => {
     setIsDesktop(desktopBridge.isDesktop());
@@ -419,6 +425,34 @@ export function PlayerMoreMenu({
                   <Quote className="h-4 w-4 shrink-0 text-white/80" aria-hidden="true" />
                 </button>
               ) : null}
+
+              <button
+                type="button"
+                role="menuitem"
+                data-sleep-timer-trigger="true"
+                onClick={() => {
+                  setOpen(false);
+                  setSleepTimerOpen(true);
+                }}
+                className="apple-press-subtle flex min-h-[42px] w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-3 py-2 text-left text-[14px] font-medium text-white hover:bg-white/12 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/80"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <span>Hẹn giờ ngủ</span>
+                  {sleepMode !== "off" ? (
+                    <span className="tabular-nums text-[12px] font-semibold text-[#ff8a9a]">
+                      {sleepMode === "countdown"
+                        ? formatSleepTimerRemaining(sleepRemainingMs)
+                        : "Hết bài"}
+                    </span>
+                  ) : null}
+                </span>
+                <Moon
+                  className={`h-4 w-4 shrink-0 ${
+                    sleepMode !== "off" ? "text-[#ff8a9a]" : "text-white/80"
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
               </div>
             ) : null}
           </div>

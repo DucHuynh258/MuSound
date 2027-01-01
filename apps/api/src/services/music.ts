@@ -24,7 +24,11 @@ import {
 import { LRUCache } from "lru-cache";
 import type { Env } from "../lib/env.js";
 import { parseByteRange } from "./storage.js";
-import { createFastInnerTubeStreamResolver } from "./fastStream.js";
+import {
+  createFastInnerTubeStreamResolver,
+  createProxiedFetch,
+  redactProxyUrl,
+} from "./fastStream.js";
 import {
   type ArtistProfile,
   type DiscoveryPool,
@@ -42,6 +46,12 @@ const RELATED_CACHE_TTL_MS = 30 * 60 * 1000;
 const IOS_STREAM_CACHE_MAX_ITEMS = 15;
 const IOS_STREAM_CACHE_TTL_MS = 20 * 60 * 1000;
 const DIRECT_DOWNLOAD_CHUNK_BYTES = 8 * 1024 * 1024;
+const DEFAULT_STREAM_CHUNK_BYTES = 10 * 1024 * 1024;
+const MIN_STREAM_CHUNK_BYTES = 256 * 1024;
+const DEFAULT_SEFC_INITIAL_DELAY_MS = 2_000;
+const DEFAULT_SEFC_RETRY_DELAY_MS = 1_500;
+const DEFAULT_SEFC_MAX_ELAPSED_MS = 6_000;
+const DEFAULT_FAST_STREAM_COOLDOWN_MS = 5 * 60 * 1000;
 const RELATED_FETCH_COUNT = 25;
 const DEFAULT_RELATED_LIMIT = 10;
 
@@ -55,6 +65,156 @@ function parseContentRangeTotal(header: string | null): number | undefined {
   }
   const total = Number(match[1]);
   return Number.isSafeInteger(total) && total > 0 ? total : undefined;
+}
+
+function parseContentRangeEnd(header: string | null): number | undefined {
+  if (!header) {
+    return undefined;
+  }
+  const match = /^bytes\s+\d+-(\d+)\/(?:\d+|\*)$/i.exec(header.trim());
+  if (!match) {
+    return undefined;
+  }
+  const end = Number(match[1]);
+  return Number.isSafeInteger(end) && end >= 0 ? end : undefined;
+}
+
+function urlHasSefcParam(rawUrl: string): boolean {
+  try {
+    return new URL(rawUrl).searchParams.get("sefc") === "1";
+  } catch {
+    return false;
+  }
+}
+
+function parseHttpChunkSize(raw: unknown): number | undefined {
+  if (typeof raw !== "number" || !Number.isFinite(raw) || raw <= 0) {
+    return undefined;
+  }
+  return Math.max(MIN_STREAM_CHUNK_BYTES, Math.min(DEFAULT_STREAM_CHUNK_BYTES, Math.floor(raw)));
+}
+
+function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new Error("Aborted"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    if (typeof timer.unref === "function") {
+      timer.unref();
+    }
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error("Aborted"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export type UpstreamRangePlan =
+  | {
+      kind: "bounded";
+      upstreamRange: string;
+      requestedStart: number;
+      requestedEnd?: number;
+      chunkEnd: number;
+      clientRequestedRange: boolean;
+    }
+  | {
+      kind: "passthrough";
+      upstreamRange: string;
+      clientRequestedRange: true;
+    };
+
+export function computeUpstreamRangePlan(
+  rangeHeader: string | undefined,
+  contentLength: number | undefined,
+  chunkSize = DEFAULT_STREAM_CHUNK_BYTES
+): UpstreamRangePlan | "invalid" {
+  const effectiveChunk = Math.max(
+    MIN_STREAM_CHUNK_BYTES,
+    Math.min(DEFAULT_STREAM_CHUNK_BYTES, Math.floor(chunkSize))
+  );
+  const safeTotal =
+    typeof contentLength === "number" && Number.isFinite(contentLength) && contentLength > 0
+      ? Math.floor(contentLength)
+      : undefined;
+  const trimmed = rangeHeader?.trim();
+  if (!trimmed) {
+    const requestedEnd = safeTotal !== undefined ? safeTotal - 1 : undefined;
+    const chunkEnd =
+      requestedEnd !== undefined ? Math.min(requestedEnd, effectiveChunk - 1) : effectiveChunk - 1;
+    return {
+      kind: "bounded",
+      upstreamRange: `bytes=0-${chunkEnd}`,
+      requestedStart: 0,
+      requestedEnd,
+      chunkEnd,
+      clientRequestedRange: false,
+    };
+  }
+
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(trimmed);
+  if (!match || (match[1] === "" && match[2] === "")) {
+    return {
+      kind: "passthrough",
+      upstreamRange: trimmed,
+      clientRequestedRange: true,
+    };
+  }
+
+  const startStr = match[1] ?? "";
+  const endStr = match[2] ?? "";
+  if (startStr === "") {
+    return {
+      kind: "passthrough",
+      upstreamRange: trimmed,
+      clientRequestedRange: true,
+    };
+  }
+
+  const start = Number(startStr);
+  const parsedEnd = endStr !== "" ? Number(endStr) : undefined;
+  if (
+    !Number.isSafeInteger(start) ||
+    start < 0 ||
+    (parsedEnd !== undefined && (!Number.isSafeInteger(parsedEnd) || parsedEnd < start))
+  ) {
+    return "invalid";
+  }
+
+  if (safeTotal !== undefined && start >= safeTotal) {
+    return "invalid";
+  }
+
+  const requestedEnd =
+    parsedEnd !== undefined
+      ? safeTotal !== undefined
+        ? Math.min(parsedEnd, safeTotal - 1)
+        : parsedEnd
+      : safeTotal !== undefined
+        ? safeTotal - 1
+        : undefined;
+  const chunkEnd =
+    requestedEnd !== undefined
+      ? Math.min(requestedEnd, start + effectiveChunk - 1)
+      : start + effectiveChunk - 1;
+
+  return {
+    kind: "bounded",
+    upstreamRange: `bytes=${start}-${chunkEnd}`,
+    requestedStart: start,
+    requestedEnd,
+    chunkEnd,
+    clientRequestedRange: true,
+  };
 }
 
 export const DIRECT_AUDIO_FORMAT_SELECTOR =
@@ -107,6 +267,9 @@ export interface DirectStreamInfo {
   abr?: number;
   acodec?: string;
   protocol?: string;
+  extractedAtMs?: number;
+  httpChunkSize?: number;
+  requiresSefcDelay?: boolean;
 }
 
 export interface StreamProxyOptions {
@@ -202,6 +365,7 @@ interface YtDlpRawEntry {
   filesize_approx?: unknown;
   availability?: unknown;
   http_headers?: Record<string, unknown>;
+  downloader_options?: { http_chunk_size?: unknown };
 }
 
 interface YtDlpRawPlaylist extends YtDlpRawEntry {
@@ -394,11 +558,18 @@ export class YouTubeMusicProvider implements MusicProvider {
   private readonly cookiesFile?: string;
   private readonly playerClients?: string;
   private readonly potProviderUrl?: string;
+  private readonly proxyUrl?: string;
+  private readonly customFetch?: typeof fetch;
   private readonly customRunYtDlp?: (args: string[]) => Promise<string>;
   private readonly customRunFfmpeg?: (args: string[]) => Promise<void>;
   private readonly fastDirectStreamResolver?: (
     sourceId: string
   ) => Promise<DirectStreamInfo | null>;
+  private readonly sefcInitialDelayMs: number;
+  private readonly sefcRetryDelayMs: number;
+  private readonly sefcMaxElapsedMs: number;
+  private readonly fastStreamCooldownMs: number;
+  private fastStreamCooldownUntil = 0;
   private readonly iosStreamCacheDir: string;
   private readonly directStreamCache: LRUCache<string, DirectStreamInfo>;
   private readonly relatedCache: LRUCache<string, SearchCandidate[]>;
@@ -420,19 +591,36 @@ export class YouTubeMusicProvider implements MusicProvider {
     cookiesFile?: string;
     playerClients?: string;
     potProviderUrl?: string;
+    proxyUrl?: string;
+    fetchImpl?: typeof fetch;
     runYtDlp?: (args: string[]) => Promise<string>;
     runFfmpeg?: (args: string[]) => Promise<void>;
     fastDirectStreamResolver?: (sourceId: string) => Promise<DirectStreamInfo | null>;
+    sefcInitialDelayMs?: number;
+    sefcRetryDelayMs?: number;
+    sefcMaxElapsedMs?: number;
+    fastStreamCooldownMs?: number;
   }) {
+    const isTest = process.env.NODE_ENV === "test";
     this.ytdlpPath = options?.ytdlpPath?.trim() || "yt-dlp";
     this.ffmpegPath = options?.ffmpegPath?.trim() || "ffmpeg";
     this.timeoutMs = options?.timeoutMs ?? 45_000;
     this.cookiesFile = options?.cookiesFile?.trim() || undefined;
     this.playerClients = options?.playerClients?.trim() || undefined;
     this.potProviderUrl = options?.potProviderUrl?.trim() || undefined;
+    this.proxyUrl = options?.proxyUrl?.trim() || undefined;
+    this.customFetch = options?.fetchImpl ?? createProxiedFetch(this.proxyUrl);
     this.customRunYtDlp = options?.runYtDlp;
     this.customRunFfmpeg = options?.runFfmpeg;
     this.fastDirectStreamResolver = options?.fastDirectStreamResolver;
+    this.sefcInitialDelayMs =
+      options?.sefcInitialDelayMs ?? (isTest ? 0 : DEFAULT_SEFC_INITIAL_DELAY_MS);
+    this.sefcRetryDelayMs =
+      options?.sefcRetryDelayMs ?? (isTest ? 0 : DEFAULT_SEFC_RETRY_DELAY_MS);
+    this.sefcMaxElapsedMs =
+      options?.sefcMaxElapsedMs ?? (isTest ? 0 : DEFAULT_SEFC_MAX_ELAPSED_MS);
+    this.fastStreamCooldownMs =
+      options?.fastStreamCooldownMs ?? (isTest ? 0 : DEFAULT_FAST_STREAM_COOLDOWN_MS);
     this.iosStreamCacheDir =
       options?.iosStreamCacheDir?.trim() || path.join(os.tmpdir(), "musound-ios-stream");
     this.directStreamCache = new LRUCache<string, DirectStreamInfo>({
@@ -467,9 +655,17 @@ export class YouTubeMusicProvider implements MusicProvider {
     });
   }
 
-  private buildExtraYtDlpArgs(): string[] {
+  private fetchUpstream(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+    return (this.customFetch ?? globalThis.fetch)(input, init);
+  }
+
+  private sanitizeProxySecret(text: string): string {
+    return this.proxyUrl ? text.split(this.proxyUrl).join(redactProxyUrl(this.proxyUrl)) : text;
+  }
+
+  private buildExtraYtDlpArgs(options?: { omitCookies?: boolean }): string[] {
     const extra: string[] = [];
-    if (this.cookiesFile) {
+    if (!options?.omitCookies && this.cookiesFile) {
       extra.push("--cookies", this.cookiesFile);
       extra.push("--extractor-args", "youtubetab:skip=authcheck");
     }
@@ -479,50 +675,90 @@ export class YouTubeMusicProvider implements MusicProvider {
     if (this.potProviderUrl) {
       extra.push("--extractor-args", `youtubepot-bgutilhttp:base_url=${this.potProviderUrl}`);
     }
+    if (this.proxyUrl) {
+      extra.push("--proxy", this.proxyUrl);
+    }
     return extra;
   }
 
+  private async execYtDlpOnce(fullArgs: string[]): Promise<string> {
+    if (this.customRunYtDlp) {
+      return this.customRunYtDlp(fullArgs);
+    }
+    const { stdout } = await execFileAsync(this.ytdlpPath, fullArgs, {
+      maxBuffer: 16 * 1024 * 1024,
+      timeout: this.timeoutMs,
+    });
+    return stdout;
+  }
+
+  private formatYtDlpError(error: unknown): string {
+    const rawStderr =
+      typeof error === "object" &&
+      error !== null &&
+      typeof (error as { stderr?: unknown }).stderr === "string"
+        ? (error as { stderr: string }).stderr
+        : "";
+    const stderrLines = rawStderr
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    const stderrErrorLine = stderrLines.find((line) => line.startsWith("ERROR:"));
+    const wasKilled =
+      typeof error === "object" &&
+      error !== null &&
+      (error as { killed?: unknown }).killed === true;
+    const stderrDetail =
+      stderrErrorLine ||
+      (stderrLines.length > 0 ? stderrLines[stderrLines.length - 1] : undefined) ||
+      (wasKilled ? `yt-dlp timed out after ${this.timeoutMs}ms` : undefined) ||
+      (error instanceof Error ? error.message.split("\n")[0] : "yt-dlp execution failed");
+    return this.sanitizeProxySecret(stderrDetail);
+  }
+
   private async runYtDlp(args: string[]): Promise<string> {
-    const extraArgs = this.buildExtraYtDlpArgs();
-    const fullArgs = extraArgs.length > 0 ? [...extraArgs, ...args] : args;
+    const tryOnce = async (omitCookies: boolean): Promise<string> => {
+      const extraArgs = this.buildExtraYtDlpArgs({ omitCookies });
+      const fullArgs = extraArgs.length > 0 ? [...extraArgs, ...args] : args;
+      return this.execYtDlpOnce(fullArgs);
+    };
+
     try {
-      if (this.customRunYtDlp) {
-        return await this.customRunYtDlp(fullArgs);
-      }
-      const { stdout } = await execFileAsync(this.ytdlpPath, fullArgs, {
-        maxBuffer: 16 * 1024 * 1024,
-        timeout: this.timeoutMs,
-      });
-      return stdout;
+      return await tryOnce(false);
     } catch (error) {
       if (error instanceof StreamUnavailableError) {
         throw error;
       }
-      const rawStderr =
-        typeof error === "object" &&
-        error !== null &&
-        typeof (error as { stderr?: unknown }).stderr === "string"
-          ? (error as { stderr: string }).stderr
-          : "";
-      const stderrLines = rawStderr
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean);
-      const stderrErrorLine = stderrLines.find((line) => line.startsWith("ERROR:"));
-      const wasKilled =
-        typeof error === "object" &&
-        error !== null &&
-        (error as { killed?: unknown }).killed === true;
-      const stderrDetail =
-        stderrErrorLine ||
-        (stderrLines.length > 0 ? stderrLines[stderrLines.length - 1] : undefined) ||
-        (wasKilled ? `yt-dlp timed out after ${this.timeoutMs}ms` : undefined) ||
-        (error instanceof Error ? error.message.split("\n")[0] : "yt-dlp execution failed");
+      const firstDetail = this.formatYtDlpError(error);
+      const shouldRetryWithoutCookies =
+        Boolean(this.cookiesFile) &&
+        /This content isn['’]t available|Sign in to confirm|cookies are no longer valid/i.test(
+          firstDetail
+        );
+      if (shouldRetryWithoutCookies) {
+        if (process.env.NODE_ENV !== "test") {
+          console.warn("[yt-dlp] retrying without cookies after auth/availability error");
+        }
+        try {
+          return await tryOnce(true);
+        } catch (retryError) {
+          if (retryError instanceof StreamUnavailableError) {
+            throw retryError;
+          }
+          const retryDetail = this.formatYtDlpError(retryError);
+          if (process.env.NODE_ENV !== "test") {
+            console.error(`[yt-dlp] failed (without cookies): ${retryDetail}`);
+          }
+          throw new StreamUnavailableError(
+            `Không thể kết nối nguồn phát YouTube (${retryDetail})`
+          );
+        }
+      }
       if (process.env.NODE_ENV !== "test") {
-        console.error(`[yt-dlp] failed: ${stderrDetail}`);
+        console.error(`[yt-dlp] failed: ${firstDetail}`);
       }
       throw new StreamUnavailableError(
-        `Không thể kết nối nguồn phát YouTube (${stderrDetail})`
+        `Không thể kết nối nguồn phát YouTube (${firstDetail})`
       );
     }
   }
@@ -755,8 +991,25 @@ export class YouTubeMusicProvider implements MusicProvider {
     return task;
   }
 
+  private async waitForSefcReady(
+    direct: DirectStreamInfo,
+    signal?: AbortSignal
+  ): Promise<void> {
+    if (
+      !direct.requiresSefcDelay ||
+      direct.extractedAtMs === undefined ||
+      this.sefcInitialDelayMs <= 0
+    ) {
+      return;
+    }
+    const remaining = direct.extractedAtMs + this.sefcInitialDelayMs - Date.now();
+    if (remaining > 0) {
+      await sleepMs(remaining, signal);
+    }
+  }
+
   private async extractDirectStreamUrl(sourceId: string): Promise<DirectStreamInfo> {
-    if (this.fastDirectStreamResolver) {
+    if (this.fastDirectStreamResolver && Date.now() >= this.fastStreamCooldownUntil) {
       try {
         const fastInfo = await this.fastDirectStreamResolver(sourceId);
         if (fastInfo) {
@@ -814,6 +1067,9 @@ export class YouTubeMusicProvider implements MusicProvider {
       abr: typeof parsed.abr === "number" && Number.isFinite(parsed.abr) && parsed.abr > 0 ? parsed.abr : undefined,
       acodec: typeof parsed.acodec === "string" && parsed.acodec.trim() ? parsed.acodec.trim() : undefined,
       protocol: typeof parsed.protocol === "string" && parsed.protocol.trim() ? parsed.protocol.trim() : undefined,
+      extractedAtMs: Date.now(),
+      httpChunkSize: parseHttpChunkSize(parsed.downloader_options?.http_chunk_size),
+      requiresSefcDelay: urlHasSefcParam(directUrl),
     };
     this.fastResolvedSourceIds.delete(sourceId);
     this.directStreamCache.set(sourceId, info);
@@ -834,15 +1090,16 @@ export class YouTubeMusicProvider implements MusicProvider {
         skipFastResolver ? { skipFastResolver: true } : undefined
       );
       const wasFastResolved = this.fastResolvedSourceIds.has(sourceId);
+      await this.waitForSefcReady(direct).catch(() => {});
       let upstream: Response | null = null;
       try {
-        upstream = await fetch(direct.url, {
+        upstream = await this.fetchUpstream(direct.url, {
           method: "HEAD",
           headers: { ...direct.httpHeaders },
         });
         if (upstream.status === 405) {
           upstream.body?.cancel().catch(() => {});
-          upstream = await fetch(direct.url, {
+          upstream = await this.fetchUpstream(direct.url, {
             method: "GET",
             headers: { ...direct.httpHeaders, Range: "bytes=0-0" },
           });
@@ -882,6 +1139,9 @@ export class YouTubeMusicProvider implements MusicProvider {
       if (wasFastResolved) {
         this.fastResolvedSourceIds.delete(sourceId);
         skipFastResolver = true;
+        if (this.fastStreamCooldownMs > 0) {
+          this.fastStreamCooldownUntil = Date.now() + this.fastStreamCooldownMs;
+        }
       }
     }
 
@@ -1071,15 +1331,41 @@ export class YouTubeMusicProvider implements MusicProvider {
     const trimmedRange = rangeHeader?.trim();
     let direct = await this.getDirectStreamUrl(sourceId);
     let currentIsFastResolved = this.fastResolvedSourceIds.has(sourceId);
+    let forceSkipFast = false;
+    let sefcRetries = 0;
     let controller = new AbortController();
 
     let upstream: Response | null = null;
-    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    let activeRangePlan: UpstreamRangePlan = {
+      kind: "passthrough",
+      upstreamRange: trimmedRange ?? "",
+      clientRequestedRange: true,
+    };
+    let attempt = 0;
+    while (attempt < maxAttempts) {
+      const chunkSize = direct.httpChunkSize ?? DEFAULT_STREAM_CHUNK_BYTES;
+      const plan = computeUpstreamRangePlan(trimmedRange, direct.contentLength, chunkSize);
+      if (plan === "invalid") {
+        return {
+          statusCode: 416,
+          contentRange:
+            direct.contentLength !== undefined ? `bytes */${direct.contentLength}` : undefined,
+          acceptRanges: "bytes",
+          contentType: direct.contentType,
+          stream: Readable.from([]),
+          cleanup: () => {
+            controller.abort();
+          },
+        };
+      }
+      activeRangePlan = plan;
+
       try {
-        upstream = await fetch(direct.url, {
+        await this.waitForSefcReady(direct, controller.signal);
+        upstream = await this.fetchUpstream(direct.url, {
           headers: {
             ...direct.httpHeaders,
-            ...(trimmedRange ? { Range: trimmedRange } : {}),
+            Range: plan.upstreamRange,
           },
           signal: controller.signal,
         });
@@ -1106,20 +1392,49 @@ export class YouTubeMusicProvider implements MusicProvider {
         break;
       }
 
+      if (
+        upstream?.status === 403 &&
+        direct.requiresSefcDelay &&
+        direct.extractedAtMs !== undefined &&
+        sefcRetries < 2 &&
+        Date.now() - direct.extractedAtMs < this.sefcMaxElapsedMs
+      ) {
+        upstream.body?.cancel().catch(() => {});
+        sefcRetries += 1;
+        if (process.env.NODE_ENV !== "test") {
+          console.log(
+            `[stream] ${sourceId} sefc=1 early 403, waiting ${this.sefcRetryDelayMs}ms (retry ${sefcRetries})`
+          );
+        }
+        try {
+          await sleepMs(this.sefcRetryDelayMs, controller.signal);
+        } catch {
+          throw new StreamUnavailableError();
+        }
+        continue;
+      }
+
       if (process.env.NODE_ENV !== "test") {
         console.warn(
           `[stream] ${sourceId} upstream ${upstream?.status ?? "ERR"} (fast=${currentIsFastResolved}, attempt=${attempt + 1})`
         );
       }
+      upstream?.body?.cancel().catch(() => {});
       this.directStreamCache.delete(sourceId);
       if (currentIsFastResolved) {
         this.fastResolvedSourceIds.delete(sourceId);
+        forceSkipFast = true;
+        if (this.fastStreamCooldownMs > 0) {
+          this.fastStreamCooldownUntil = Date.now() + this.fastStreamCooldownMs;
+        }
       }
-      if (attempt < maxAttempts - 1) {
+      attempt += 1;
+      if (attempt < maxAttempts) {
+        sefcRetries = 0;
         controller = new AbortController();
         direct = await this.getDirectStreamUrl(
           sourceId,
-          currentIsFastResolved ? { skipFastResolver: true } : undefined
+          forceSkipFast ? { skipFastResolver: true } : undefined
         );
         currentIsFastResolved = this.fastResolvedSourceIds.has(sourceId);
         continue;
@@ -1139,21 +1454,111 @@ export class YouTubeMusicProvider implements MusicProvider {
         ? upstreamContentType
         : direct.contentType;
 
+    const firstContentRange = upstream.headers.get("content-range");
+    const totalSize = parseContentRangeTotal(firstContentRange) ?? direct.contentLength;
     const headerLen = upstream.headers.get("content-length");
     const parsedLen = headerLen ? Number(headerLen) : direct.contentLength;
-    const contentLength =
+    const fallbackLength =
       typeof parsedLen === "number" && Number.isFinite(parsedLen) && parsedLen > 0
         ? parsedLen
         : undefined;
 
+    if (activeRangePlan.kind === "bounded" && upstream.status === 206) {
+      const chunkSize = direct.httpChunkSize ?? DEFAULT_STREAM_CHUNK_BYTES;
+      const finalEnd =
+        activeRangePlan.requestedEnd ?? (totalSize !== undefined ? totalSize - 1 : undefined);
+      const firstChunkEnd =
+        parseContentRangeEnd(firstContentRange) ?? activeRangePlan.chunkEnd;
+      const needsMultiChunk = finalEnd !== undefined && firstChunkEnd < finalEnd;
+      const firstBody = upstream.body as unknown as WebReadableStream<Uint8Array>;
+      const streamUrl = direct.url;
+      const streamHeaders = { ...direct.httpHeaders };
+      const streamSignal = controller.signal;
+      const fetchUpstreamChunk = (input: RequestInfo | URL, init?: RequestInit) =>
+        this.fetchUpstream(input, init);
+
+      const stream = needsMultiChunk
+        ? Readable.from(
+            (async function* () {
+              let nextOffset = firstChunkEnd + 1;
+              const initialStream = Readable.fromWeb(firstBody);
+              for await (const chunk of initialStream) {
+                yield chunk;
+              }
+              while (nextOffset <= finalEnd!) {
+                const nextEnd = Math.min(finalEnd!, nextOffset + chunkSize - 1);
+                const nextRes = await fetchUpstreamChunk(streamUrl, {
+                  headers: {
+                    ...streamHeaders,
+                    Range: `bytes=${nextOffset}-${nextEnd}`,
+                  },
+                  signal: streamSignal,
+                });
+                if (!nextRes.ok || !nextRes.body) {
+                  nextRes.body?.cancel().catch(() => {});
+                  throw new Error(`Upstream chunk failed with HTTP ${nextRes.status}`);
+                }
+                let bytesRead = 0;
+                const chunkStream = Readable.fromWeb(
+                  nextRes.body as unknown as WebReadableStream<Uint8Array>
+                );
+                for await (const chunk of chunkStream) {
+                  const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+                  bytesRead += buf.length;
+                  yield chunk;
+                }
+                if (bytesRead <= 0) {
+                  break;
+                }
+                nextOffset += bytesRead;
+              }
+            })()
+          )
+        : Readable.fromWeb(firstBody);
+
+      if (!activeRangePlan.clientRequestedRange) {
+        return {
+          statusCode: 200,
+          acceptRanges: upstream.headers.get("accept-ranges") ?? "bytes",
+          stream,
+          contentType,
+          contentLength: totalSize ?? fallbackLength,
+          cleanup: () => {
+            controller.abort();
+          },
+        };
+      }
+
+      const fullContentRange =
+        totalSize !== undefined && finalEnd !== undefined
+          ? `bytes ${activeRangePlan.requestedStart}-${finalEnd}/${totalSize}`
+          : (firstContentRange ?? undefined);
+      const fullContentLength =
+        finalEnd !== undefined && finalEnd >= activeRangePlan.requestedStart
+          ? finalEnd - activeRangePlan.requestedStart + 1
+          : fallbackLength;
+
+      return {
+        statusCode: 206,
+        contentRange: fullContentRange,
+        acceptRanges: upstream.headers.get("accept-ranges") ?? "bytes",
+        stream,
+        contentType,
+        contentLength: fullContentLength,
+        cleanup: () => {
+          controller.abort();
+        },
+      };
+    }
+
     const stream = Readable.fromWeb(upstream.body as unknown as WebReadableStream<Uint8Array>);
     return {
       statusCode: upstream.status === 206 ? 206 : 200,
-      contentRange: upstream.headers.get("content-range") ?? undefined,
+      contentRange: firstContentRange ?? undefined,
       acceptRanges: upstream.headers.get("accept-ranges") ?? "bytes",
       stream,
       contentType,
-      contentLength,
+      contentLength: fallbackLength,
       cleanup: () => {
         controller.abort();
       },
@@ -1247,6 +1652,8 @@ export class YouTubeMusicProvider implements MusicProvider {
     let fileHandle: fsp.FileHandle | null = null;
 
     try {
+      await this.waitForSefcReady(direct);
+      let sefcRetries = 0;
       for (let chunkCount = 0; chunkCount < maxChunks; chunkCount += 1) {
         const rangeEnd =
           totalSize !== undefined
@@ -1254,19 +1661,36 @@ export class YouTubeMusicProvider implements MusicProvider {
             : offset + DIRECT_DOWNLOAD_CHUNK_BYTES - 1;
         const expectedChunkBytes = rangeEnd - offset + 1;
 
-        const controller = new AbortController();
-        const connectTimer = setTimeout(() => controller.abort(), this.timeoutMs);
         let response: Response;
-        try {
-          response = await fetch(direct.url, {
-            headers: {
-              ...direct.httpHeaders,
-              Range: `bytes=${offset}-${rangeEnd}`,
-            },
-            signal: controller.signal,
-          });
-        } finally {
-          clearTimeout(connectTimer);
+        for (;;) {
+          const controller = new AbortController();
+          const connectTimer = setTimeout(() => controller.abort(), this.timeoutMs);
+          try {
+            response = await this.fetchUpstream(direct.url, {
+              headers: {
+                ...direct.httpHeaders,
+                Range: `bytes=${offset}-${rangeEnd}`,
+              },
+              signal: controller.signal,
+            });
+          } finally {
+            clearTimeout(connectTimer);
+          }
+
+          if (
+            chunkCount === 0 &&
+            response.status === 403 &&
+            direct.requiresSefcDelay &&
+            direct.extractedAtMs !== undefined &&
+            sefcRetries < 2 &&
+            Date.now() - direct.extractedAtMs < this.sefcMaxElapsedMs
+          ) {
+            response.body?.cancel().catch(() => {});
+            sefcRetries += 1;
+            await sleepMs(this.sefcRetryDelayMs);
+            continue;
+          }
+          break;
         }
 
         if (!response.ok || !response.body) {
@@ -1678,10 +2102,15 @@ export function resolveCookiesFilePath(
 
 export function createMusicProvider(appEnv: Env): MusicProvider {
   const cookiesFile = resolveCookiesFilePath(appEnv);
+  if (process.env.NODE_ENV !== "test" && appEnv.YTDLP_PROXY) {
+    console.log(`[stream] proxy enabled: ${redactProxyUrl(appEnv.YTDLP_PROXY)}`);
+  }
   const fastDirectStreamResolver = appEnv.YTMUSIC_INNERTUBE_ENABLED
     ? createFastInnerTubeStreamResolver({
         cookiesFile,
         potProviderUrl: appEnv.YTDLP_POT_PROVIDER_URL,
+        proxyUrl: appEnv.YTDLP_PROXY,
+        warmPotInBackground: process.env.NODE_ENV !== "test",
       })
     : undefined;
   const ytDlpProvider = new YouTubeMusicProvider({
@@ -1690,6 +2119,7 @@ export function createMusicProvider(appEnv: Env): MusicProvider {
     cookiesFile,
     playerClients: appEnv.YTDLP_PLAYER_CLIENTS,
     potProviderUrl: appEnv.YTDLP_POT_PROVIDER_URL,
+    proxyUrl: appEnv.YTDLP_PROXY,
     fastDirectStreamResolver,
   });
 

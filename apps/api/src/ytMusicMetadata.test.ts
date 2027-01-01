@@ -9,6 +9,8 @@ import {
   type InnertubeLike,
   type MetadataProvider,
   YouTubeMusicInnerTubeClient,
+  decodeResponseTextWithCharset,
+  fetchYouTubeSuggestQueries,
   isNoisyExploreTrack,
   parsePlayCountText,
 } from "./services/ytMusicMetadata.js";
@@ -1185,5 +1187,55 @@ describe("YouTubeMusicInnerTubeClient Explore charts & VN mood localization", ()
     const forwardedAlbums = await hybrid.getAlbumsForArtists([], ["Mono"], ["UC_mono_1"]);
     expect(forwardedAlbums).toEqual(albums);
     expect(mockGetAlbumsForArtists).toHaveBeenCalledWith([], ["Mono"], ["UC_mono_1"]);
+  });
+
+  it("decodes ISO-8859-1 YouTube suggest responses without U+FFFD corruption", async () => {
+    // Raw Latin-1 byte 0xE2 ('â') mixed with \u0103 ('ă') and \u01B0 ('ư')
+    const latin1Payload = 'window.google.ac.h(["tr\\u0103ng hoa m\xE2y m\\u01B0a"])';
+    const rawBytes = Uint8Array.from(latin1Payload, (ch) => ch.charCodeAt(0));
+    const fakeResponse = {
+      headers: new Headers({ "content-type": "text/javascript; charset=ISO-8859-1" }),
+      arrayBuffer: async () => rawBytes.buffer.slice(0),
+    };
+
+    const decoded = await decodeResponseTextWithCharset(fakeResponse);
+    expect(decoded).toContain("tr\\u0103ng hoa mây m\\u01B0a");
+    expect(decoded).not.toContain("\uFFFD");
+  });
+
+  it("parses UTF-8 Vietnamese suggestions from fetchYouTubeSuggestQueries and filters U+FFFD", async () => {
+    const suggestFetch = vi.fn(async () =>
+      new Response(
+        JSON.stringify([
+          "trăng hoa mây",
+          [
+            "trăng hoa mây mưa",
+            "trăng hoa m\uFFFDy mưa",
+            "trăng hoa mây mưa remix",
+          ],
+        ]),
+        {
+          status: 200,
+          headers: { "content-type": "text/javascript; charset=UTF-8" },
+        }
+      )
+    ) as unknown as typeof fetch;
+
+    const raw = await fetchYouTubeSuggestQueries("trăng hoa mây", suggestFetch);
+    expect(raw).toEqual([
+      "trăng hoa mây mưa",
+      "trăng hoa m\uFFFDy mưa",
+      "trăng hoa mây mưa remix",
+    ]);
+
+    const client = new YouTubeMusicInnerTubeClient({
+      suggestFetch,
+      innertubeFactory: async () =>
+        ({
+          music: {},
+        }) as unknown as InnertubeLike,
+    });
+    const suggestions = await client.getSearchSuggestions("trăng hoa mây", "youtube");
+    expect(suggestions).toEqual(["trăng hoa mây mưa", "trăng hoa mây mưa remix"]);
   });
 });

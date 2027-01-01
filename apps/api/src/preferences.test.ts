@@ -97,6 +97,16 @@ describe("normalizeRecentSearches", () => {
     expect(result).not.toContain("Extra Overflow");
     expect(result).not.toContain("sơn tùng");
   });
+
+  it("filters out entries containing replacement character U+FFFD while preserving Vietnamese text", () => {
+    const result = normalizeRecentSearches([
+      "trăng hoa m\uFFFDy mưa",
+      "trăng hoa mây mưa",
+      "ánh sáng aza",
+      "b\uFFFDn nhạc hay",
+    ]);
+    expect(result).toEqual(["trăng hoa mây mưa", "ánh sáng aza"]);
+  });
 });
 
 describe("normalizeTasteArtists and normalizeTasteGenres", () => {

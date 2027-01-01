@@ -51,7 +51,7 @@ export function normalizeRecentSearches(items: readonly string[]): string[] {
       continue;
     }
     const trimmed = raw.trim();
-    if (!trimmed) {
+    if (!trimmed || trimmed.includes("\uFFFD")) {
       continue;
     }
     const key = trimmed.toLowerCase();

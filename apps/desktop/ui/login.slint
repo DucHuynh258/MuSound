@@ -1,0 +1,260 @@
+import { Theme } from "theme.slint";
+import { ActionButton, DarkTextInput } from "components.slint";
+import { IconBrandNote } from "icons.slint";
+
+export component LoginView inherits Rectangle {
+    in-out property <string> email: "";
+    in-out property <string> password: "";
+    in-out property <string> display-name: "";
+    in-out property <string> invite-code: "";
+    in-out property <string> api-url: "http://localhost:4000";
+    in-out property <bool> register-mode: false;
+    in property <bool> busy: false;
+    in property <string> error-message: "";
+
+    callback submit-login();
+    callback submit-register();
+    callback enter-offline-mode();
+
+    background: Theme.bg-grouped;
+
+    Flickable {
+        width: 100%;
+        height: 100%;
+        viewport-width: self.width;
+        viewport-height: max(self.height, inner.preferred-height + 48px);
+
+        inner := VerticalLayout {
+            width: min(420px, parent.width - 32px);
+            height: self.preferred-height;
+            x: (parent.width - self.width) / 2;
+            y: max(24px, (parent.height - self.preferred-height) / 2);
+            spacing: 20px;
+
+            // Brand header matching AuthForm.tsx
+            VerticalLayout {
+                spacing: 8px;
+                alignment: center;
+
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 48px;
+                        height: 48px;
+                        border-radius: 14px;
+                        background: Theme.accent;
+                        IconBrandNote {
+                            x: 12px;
+                            y: 12px;
+                            size: 24px;
+                            icon-color: #ffffff;
+                        }
+                    }
+                }
+
+                Text {
+                    text: root.register-mode ? "Tạo tài khoản MuSound" : "Đăng nhập MuSound";
+                    color: Theme.label;
+                    font-size: 26px;
+                    font-weight: 700;
+                    horizontal-alignment: center;
+                }
+
+                Text {
+                    text: root.register-mode
+                        ? "Lưu danh sách phát và thư viện nhạc cá nhân của bạn."
+                        : "Tiếp tục nghe nhạc liền mạch trên mọi thiết bị.";
+                    color: Theme.label-secondary;
+                    font-size: 14px;
+                    horizontal-alignment: center;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Segmented control matching AuthForm.tsx
+            Rectangle {
+                height: 42px;
+                border-radius: 12px;
+                background: Theme.fill-subtle;
+
+                HorizontalLayout {
+                    padding: 4px;
+                    spacing: 4px;
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 8px;
+                        background: !root.register-mode ? Theme.bg-surface : transparent;
+                        animate background { duration: 180ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+                        Text {
+                            text: "Đăng nhập";
+                            color: !root.register-mode ? Theme.label : Theme.label-secondary;
+                            font-size: 14px;
+                            font-weight: !root.register-mode ? 600 : 500;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.register-mode = false; }
+                        }
+                    }
+
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        border-radius: 8px;
+                        background: root.register-mode ? Theme.bg-surface : transparent;
+                        animate background { duration: 180ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+                        Text {
+                            text: "Tạo tài khoản";
+                            color: root.register-mode ? Theme.label : Theme.label-secondary;
+                            font-size: 14px;
+                            font-weight: root.register-mode ? 600 : 500;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.register-mode = true; }
+                        }
+                    }
+                }
+            }
+
+            // Dark grouped form card
+            Rectangle {
+                height: card-vl.preferred-height;
+                border-radius: 16px;
+                background: Theme.bg-surface;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                card-vl := VerticalLayout {
+                    padding: 24px;
+                    spacing: 14px;
+
+                    if root.error-message != "" : Rectangle {
+                        border-radius: 10px;
+                        background: Theme.danger-bg;
+                        border-width: 1px;
+                        border-color: #ff8a9a4d;
+                        HorizontalLayout {
+                            padding: 12px;
+                            Text {
+                                text: root.error-message;
+                                color: Theme.danger-text;
+                                font-size: 13px;
+                                wrap: word-wrap;
+                            }
+                        }
+                    }
+
+                    if root.register-mode : VerticalLayout {
+                        spacing: 6px;
+                        Text { text: "Tên hiển thị"; color: Theme.label; font-size: 13px; font-weight: 500; }
+                        DarkTextInput {
+                            height: 42px;
+                            text <=> root.display-name;
+                            placeholder-text: "Ví dụ: Minh Anh";
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text { text: "Email"; color: Theme.label; font-size: 13px; font-weight: 500; }
+                        DarkTextInput {
+                            height: 42px;
+                            text <=> root.email;
+                            placeholder-text: "ban@example.com";
+                            accepted => {
+                                if (!root.busy) {
+                                    if (root.register-mode) { root.submit-register(); } else { root.submit-login(); }
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 6px;
+                        Text { text: "Mật khẩu"; color: Theme.label; font-size: 13px; font-weight: 500; }
+                        DarkTextInput {
+                            height: 42px;
+                            text <=> root.password;
+                            placeholder-text: root.register-mode ? "Ít nhất 6 ký tự" : "Nhập mật khẩu";
+                            is-password: true;
+                            accepted => {
+                                if (!root.busy) {
+                                    if (root.register-mode) { root.submit-register(); } else { root.submit-login(); }
+                                }
+                            }
+                        }
+                    }
+
+                    if root.register-mode : VerticalLayout {
+                        spacing: 6px;
+                        Text { text: "Mã mời (không bắt buộc)"; color: Theme.label; font-size: 13px; font-weight: 500; }
+                        DarkTextInput {
+                            height: 42px;
+                            text <=> root.invite-code;
+                            placeholder-text: "Không bắt buộc";
+                        }
+                    }
+
+                    ActionButton {
+                        label: root.busy
+                            ? (root.register-mode ? "Đang tạo tài khoản..." : "Đang đăng nhập...")
+                            : (root.register-mode ? "Tạo tài khoản" : "Đăng nhập");
+                        primary: true;
+                        enabled: !root.busy;
+                        height: 44px;
+                        font-size: 15px;
+                        border-radius: 12px;
+                        clicked => {
+                            if (root.register-mode) {
+                                root.submit-register();
+                            } else {
+                                root.submit-login();
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom mode switch prompt matching AuthForm.tsx
+            HorizontalLayout {
+                alignment: center;
+                spacing: 4px;
+                Text {
+                    text: root.register-mode ? "Đã có tài khoản?" : "Chưa có tài khoản?";
+                    color: Theme.label-secondary;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: lnk.preferred-width;
+                    height: 26px;
+                    background: transparent;
+                    lnk := Text {
+                        text: root.register-mode ? "Đăng nhập ngay" : "Tạo tài khoản mới";
+                        color: Theme.accent-text;
+                        font-size: 13px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => { root.register-mode = !root.register-mode; }
+                    }
+                }
+            }
+
+            ActionButton {
+                label: "Nghe nhạc đã tải về";
+                enabled: !root.busy;
+                height: 38px;
+                border-radius: 12px;
+                clicked => { root.enter-offline-mode(); }
+            }
+        }
+    }
+}

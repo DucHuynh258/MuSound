@@ -1,0 +1,525 @@
+import { Theme } from "theme.slint";
+import {
+    ActionButton,
+    DarkTextInput,
+    IconCircleButton,
+    UiLyricCandidate,
+    UiLyricLine,
+} from "components.slint";
+import {
+    IconCrosshair,
+    IconRefresh,
+    IconSearch,
+    IconSliders,
+} from "icons.slint";
+
+export component LyricsPanelContent inherits Rectangle {
+    in property <bool> immersive: false;
+    in property <bool> lyrics-loading: false;
+    in property <string> lyrics-status: ""; // "synced" | "plain" | "instrumental" | "not_found" | ""
+    in property <string> lyrics-source: "";
+    in property <string> lyrics-plain-text: "";
+    in property <string> lyrics-offset-text: "0.0s";
+    in property <[UiLyricLine]> lyric-lines: [];
+    in property <int> active-lyric-index: -1;
+    in-out property <bool> lyrics-search-open: false;
+    in-out property <string> lyrics-search-query: "";
+    in property <bool> lyrics-searching: false;
+    in property <[UiLyricCandidate]> lyric-candidates: [];
+
+    callback refresh-lyrics();
+    callback lyric-line-clicked(int);
+    callback sync-lyric-line(int);
+    callback adjust-lyrics-offset(float);
+    callback reset-lyrics-offset();
+    callback lyrics-search-submitted();
+    callback lyric-candidate-selected(int);
+
+    property <bool> offset-panel-open: false;
+    property <bool> pick-sync-line-mode: false;
+    property <int> scroll-nonce: 0;
+    property <bool> has-nonzero-offset: root.lyrics-offset-text != "" && root.lyrics-offset-text != "0.0s";
+
+    function center-on-y(center-y: length) {
+        if (lyr-flk.height > 0px && lyr-flk.content-height > lyr-flk.height) {
+            lyr-flk.content-y = clamp(
+                lyr-flk.height / 2 - center-y,
+                lyr-flk.height - lyr-flk.content-height,
+                0px
+            );
+        }
+    }
+
+    public function scroll-to-active-lyric(idx: int) {
+        if (root.lyrics-status == "synced" && idx >= 0 && !root.pick-sync-line-mode) {
+            root.scroll-nonce += 1;
+        }
+    }
+
+    background: transparent;
+
+    VerticalLayout {
+        width: 100%;
+        height: 100%;
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 16px;
+        spacing: 10px;
+
+        // Right-aligned toolbar pills: Căn chỉnh / Đổi lời / Refresh
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: end;
+
+            if root.lyrics-status == "synced" : Rectangle {
+                height: 28px;
+                width: off-hl.preferred-width;
+                border-radius: 14px;
+                background: (root.offset-panel-open || root.has-nonzero-offset)
+                    ? (root.immersive ? #ff375f38 : Theme.accent-soft)
+                    : (off-ta.has-hover
+                        ? (root.immersive ? #ffffff28 : Theme.bg-elevated)
+                        : (root.immersive ? #ffffff1a : Theme.bg-surface));
+                border-width: root.immersive ? 0px : 1px;
+                border-color: (root.offset-panel-open || root.has-nonzero-offset)
+                    ? #ff375f66
+                    : Theme.border;
+                off-hl := HorizontalLayout {
+                    padding-left: 11px;
+                    padding-right: 11px;
+                    spacing: 5px;
+                    IconSliders {
+                        y: (parent.height - self.height) / 2;
+                        size: 12px;
+                        icon-color: (root.offset-panel-open || root.has-nonzero-offset)
+                            ? (root.immersive ? #ff99ac : Theme.accent-text)
+                            : (root.immersive ? #ffffff : Theme.label);
+                    }
+                    Text {
+                        text: root.has-nonzero-offset ? "Căn chỉnh (\{root.lyrics-offset-text})" : "Căn chỉnh";
+                        color: (root.offset-panel-open || root.has-nonzero-offset)
+                            ? (root.immersive ? #ff99ac : Theme.accent-text)
+                            : (root.immersive ? #ffffff : Theme.label);
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                off-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.offset-panel-open = !root.offset-panel-open;
+                        if (!root.offset-panel-open) {
+                            root.pick-sync-line-mode = false;
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                height: 28px;
+                width: src-hl.preferred-width;
+                border-radius: 14px;
+                background: root.lyrics-search-open
+                    ? (root.immersive ? #ffffff30 : Theme.fill-subtle)
+                    : (src-ta.has-hover
+                        ? (root.immersive ? #ffffff28 : Theme.bg-elevated)
+                        : (root.immersive ? #ffffff1a : Theme.bg-surface));
+                border-width: root.immersive ? 0px : 1px;
+                border-color: Theme.border;
+                src-hl := HorizontalLayout {
+                    padding-left: 11px;
+                    padding-right: 11px;
+                    spacing: 5px;
+                    IconSearch {
+                        y: (parent.height - self.height) / 2;
+                        size: 12px;
+                        icon-color: root.immersive ? #ffffff : Theme.label;
+                    }
+                    Text {
+                        text: "Đổi lời";
+                        color: root.immersive ? #ffffff : Theme.label;
+                        font-size: 11px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                src-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.lyrics-search-open = !root.lyrics-search-open;
+                        if (root.lyrics-search-open) {
+                            root.offset-panel-open = false;
+                            root.pick-sync-line-mode = false;
+                        }
+                    }
+                }
+            }
+
+            IconCircleButton {
+                size: 28px;
+                default-bg: root.immersive ? #ffffff14 : Theme.bg-surface;
+                hover-bg: root.immersive ? #ffffff28 : Theme.bg-elevated;
+                ring-width: root.immersive ? 0px : 1px;
+                ring-color: Theme.border;
+                clicked => { root.refresh-lyrics(); }
+                IconRefresh {
+                    x: 7px;
+                    y: 7px;
+                    size: 13px;
+                    icon-color: root.immersive ? #ffffffd0 : Theme.label-secondary;
+                }
+            }
+        }
+
+        // Offset controls & tap-to-sync (toggled via Căn chỉnh)
+        if root.offset-panel-open && root.lyrics-status == "synced" : Rectangle {
+            border-radius: 12px;
+            background: root.immersive ? #ffffff14 : Theme.bg-surface;
+            border-width: root.immersive ? 0px : 1px;
+            border-color: Theme.border;
+
+            VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 8px;
+                spacing: 8px;
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    ActionButton {
+                        horizontal-stretch: 0;
+                        label: "-0.5s";
+                        height: 26px;
+                        min-width: 44px;
+                        pad-h: 8px;
+                        font-size: 11px;
+                        subtle: true;
+                        clicked => { root.adjust-lyrics-offset(-0.5); }
+                    }
+                    Text {
+                        text: root.lyrics-offset-text;
+                        color: root.immersive ? #ffffff : Theme.label;
+                        font-size: 12px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        min-width: 44px;
+                        horizontal-alignment: center;
+                    }
+                    ActionButton {
+                        horizontal-stretch: 0;
+                        label: "+0.5s";
+                        height: 26px;
+                        min-width: 44px;
+                        pad-h: 8px;
+                        font-size: 11px;
+                        subtle: true;
+                        clicked => { root.adjust-lyrics-offset(0.5); }
+                    }
+                    ActionButton {
+                        horizontal-stretch: 0;
+                        label: "Đặt lại";
+                        height: 26px;
+                        min-width: 52px;
+                        pad-h: 8px;
+                        font-size: 11px;
+                        subtle: true;
+                        enabled: root.has-nonzero-offset;
+                        clicked => { root.reset-lyrics-offset(); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Rectangle {
+                        horizontal-stretch: 0;
+                        height: 28px;
+                        width: pick-hl.preferred-width;
+                        border-radius: 9px;
+                        background: root.pick-sync-line-mode
+                            ? Theme.accent-fill
+                            : (pick-ta.has-hover
+                                ? (root.immersive ? #ffffff28 : Theme.bg-surface-hover)
+                                : (root.immersive ? #ffffff1a : Theme.fill-subtle));
+                        pick-hl := HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            IconCrosshair {
+                                y: (parent.height - self.height) / 2;
+                                size: 13px;
+                                icon-color: root.pick-sync-line-mode
+                                    ? #ffffff
+                                    : (root.immersive ? #ffffff : Theme.label);
+                            }
+                            Text {
+                                text: "Chọn câu đang hát";
+                                color: root.pick-sync-line-mode
+                                    ? #ffffff
+                                    : (root.immersive ? #ffffff : Theme.label);
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                        pick-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.pick-sync-line-mode = !root.pick-sync-line-mode; }
+                        }
+                    }
+                }
+
+                if root.pick-sync-line-mode : Text {
+                    text: "Bấm vào câu ca sĩ đang hát để khớp ngay";
+                    color: root.immersive ? #ff99ac : Theme.accent-text;
+                    font-size: 11px;
+                    font-weight: 600;
+                    wrap: word-wrap;
+                }
+            }
+        }
+
+        // Manual lyrics search box
+        if root.lyrics-search-open : VerticalLayout {
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 6px;
+                DarkTextInput {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    height: 34px;
+                    bg: root.immersive ? #00000088 : Theme.bg-input;
+                    font-size: 13px;
+                    show-search-icon: false;
+                    show-clear: true;
+                    text <=> root.lyrics-search-query;
+                    placeholder-text: "Nhập tên bài hát hoặc nghệ sĩ...";
+                    accepted => { root.lyrics-search-submitted(); }
+                }
+                ActionButton {
+                    horizontal-stretch: 0;
+                    label: root.lyrics-searching ? "..." : "Tìm";
+                    primary: true;
+                    height: 34px;
+                    min-width: 46px;
+                    pad-h: 10px;
+                    font-size: 12px;
+                    enabled: !root.lyrics-searching;
+                    clicked => { root.lyrics-search-submitted(); }
+                }
+            }
+            if root.lyric-candidates.length > 0 : lc-flk := Flickable {
+                height: 140px;
+                interactive: true;
+                content-width: self.width;
+                content-height: lc-vl.preferred-height;
+                lc-vl := VerticalLayout {
+                    width: lc-flk.width;
+                    spacing: 4px;
+                    for cand[idx] in root.lyric-candidates : Rectangle {
+                        height: 44px;
+                        border-radius: 10px;
+                        background: lc-ta.has-hover
+                            ? (root.immersive ? #ffffff22 : Theme.bg-surface-hover)
+                            : (root.immersive ? #ffffff10 : Theme.bg-elevated);
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                preferred-width: 0px;
+                                alignment: center;
+                                Text {
+                                    min-width: 0px;
+                                    preferred-width: 0px;
+                                    text: cand.track-name;
+                                    color: root.immersive ? #ffffff : Theme.label;
+                                    font-size: 12px;
+                                    font-weight: 600;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    min-width: 0px;
+                                    preferred-width: 0px;
+                                    text: cand.artist-name;
+                                    color: root.immersive ? #ffffffa0 : Theme.label-secondary;
+                                    font-size: 11px;
+                                    overflow: elide;
+                                }
+                            }
+                            Text {
+                                text: cand.status == "synced" ? "Đồng bộ" : "Lời thường";
+                                color: cand.status == "synced"
+                                    ? (root.immersive ? Theme.accent : Theme.accent-text)
+                                    : (root.immersive ? #ffffff99 : Theme.label-secondary);
+                                font-size: 10px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: cand.duration-text;
+                                color: root.immersive ? #ffffff88 : Theme.label-muted;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        lc-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.lyric-candidate-selected(idx); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Body states stacked in one container so lyr-flk stays in scope for auto-scroll
+        lyr-body := Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+
+            if root.lyrics-loading : Text {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                text: "Đang tải lời bài hát...";
+                color: root.immersive ? #ffffffa8 : Theme.label-secondary;
+                font-size: 14px;
+            }
+
+            if !root.lyrics-loading && root.lyrics-status == "instrumental" : Text {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                text: "Đây là bản nhạc không lời.";
+                color: root.immersive ? #ffffffb8 : Theme.label-secondary;
+                font-size: 15px;
+            }
+
+            if !root.lyrics-loading && root.lyrics-status == "not_found" : Text {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                text: "Chưa tìm thấy lời bài hát. Hãy thử bấm 'Đổi lời' để tìm thủ công.";
+                color: root.immersive ? #ffffffa8 : Theme.label-secondary;
+                font-size: 14px;
+                wrap: word-wrap;
+            }
+
+            // Synced lyrics with exact active-line vertical centering
+            lyr-flk := Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                visible: !root.lyrics-loading && root.lyrics-status == "synced";
+                interactive: true;
+                content-width: self.width;
+                content-height: max(self.height, lyr-vl.preferred-height);
+
+                lyr-vl := VerticalLayout {
+                    x: 0px;
+                    y: 0px;
+                    width: lyr-flk.width;
+                    padding-top: max(24px, lyr-body.height / 2);
+                    padding-bottom: max(24px, lyr-body.height / 2);
+                    spacing: 6px;
+                    alignment: start;
+
+                    for line in root.lyric-lines : Rectangle {
+                        property <bool> is-curr: line.is-active;
+                        property <length> own-center-y: self.y + self.height / 2;
+                        property <int> sync-nonce: root.scroll-nonce;
+
+                        changed is-curr => {
+                            if (self.is-curr && !root.pick-sync-line-mode && !root.lyrics-search-open && root.lyrics-status == "synced") {
+                                root.center-on-y(self.y + self.height / 2);
+                            }
+                        }
+                        changed own-center-y => {
+                            if (self.is-curr && !root.pick-sync-line-mode && !root.lyrics-search-open && root.lyrics-status == "synced") {
+                                root.center-on-y(self.y + self.height / 2);
+                            }
+                        }
+                        changed sync-nonce => {
+                            if (self.is-curr && !root.pick-sync-line-mode && !root.lyrics-search-open && root.lyrics-status == "synced") {
+                                root.center-on-y(self.y + self.height / 2);
+                            }
+                        }
+
+                        height: lyr-txt.preferred-height + 16px;
+                        border-radius: 12px;
+                        background: line.is-active
+                            ? (root.immersive ? #ffffff22 : Theme.accent-soft)
+                            : (ll-ta.has-hover
+                                ? (root.immersive ? #ffffff10 : Theme.fill-subtle)
+                                : transparent);
+                        border-width: root.pick-sync-line-mode ? 1px : 0px;
+                        border-color: root.pick-sync-line-mode ? #ff375f70 : transparent;
+                        clip: true;
+                        animate background { duration: 200ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+
+                        // 3.5px crimson left indicator bar on active lyric line
+                        if line.is-active : Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            width: 3.5px;
+                            height: parent.height;
+                            background: Theme.accent;
+                        }
+
+                        lyr-txt := Text {
+                            x: 14px;
+                            y: 8px;
+                            width: max(0px, parent.width - 28px);
+                            text: line.text;
+                            color: line.is-active
+                                ? (root.immersive ? #ffffff : Theme.label)
+                                : (root.immersive ? #ffffff88 : Theme.label-secondary);
+                            font-size: line.is-active ? 17px : 15px;
+                            font-weight: line.is-active ? 700 : 600;
+                            wrap: word-wrap;
+                            animate color, font-size { duration: 220ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                        }
+
+                        ll-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                if (root.pick-sync-line-mode) {
+                                    root.pick-sync-line-mode = false;
+                                    root.sync-lyric-line(line.index);
+                                } else {
+                                    root.lyric-line-clicked(line.index);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if !root.lyrics-loading && root.lyrics-status == "plain" : pln-flk := Flickable {
+                x: 0px;
+                y: 0px;
+                width: parent.width;
+                height: parent.height;
+                interactive: true;
+                content-width: self.width;
+                content-height: max(self.height, pln-txt.preferred-height + 16px);
+
+                pln-txt := Text {
+                    width: pln-flk.width;
+                    text: root.lyrics-plain-text;
+                    color: root.immersive ? #ffffffd8 : Theme.label;
+                    font-size: 15px;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+}

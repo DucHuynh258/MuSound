@@ -1,0 +1,873 @@
+import { Theme } from "theme.slint";
+import {
+    ArtworkBox,
+    IconCircleButton,
+    MoodChip,
+    PlayPauseMorphIcon,
+    SeekBar,
+    UiLyricCandidate,
+    UiLyricLine,
+    UiTrack,
+    UiWaveformBar,
+    VolumeSlider,
+} from "components.slint";
+import { LyricsPanelContent } from "lyrics_panel.slint";
+import { QueuePanelContent, UiQueueItem } from "queue_panel.slint";
+import {
+    IconBan,
+    IconCheck,
+    IconClose,
+    IconDownload,
+    IconEllipsis,
+    IconHeart,
+    IconListMusic,
+    IconMoon,
+    IconPause,
+    IconPlay,
+    IconPlaylistAdd,
+    IconQuote,
+    IconRadio,
+    IconRepeat,
+    IconRepeatOne,
+    IconShuffle,
+    IconSkipBack,
+    IconSkipForward,
+} from "icons.slint";
+
+export component NowPlayingView inherits Rectangle {
+    in property <bool> open: false;
+    in property <bool> has-current-track: false;
+    in property <string> track-title: "";
+    in property <string> track-artist: "";
+    in property <image> track-artwork;
+    in property <bool> track-has-artwork: false;
+    in property <color> ambient-top: #3a1826;
+    in property <color> ambient-mid: #24191e;
+    in property <color> ambient-bot: #121416;
+    in property <bool> track-liked: false;
+    in property <bool> track-local: false;
+    in property <bool> track-offline: false;
+    in property <bool> track-downloading: false;
+    in property <int> track-download-progress: 0;
+    in property <color> ambient-color: #3a1826;
+    in property <bool> is-playing: false;
+    in property <bool> is-buffering: false;
+    in property <bool> is-shuffled: false;
+    in property <string> repeat-mode: "off";
+    in property <bool> autoplay-enabled: true;
+    in property <bool> autoplay-fetching: false;
+    in property <string> discovery-mode: "balanced";
+    in property <string> radio-seed-title: "";
+    in property <string> sleep-timer-mode: "off";
+    in property <string> sleep-timer-label: "";
+    in property <bool> sleep-timer-open: false;
+    in property <float> progress: 0.0;
+    in property <string> elapsed-text: "0:00";
+    in property <string> remaining-text: "-0:00";
+    in property <string> duration-text: "0:00";
+    in property <int> upcoming-count: 0;
+    in property <float> volume: 0.85;
+    in property <bool> is-muted: false;
+    in property <[UiWaveformBar]> waveform-bars: [];
+    in property <[UiQueueItem]> user-upcoming-items: [];
+    in property <[UiQueueItem]> auto-upcoming-items: [];
+
+    // Lyrics
+    in-out property <string> active-panel: "lyrics"; // "lyrics" | "queue" | "none"
+    in property <bool> lyrics-loading: false;
+    in property <string> lyrics-status: ""; // "synced" | "plain" | "instrumental" | "not_found" | ""
+    in property <string> lyrics-source: "";
+    in property <string> lyrics-plain-text: "";
+    in property <string> lyrics-offset-text: "0.0s";
+    in property <[UiLyricLine]> lyric-lines: [];
+    in property <int> active-lyric-index: -1;
+    in-out property <bool> lyrics-search-open: false;
+    in-out property <string> lyrics-search-query: "";
+    in property <bool> lyrics-searching: false;
+    in property <[UiLyricCandidate]> lyric-candidates: [];
+
+    // Dock flight start geometry (supplied by AppWindow)
+    in property <length> dock-bar-x: 280px;
+    in property <length> dock-bar-y: 702px;
+    in property <length> dock-bar-w: 920px;
+    in property <length> dock-thumb-x: 296px;
+    in property <length> dock-thumb-y: 721px;
+
+    property <bool> more-menu-open: false;
+    property <string> last-panel: "lyrics";
+
+    changed active-panel => {
+        if (root.active-panel == "lyrics" || root.active-panel == "queue") {
+            root.last-panel = root.active-panel;
+        }
+    }
+
+    public function scroll-to-active-lyric(idx: int) {
+        np-lyrics.scroll-to-active-lyric(idx);
+    }
+
+    callback close-requested();
+    callback panel-selected(string);
+    callback toggle-play-pause();
+    callback prev-track();
+    callback next-track();
+    callback toggle-shuffle();
+    callback cycle-repeat();
+    callback toggle-autoplay();
+    callback toggle-like();
+    callback download-current();
+    callback playlist-add-current();
+    callback start-radio-current();
+    callback dislike-current();
+    callback seek-requested(float);
+    callback volume-changed(float);
+    callback mute-toggled();
+    callback discovery-mode-changed(string);
+    callback clear-radio-seed();
+    callback toggle-sleep-timer();
+    callback queue-item-clicked(int);
+    callback queue-item-removed(int);
+    callback queue-move-up(int);
+    callback queue-move-down(int);
+    callback queue-clear-upcoming();
+    callback queue-refresh-autoplay();
+    callback queue-item-radio(int);
+    callback queue-item-dislike(int);
+    callback queue-item-download(int);
+
+    callback refresh-lyrics();
+    callback lyric-line-clicked(int);
+    callback sync-lyric-line(int);
+    callback adjust-lyrics-offset(float);
+    callback reset-lyrics-offset();
+    callback lyrics-search-submitted();
+    callback lyric-candidate-selected(int);
+
+    property <color> smooth-ambient: root.ambient-color;
+    property <color> smooth-top: root.is-playing ? root.ambient-top : root.ambient-top.darker(0.28);
+    property <color> smooth-mid: root.is-playing ? root.ambient-mid : root.ambient-mid.darker(0.28);
+    property <color> smooth-bot: root.is-playing ? root.ambient-bot : root.ambient-bot.darker(0.22);
+    animate smooth-ambient { duration: 600ms; easing: ease-in-out; }
+    animate smooth-top { duration: 550ms; easing: ease-in-out; }
+    animate smooth-mid { duration: 550ms; easing: ease-in-out; }
+    animate smooth-bot { duration: 550ms; easing: ease-in-out; }
+
+    // Dock flight master progress (0 = collapsed into NowPlayingBar, 1 = full screen)
+    property <float> dock-t: root.open ? 1.0 : 0.0;
+    animate dock-t { duration: 320ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+    property <bool> is-flying: root.dock-t > 0.005 && root.dock-t < 0.995;
+    out property <bool> dock-active: root.dock-t > 0.04;
+    property <float> content-alpha: clamp((root.dock-t - 0.25) / 0.75, 0.0, 1.0);
+
+    // Deterministic 2-column stage geometry (zero reflow, exact artwork flight landing)
+    property <bool> panel-open: root.active-panel != "none";
+    property <string> rendered-panel: root.last-panel;
+    property <float> panel-t: root.panel-open ? 1.0 : 0.0;
+    animate panel-t { duration: 300ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+    property <length> stage-w: min(1040px, root.width - 96px);
+    property <length> stage-h: min(640px, root.height - 120px);
+    property <length> stage-x: (root.width - root.stage-w) / 2;
+    property <length> stage-y: (root.height - root.stage-h) / 2;
+    property <length> panel-gap: root.width < 1020px ? 28px : 44px;
+    property <length> panel-w: min(440px, max(340px, root.stage-w * 0.42));
+    property <length> left-w: min(440px, root.stage-w - root.panel-w - root.panel-gap);
+    property <length> left-x-closed: root.stage-x + (root.stage-w - root.left-w) / 2;
+    property <length> left-x-open: root.stage-x + (root.stage-w - (root.left-w + root.panel-gap + root.panel-w)) / 2;
+    property <length> left-x: root.left-x-closed + (root.left-x-open - root.left-x-closed) * root.panel-t;
+    property <length> right-x: root.left-x-open + root.left-w + root.panel-gap;
+
+    property <length> slot-size: min(320px, max(180px, root.height - 340px));
+    property <float> art-scale: root.is-playing ? 1.0 : 0.86;
+    animate art-scale { duration: 420ms; easing: cubic-bezier(0.22, 1.12, 0.36, 1.0); }
+    property <length> art-size: root.slot-size * root.art-scale;
+    property <length> left-content-y: root.stage-y + max(0px, (root.stage-h - (root.slot-size + 240px)) / 2);
+    property <length> hero-x: root.left-x + (root.left-w - root.art-size) / 2;
+    property <length> hero-y: root.left-content-y + (root.slot-size - root.art-size) / 2;
+
+    property <float> halo-scale: root.is-playing ? 1.04 : 0.90;
+    animate halo-scale { duration: 420ms; easing: cubic-bezier(0.22, 1.12, 0.36, 1.0); }
+
+    visible: root.dock-t > 0.005;
+    background: transparent;
+
+    // Opaque Morphing Shell expanding smoothly from the NowPlayingBar rect (zero full-screen overdraw)
+    Rectangle {
+        x: root.dock-bar-x * (1.0 - root.dock-t);
+        y: root.dock-bar-y * (1.0 - root.dock-t);
+        width: root.dock-bar-w + (root.width - root.dock-bar-w) * root.dock-t;
+        height: 82px + (root.height - 82px) * root.dock-t;
+        border-radius: 16px * (1.0 - root.dock-t);
+        opacity: 1.0;
+        background: #141416;
+        border-width: root.is-flying ? 1px : 0px;
+        border-color: #ffffff24;
+        clip: true;
+
+        // Window-anchored canvas inside the morphing shell (1 single opaque 3-stop gradient layer)
+        Rectangle {
+            x: -parent.x;
+            y: -parent.y;
+            width: root.width;
+            height: root.height;
+            background: @linear-gradient(150deg, root.smooth-top 0%, root.smooth-mid 48%, root.smooth-bot 100%);
+
+            // Content Layer (fades in slightly after shell begins expanding)
+            Rectangle {
+                width: 100%;
+                height: 100%;
+                opacity: root.content-alpha;
+                background: transparent;
+
+                // Swallow background clicks
+                TouchArea {
+                    clicked => { root.more-menu-open = false; }
+                }
+
+                // ========= LEFT COLUMN: Artwork + Metadata + Scrubber + Transport + Volume =========
+                VerticalLayout {
+                    x: root.left-x;
+                    y: root.left-content-y + 20px * (1.0 - root.content-alpha);
+                    width: root.left-w;
+                    alignment: start;
+                    spacing: 18px;
+
+                    // Artwork slot with spring Play/Pause scale & fast rounded-rect ambient glow
+                    Rectangle {
+                        width: parent.width;
+                        height: root.slot-size;
+                        background: transparent;
+
+                        // Fast ambient glow behind artwork (no per-pixel radial-gradient sqrt)
+                        Rectangle {
+                            property <length> halo-sz: (root.slot-size + 28px) * root.halo-scale;
+                            x: (parent.width - self.halo-sz) / 2;
+                            y: (parent.height - self.halo-sz) / 2;
+                            width: self.halo-sz;
+                            height: self.halo-sz;
+                            border-radius: 28px;
+                            background: root.smooth-top;
+                            opacity: root.is-playing ? 0.34 : 0.14;
+                            animate opacity { duration: 420ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+                        }
+
+                        // Drop shadow layer scaled with artwork
+                        Rectangle {
+                            x: (parent.width - root.art-size) / 2 + 6px;
+                            y: (parent.height - root.art-size) / 2 + 12px;
+                            width: max(0px, root.art-size - 12px);
+                            height: root.art-size;
+                            border-radius: 20px;
+                            background: #00000070;
+                            opacity: root.is-flying ? 0.0 : 1.0;
+                        }
+
+                        ArtworkBox {
+                            x: (parent.width - root.art-size) / 2;
+                            y: (parent.height - root.art-size) / 2;
+                            width: root.art-size;
+                            height: root.art-size;
+                            size: root.art-size;
+                            radius: 16px;
+                            artwork: root.track-artwork;
+                            has-artwork: root.track-has-artwork;
+                            opacity: root.is-flying ? 0.0 : 1.0;
+                        }
+                    }
+
+            // Metadata + Heart + "..." More Menu button
+            HorizontalLayout {
+                spacing: 10px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    min-width: 0px;
+                    preferred-width: 0px;
+                    spacing: 3px;
+                    Text {
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        text: root.has-current-track ? root.track-title : "Chưa phát bài hát nào";
+                        color: #ffffff;
+                        font-size: 22px;
+                        font-weight: 700;
+                        overflow: elide;
+                    }
+                    Text {
+                        min-width: 0px;
+                        preferred-width: 0px;
+                        text: root.is-buffering
+                            ? "Đang tải bài hát..."
+                            : (root.has-current-track ? root.track-artist : "Chọn một bài hát để bắt đầu");
+                        color: #ffffffa8;
+                        font-size: 16px;
+                        overflow: elide;
+                    }
+                }
+
+                if root.has-current-track : HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 8px;
+                    y: (parent.height - self.height) / 2;
+                    height: 32px;
+
+                    if !root.track-local : IconCircleButton {
+                        size: 32px;
+                        hover-bg: Theme.glass-clear;
+                        clicked => { root.toggle-like(); }
+                        IconHeart {
+                            x: 7px;
+                            y: 7px;
+                            size: 18px;
+                            filled: root.track-liked;
+                            icon-color: root.track-liked ? Theme.accent : #ffffffd8;
+                        }
+                    }
+
+                    IconCircleButton {
+                        size: 32px;
+                        default-bg: root.more-menu-open ? #ffffff36 : #ffffff1f;
+                        hover-bg: Theme.glass-clear-hover;
+                        clicked => { root.more-menu-open = !root.more-menu-open; }
+                        IconEllipsis {
+                            x: 7px;
+                            y: 7px;
+                            size: 18px;
+                            icon-color: root.sleep-timer-mode != "off" ? Theme.accent : #ffffff;
+                        }
+                    }
+                }
+            }
+
+            // Compact inline popover row when "..." is toggled
+            Rectangle {
+                property <bool> shown: root.more-menu-open && root.has-current-track;
+                height: self.shown ? 44px : 0px;
+                opacity: self.shown ? 1.0 : 0.0;
+                visible: self.opacity > 0.01 || self.height > 1px;
+                border-radius: 12px;
+                background: #0a0a0cb8;
+                border-width: 1px;
+                border-color: #ffffff1f;
+                clip: true;
+                animate height, opacity { duration: 200ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 4px;
+                    alignment: space-between;
+
+                    if !root.track-local : Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: dl-ta.has-hover ? #ffffff1f : transparent;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            if root.track-offline : IconCheck { y: (parent.height - self.height) / 2; size: 13px; icon-color: Theme.success; }
+                            if !root.track-offline : IconDownload { y: (parent.height - self.height) / 2; size: 13px; icon-color: #ffffff; }
+                            Text {
+                                text: root.track-downloading ? "\{root.track-download-progress}%" : (root.track-offline ? "Đã tải" : "Tải về");
+                                color: #ffffff;
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                        dl-ta := TouchArea {
+                            enabled: !root.track-downloading;
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.download-current(); root.more-menu-open = false; }
+                        }
+                    }
+
+                    if !root.track-local : Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: pl-ta.has-hover ? #ffffff1f : transparent;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            IconPlaylistAdd { y: (parent.height - self.height) / 2; size: 13px; icon-color: #ffffff; }
+                            Text { text: "Playlist"; color: #ffffff; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                        }
+                        pl-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.playlist-add-current(); root.more-menu-open = false; }
+                        }
+                    }
+
+                    if !root.track-local : Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: rd-ta.has-hover ? #ffffff1f : transparent;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            IconRadio { y: (parent.height - self.height) / 2; size: 13px; icon-color: root.radio-seed-title != "" ? Theme.accent : #ffffff; }
+                            Text { text: "Radio"; color: #ffffff; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                        }
+                        rd-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.start-radio-current(); root.more-menu-open = false; }
+                        }
+                    }
+
+                    if !root.track-local : Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: ds-ta.has-hover ? #ffffff1f : transparent;
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            IconBan { y: (parent.height - self.height) / 2; size: 13px; icon-color: #ffffffcc; }
+                            Text { text: "Ẩn bài"; color: #ffffffcc; font-size: 11px; font-weight: 600; vertical-alignment: center; }
+                        }
+                        ds-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.dislike-current(); root.more-menu-open = false; }
+                        }
+                    }
+
+                    Rectangle {
+                        height: 30px;
+                        border-radius: 8px;
+                        background: root.sleep-timer-mode != "off"
+                            ? #d61a4038
+                            : (st-menu-ta.has-hover ? #ffffff1f : transparent);
+                        horizontal-stretch: 1;
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            IconMoon {
+                                y: (parent.height - self.height) / 2;
+                                size: 13px;
+                                icon-color: root.sleep-timer-mode != "off" ? Theme.accent : #ffffff;
+                            }
+                            Text {
+                                text: root.sleep-timer-mode != "off" ? root.sleep-timer-label : "Hẹn giờ";
+                                color: root.sleep-timer-mode != "off" ? Theme.accent : #ffffff;
+                                font-size: 11px;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                        st-menu-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.toggle-sleep-timer();
+                                root.more-menu-open = false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Sleek horizontal white scrubber matching final_step_103.png
+            VerticalLayout {
+                spacing: 4px;
+                SeekBar {
+                    progress: root.progress;
+                    interactive: root.has-current-track;
+                    immersive: true;
+                    seek-requested(ratio) => { root.seek-requested(ratio); }
+                }
+                HorizontalLayout {
+                    Text {
+                        text: root.elapsed-text;
+                        color: #ffffffb8;
+                        font-size: 12px;
+                        horizontal-stretch: 1;
+                    }
+                    Text {
+                        text: root.remaining-text != "" ? root.remaining-text : root.duration-text;
+                        color: #ffffffb8;
+                        font-size: 12px;
+                        horizontal-alignment: right;
+                    }
+                }
+            }
+
+            // Transport controls: pure-white Play/Pause glyph with NO circle fill
+            HorizontalLayout {
+                alignment: center;
+                spacing: 22px;
+
+                IconCircleButton {
+                    size: 38px;
+                    y: (parent.height - self.height) / 2;
+                    hover-bg: Theme.glass-clear;
+                    clicked => { root.toggle-shuffle(); }
+                    IconShuffle {
+                        x: 10px;
+                        y: 10px;
+                        size: 18px;
+                        icon-color: root.is-shuffled ? Theme.accent : #ffffffaa;
+                    }
+                }
+
+                IconCircleButton {
+                    size: 46px;
+                    y: (parent.height - self.height) / 2;
+                    enabled: root.has-current-track;
+                    hover-bg: Theme.glass-clear;
+                    clicked => { root.prev-track(); }
+                    IconSkipBack {
+                        x: 11px;
+                        y: 11px;
+                        size: 24px;
+                        icon-color: #ffffff;
+                    }
+                }
+
+                Rectangle {
+                    property <length> vis-sz: !root.has-current-track
+                        ? 60px
+                        : (np-pl.pressed ? 52px : (np-pl.has-hover ? 64px : 60px));
+                    animate vis-sz { duration: 220ms; easing: cubic-bezier(0.22, 1.18, 0.36, 1.0); }
+
+                    width: 64px;
+                    height: 64px;
+                    background: transparent;
+
+                    Rectangle {
+                        x: (parent.width - parent.vis-sz) / 2;
+                        y: (parent.height - parent.vis-sz) / 2;
+                        width: parent.vis-sz;
+                        height: parent.vis-sz;
+                        border-radius: parent.vis-sz / 2;
+                        background: !root.has-current-track
+                            ? transparent
+                            : (np-pl.pressed ? #ffffff24 : np-pl.has-hover ? #ffffff18 : transparent);
+                        animate background { duration: 160ms; easing: cubic-bezier(0.32, 0.72, 0.0, 1.0); }
+                    }
+
+                    PlayPauseMorphIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        size: 34px;
+                        is-playing: root.is-playing;
+                        icon-color: root.has-current-track ? #ffffff : #ffffff66;
+                    }
+
+                    np-pl := TouchArea {
+                        enabled: root.has-current-track;
+                        mouse-cursor: root.has-current-track ? MouseCursor.pointer : MouseCursor.default;
+                        clicked => { root.toggle-play-pause(); }
+                    }
+                }
+
+                IconCircleButton {
+                    size: 46px;
+                    y: (parent.height - self.height) / 2;
+                    enabled: root.has-current-track;
+                    hover-bg: Theme.glass-clear;
+                    clicked => { root.next-track(); }
+                    IconSkipForward {
+                        x: 11px;
+                        y: 11px;
+                        size: 24px;
+                        icon-color: #ffffff;
+                    }
+                }
+
+                IconCircleButton {
+                    size: 38px;
+                    y: (parent.height - self.height) / 2;
+                    hover-bg: Theme.glass-clear;
+                    clicked => { root.cycle-repeat(); }
+                    if root.repeat-mode == "one" : IconRepeatOne {
+                        x: 10px;
+                        y: 10px;
+                        size: 18px;
+                        icon-color: Theme.accent;
+                    }
+                    if root.repeat-mode != "one" : IconRepeat {
+                        x: 10px;
+                        y: 10px;
+                        size: 18px;
+                        icon-color: root.repeat-mode == "all" ? Theme.accent : #ffffffaa;
+                    }
+                }
+            }
+
+            // Full-width volume slider flanked by low/max speakers
+            VolumeSlider {
+                volume: root.volume;
+                muted: root.is-muted;
+                immersive: true;
+                show-max-icon: true;
+                volume-changed(v) => { root.volume-changed(v); }
+                mute-toggled => { root.mute-toggled(); }
+            }
+        }
+
+        // ========= RIGHT COLUMN: Rounded-3xl Dark Translucent Lyrics / Queue Card =========
+        Rectangle {
+            visible: root.panel-t > 0.01;
+            x: root.right-x + 22px * (1.0 - root.panel-t);
+            y: root.stage-y + 20px * (1.0 - root.content-alpha);
+            width: root.panel-w;
+            height: root.stage-h;
+            opacity: root.panel-t;
+            border-radius: 24px;
+            background: #0a0a0c88;
+            border-width: 1px;
+            border-color: #ffffff1f;
+            clip: true;
+
+            // ---- LYRICS PANEL (kept mounted for smooth swap & lyric auto-scroll) ----
+            VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                opacity: root.rendered-panel == "lyrics" ? 1.0 : 0.0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: 200ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+                // Header matching final_step_103.png
+                VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 16px;
+                    padding-bottom: 14px;
+                    spacing: 2px;
+                    Text {
+                        text: "Lời bài hát";
+                        color: #ffffff;
+                        font-size: 15px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: root.has-current-track
+                            ? "\{root.track-title} · \{root.track-artist}"
+                            : "Chưa phát bài hát";
+                        color: #ffffffb0;
+                        font-size: 12px;
+                        overflow: elide;
+                    }
+                }
+
+                Rectangle { height: 1px; background: #ffffff1a; }
+
+                np-lyrics := LyricsPanelContent {
+                    vertical-stretch: 1;
+                    immersive: true;
+                    lyrics-loading: root.lyrics-loading;
+                    lyrics-status: root.lyrics-status;
+                    lyrics-source: root.lyrics-source;
+                    lyrics-plain-text: root.lyrics-plain-text;
+                    lyrics-offset-text: root.lyrics-offset-text;
+                    lyric-lines: root.lyric-lines;
+                    active-lyric-index: root.active-lyric-index;
+                    lyrics-search-open <=> root.lyrics-search-open;
+                    lyrics-search-query <=> root.lyrics-search-query;
+                    lyrics-searching: root.lyrics-searching;
+                    lyric-candidates: root.lyric-candidates;
+                    refresh-lyrics => { root.refresh-lyrics(); }
+                    lyric-line-clicked(idx) => { root.lyric-line-clicked(idx); }
+                    sync-lyric-line(idx) => { root.sync-lyric-line(idx); }
+                    adjust-lyrics-offset(d) => { root.adjust-lyrics-offset(d); }
+                    reset-lyrics-offset => { root.reset-lyrics-offset(); }
+                    lyrics-search-submitted => { root.lyrics-search-submitted(); }
+                    lyric-candidate-selected(idx) => { root.lyric-candidate-selected(idx); }
+                }
+            }
+
+            // ---- QUEUE PANEL (website-parity QueuePanelContent, hides current track) ----
+            VerticalLayout {
+                x: 0px;
+                y: 0px;
+                width: 100%;
+                height: 100%;
+                opacity: root.rendered-panel == "queue" ? 1.0 : 0.0;
+                visible: self.opacity > 0.01;
+                animate opacity { duration: 200ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+
+                VerticalLayout {
+                    padding-left: 20px;
+                    padding-right: 20px;
+                    padding-top: 16px;
+                    padding-bottom: 14px;
+                    spacing: 2px;
+                    Text {
+                        text: "Tiếp theo";
+                        color: #ffffff;
+                        font-size: 15px;
+                        font-weight: 600;
+                    }
+                    Text {
+                        text: "\{root.upcoming-count} bài trong hàng đợi";
+                        color: #ffffffb0;
+                        font-size: 12px;
+                    }
+                }
+
+                Rectangle { height: 1px; background: #ffffff1a; }
+
+                QueuePanelContent {
+                    vertical-stretch: 1;
+                    immersive: true;
+                    hide-current: true;
+                    has-current-track: root.has-current-track;
+                    current-title: root.track-title;
+                    current-artist: root.track-artist;
+                    current-duration: root.duration-text;
+                    current-artwork: root.track-artwork;
+                    current-has-artwork: root.track-has-artwork;
+                    current-is-playing: root.is-playing;
+                    current-local: root.track-local;
+                    current-offline: root.track-offline;
+                    current-downloading: root.track-downloading;
+                    user-upcoming-items: root.user-upcoming-items;
+                    auto-upcoming-items: root.auto-upcoming-items;
+                    upcoming-count: root.upcoming-count;
+                    discovery-mode: root.discovery-mode;
+                    radio-seed-title: root.radio-seed-title;
+                    autoplay-enabled: root.autoplay-enabled;
+                    autoplay-fetching: root.autoplay-fetching;
+                    play-index(idx) => { root.queue-item-clicked(idx); }
+                    move-up(idx) => { root.queue-move-up(idx); }
+                    move-down(idx) => { root.queue-move-down(idx); }
+                    remove-index(idx) => { root.queue-item-removed(idx); }
+                    download-index(idx) => { root.queue-item-download(idx); }
+                    download-current => { root.download-current(); }
+                    radio-index(idx) => { root.queue-item-radio(idx); }
+                    dislike-index(idx) => { root.queue-item-dislike(idx); }
+                    clear-upcoming => { root.queue-clear-upcoming(); }
+                    refresh-autoplay => { root.queue-refresh-autoplay(); }
+                    discovery-mode-changed(m) => { root.discovery-mode-changed(m); }
+                    clear-radio-seed => { root.clear-radio-seed(); }
+                    toggle-autoplay => { root.toggle-autoplay(); }
+                }
+            }
+        }
+
+        // Close top-left Clear Dark Glass button
+        IconCircleButton {
+            x: 24px;
+            y: 20px;
+            size: 40px;
+            default-bg: #ffffff1c;
+            hover-bg: #ffffff30;
+            ring-width: 1px;
+            ring-color: #ffffff24;
+            clicked => { root.close-requested(); }
+            IconClose {
+                x: 10px;
+                y: 10px;
+                size: 20px;
+                icon-color: #ffffff;
+            }
+        }
+
+        // Bottom-right floating Panel Switcher pill
+        Rectangle {
+            x: parent.width - self.width - 24px;
+            y: parent.height - self.height - 20px;
+            height: 44px;
+            width: sw-hl.preferred-width;
+            border-radius: 22px;
+            background: #0a0a0c90;
+            border-width: 1px;
+            border-color: #ffffff22;
+
+            sw-hl := HorizontalLayout {
+                padding: 4px;
+                spacing: 2px;
+
+                if !root.track-local : Rectangle {
+                    height: 36px;
+                    width: lyr-sw-hl.preferred-width;
+                    border-radius: 18px;
+                    background: root.active-panel == "lyrics" ? #ffffff : transparent;
+                    animate background { duration: 200ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                    lyr-sw-hl := HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 6px;
+                        IconQuote {
+                            y: (parent.height - self.height) / 2;
+                            size: 14px;
+                            icon-color: root.active-panel == "lyrics" ? #141416 : #ffffffd8;
+                        }
+                        Text {
+                            text: "Lời";
+                            color: root.active-panel == "lyrics" ? #141416 : #ffffffd8;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            if (root.active-panel == "lyrics") {
+                                root.active-panel = "none";
+                            } else {
+                                root.last-panel = "lyrics";
+                                root.active-panel = "lyrics";
+                            }
+                            root.panel-selected(root.active-panel);
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 36px;
+                    width: q-sw-hl.preferred-width;
+                    border-radius: 18px;
+                    background: root.active-panel == "queue" ? #ffffff : transparent;
+                    animate background { duration: 200ms; easing: cubic-bezier(0.22, 1.0, 0.36, 1.0); }
+                    q-sw-hl := HorizontalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        spacing: 6px;
+                        IconListMusic {
+                            y: (parent.height - self.height) / 2;
+                            size: 14px;
+                            icon-color: root.active-panel == "queue" ? #141416 : #ffffffd8;
+                        }
+                        Text {
+                            text: root.upcoming-count > 0 ? "Tiếp theo  \{root.upcoming-count}" : "Tiếp theo";
+                            color: root.active-panel == "queue" ? #141416 : #ffffffd8;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            if (root.active-panel == "queue") {
+                                root.active-panel = "none";
+                            } else {
+                                root.last-panel = "queue";
+                                root.active-panel = "queue";
+                            }
+                            root.panel-selected(root.active-panel);
+                        }
+                    }
+                }
+            }
+        }
+            } // end Content Layer
+        } // end Window-anchored canvas
+    } // end Morphing Shell
+
+    // Shared-element Flying Artwork overlay (flies above Shell during open/close)
+    ArtworkBox {
+        visible: root.is-flying;
+        x: root.dock-thumb-x + (root.hero-x - root.dock-thumb-x) * root.dock-t;
+        y: root.dock-thumb-y + (root.hero-y - root.dock-thumb-y) * root.dock-t;
+        size: 44px + (root.art-size - 44px) * root.dock-t;
+        radius: 8px + 8px * root.dock-t;
+        artwork: root.track-artwork;
+        has-artwork: root.track-has-artwork;
+        opacity: clamp(root.dock-t * 5.0, 0.0, 1.0);
+    }
+}

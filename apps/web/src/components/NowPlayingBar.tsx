@@ -4,16 +4,20 @@ import {
   AlertCircle,
   ListMusic,
   Maximize2,
+  Moon,
   Pause,
   Play,
   Quote,
   SkipBack,
   SkipForward,
 } from "lucide-react";
+import { useState } from "react";
 import { useTrackAmbientTint } from "../hooks/useTrackAmbientTint";
 import { isLocalTrack } from "../lib/localLibrary";
+import { formatSleepTimerRemaining } from "../lib/sleepTimer";
 import { useLyricsStore } from "../store/lyricsStore";
 import { usePlayerStore } from "../store/playerStore";
+import { useSleepTimerStore } from "../store/sleepTimerStore";
 import { LikeButton } from "./LikeButton";
 import { OfflineDownloadButton } from "./OfflineDownloadButton";
 import {
@@ -37,6 +41,11 @@ export function NowPlayingBar() {
   const isMuted = usePlayerStore((state) => state.isMuted);
   const isQueueOpen = usePlayerStore((state) => state.isQueueOpen);
   const isLyricsOpen = useLyricsStore((state) => state.isOpen);
+  const sleepMode = useSleepTimerStore((state) => state.mode);
+  const sleepRemainingMs = useSleepTimerStore((state) => state.remainingMs);
+  const isSleepTimerOpen = useSleepTimerStore((state) => state.isOpen);
+  const toggleSleepTimer = useSleepTimerStore((state) => state.toggleOpen);
+  const setSleepTimerOpen = useSleepTimerStore((state) => state.setOpen);
   const togglePlayPause = usePlayerStore((state) => state.togglePlayPause);
   const prevTrack = usePlayerStore((state) => state.prevTrack);
   const nextTrack = usePlayerStore((state) => state.nextTrack);
@@ -53,6 +62,10 @@ export function NowPlayingBar() {
   const hasQueueControls = queue.length > 0 || Boolean(currentTrack);
   const upcomingCount = Math.max(0, queue.length - 1);
   const currentIsLocal = isLocalTrack(currentTrack);
+  const [failedArtworkUrl, setFailedArtworkUrl] = useState<string | null>(null);
+  const artworkUrl = currentTrack?.thumbnailUrl ?? null;
+  const resolvedArtworkUrl =
+    artworkUrl && failedArtworkUrl !== artworkUrl ? artworkUrl : null;
   const ambientGlow = useTrackAmbientTint(currentTrack, "glow");
 
   return (
@@ -60,12 +73,8 @@ export function NowPlayingBar() {
       <section
         aria-label="Trình phát hiện tại"
         data-player-dock-target="desktop"
-        className="relative overflow-hidden pointer-events-auto mx-auto max-w-5xl rounded-2xl px-4 py-3"
+        className="apple-glass-floating relative overflow-hidden pointer-events-auto mx-auto max-w-5xl rounded-2xl px-4 py-3"
       >
-        <div
-          aria-hidden="true"
-          className="apple-glass-floating pointer-events-none absolute inset-0 rounded-2xl"
-        />
         <span className="sr-only" aria-live="polite" aria-atomic="true">
           {currentTrack
             ? `${isPlaying ? "Đang phát" : "Tạm dừng"}: ${currentTrack.title} — ${currentTrack.artist}`
@@ -76,13 +85,37 @@ export function NowPlayingBar() {
           {/* Track identity */}
           <div className="flex min-w-0 items-center gap-3">
             <div className="relative flex shrink-0 items-center">
-              {currentTrack && ambientGlow ? (
+              {currentTrack && resolvedArtworkUrl ? (
                 <span
                   aria-hidden="true"
-                  className="np-bar-ambient-tint pointer-events-none absolute -inset-[36px] z-0 rounded-full transition-opacity duration-500 ease-[var(--ease-apple)] motion-reduce:transition-none"
+                  className="np-bar-ambient-tint pointer-events-none absolute -inset-[46px] z-0 transition-opacity duration-500 ease-[var(--ease-apple)] motion-reduce:transition-none"
                   style={{
-                    opacity: isPlaying ? 0.65 : 0.2,
-                    backgroundImage: `radial-gradient(circle at center, ${ambientGlow} 0%, transparent 70%)`,
+                    opacity: isPlaying ? 0.42 : 0.14,
+                    maskImage:
+                      "radial-gradient(circle at center, black 12%, rgba(0, 0, 0, 0.45) 42%, transparent 72%)",
+                    WebkitMaskImage:
+                      "radial-gradient(circle at center, black 12%, rgba(0, 0, 0, 0.45) 42%, transparent 72%)",
+                  }}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    key={resolvedArtworkUrl}
+                    src={resolvedArtworkUrl}
+                    alt=""
+                    aria-hidden="true"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedArtworkUrl(resolvedArtworkUrl)}
+                    className="h-full w-full scale-150 rounded-full object-cover blur-xl saturate-[1.85] brightness-110 transform-gpu dark:mix-blend-screen"
+                  />
+                </span>
+              ) : currentTrack && ambientGlow ? (
+                <span
+                  aria-hidden="true"
+                  className="np-bar-ambient-tint pointer-events-none absolute -inset-[42px] z-0 rounded-full blur-xl transition-opacity duration-500 ease-[var(--ease-apple)] motion-reduce:transition-none"
+                  style={{
+                    opacity: isPlaying ? 0.55 : 0.18,
+                    backgroundImage: `radial-gradient(circle at center, ${ambientGlow}, transparent 70%)`,
                   }}
                 />
               ) : null}
@@ -95,6 +128,7 @@ export function NowPlayingBar() {
                     return;
                   }
                   setLyricsOpen(false);
+                  setSleepTimerOpen(false);
                   openNowPlaying();
                 }}
                 aria-label="Mở trình phát toàn màn hình"
@@ -219,6 +253,49 @@ export function NowPlayingBar() {
 
             <button
               type="button"
+              data-sleep-timer-trigger="true"
+              onClick={() => {
+                if (!isSleepTimerOpen) {
+                  setQueueOpen(false);
+                  setLyricsOpen(false);
+                }
+                toggleSleepTimer();
+              }}
+              aria-expanded={isSleepTimerOpen}
+              aria-label={
+                sleepMode === "countdown"
+                  ? `Hẹn giờ ngủ đang chạy: còn ${formatSleepTimerRemaining(sleepRemainingMs)}`
+                  : sleepMode === "end_of_track"
+                    ? "Hẹn giờ ngủ: hết bài hiện tại"
+                    : isSleepTimerOpen
+                      ? "Đóng hẹn giờ ngủ"
+                      : "Mở hẹn giờ ngủ"
+              }
+              title="Hẹn giờ ngủ"
+              className="apple-press flex h-8 min-h-[28px] min-w-[28px] items-center gap-1 rounded-full px-2 text-[12px] font-medium hover:bg-[var(--fill-subtle)]"
+              style={{
+                color:
+                  isSleepTimerOpen || sleepMode !== "off"
+                    ? "var(--accent-text)"
+                    : "var(--label)",
+                backgroundColor:
+                  isSleepTimerOpen || sleepMode !== "off"
+                    ? "var(--fill-subtle)"
+                    : "transparent",
+              }}
+            >
+              <Moon className="h-4 w-4 shrink-0" aria-hidden="true" />
+              {sleepMode !== "off" ? (
+                <span className="tabular-nums text-[11px] font-semibold">
+                  {sleepMode === "countdown"
+                    ? formatSleepTimerRemaining(sleepRemainingMs)
+                    : "Hết bài"}
+                </span>
+              ) : null}
+            </button>
+
+            <button
+              type="button"
               disabled={currentIsLocal}
               onClick={() => {
                 if (currentIsLocal) {
@@ -226,6 +303,7 @@ export function NowPlayingBar() {
                 }
                 if (!isLyricsOpen) {
                   setQueueOpen(false);
+                  setSleepTimerOpen(false);
                 }
                 toggleLyrics();
               }}
@@ -258,6 +336,7 @@ export function NowPlayingBar() {
               onClick={() => {
                 if (!isQueueOpen) {
                   setLyricsOpen(false);
+                  setSleepTimerOpen(false);
                 }
                 toggleQueue();
               }}
